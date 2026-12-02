@@ -1,4 +1,4 @@
-# Resideo Native 0.3.7
+# Resideo Native 0.4.0
 
 Install the current published stable version through HACS or back up and replace the complete `/config/custom_components/resideo_native/`
 folder from the [release ZIP](https://github.com/Kosztyk/resideo_native/releases). Restart Home Assistant and keep the existing account
@@ -8,45 +8,21 @@ On a supported T9/T10-family (FlyCatcher) thermostat, find **Room priority** on
 the thermostat’s device page. Look for paired room sensors under the integration’s
 devices. Missing accessory readings may appear as **Unknown** until the sensor
 reports them. See the [room sensor guide](docs/ROOM_SENSORS.md),
-[release notes](RELEASE_NOTES_0.3.7.md) and [validation evidence](VALIDATION.md).
+[release notes](RELEASE_NOTES_0.4.0.md) and [validation evidence](VALIDATION.md).
 
 ## Jasper fan control
 
 Open the climate entity and check whether Fan mode is available. The reported
 modes determine what appears; `diffuse` means Circulate. Check the current hold,
 setpoints and system mode before and after a fan-only change. If the cloud
-reports a boolean `fanRunning`, a separate Fan running binary sensor appears. The v0.3.6b1 tester confirmed fan control and Permanent Hold preservation on three Jasper thermostats; fan-running telemetry was not available on those devices. Follow the
-[fan test plan](docs/FAN_CONTROL.md) and report unexpected changes. To roll back,
-restore the v0.3.5 component folder and restart; account settings are unchanged.
+reports a boolean `fanRunning`, a separate Fan running binary sensor appears. The v0.3.6b1 tester confirmed fan control and Permanent Hold preservation on three Jasper thermostats; fan-running telemetry was not available on those devices. See the [fan test plan](docs/FAN_CONTROL.md) for the device-level checks.
 
 ## Schedule editor and hot water
 
-Use the hour and minute dropdowns to set Timed heating, hot water and
-Geofencing Sleep times. They replace the time control that crashed the
-Home Assistant macOS app. [PR #10](https://github.com/Kosztyk/resideo_native/pull/10)
+1. After installing the update, restart Home Assistant and refresh the browser.
+2. Open **Resideo schedules** and select the thermostat or hot-water card. You can also open a thermostat directly through its **Schedule editor** entity under **Settings → Devices & services → Resideo Native**.
+3. Choose a day to edit, or copy it to other days. For heating, enter a time and temperature. For hot water, select the On and Off times. Review the affected days and confirm the save.
+4. On a supported thermostat, open Geofencing setup to edit Home, Away and optional Sleep. Returning to Timed requires a week to review. A timed JSON backup is useful if the cloud omits the inactive week.
+5. Use Pause/Resume for native heating schedule status. The account settings include the optional sidebar shortcut, refresh interval and default hold.
 
-1. Replace the complete `/config/custom_components/resideo_native/` folder.
-2. Fully restart Home Assistant and refresh the browser. Keep the account.
-3. Open **Settings → Devices & services → Resideo Native → your thermostat**.
-4. **Switch to Geofencing** is now a left/right switch beside **Heating schedule**.
-   The old Press entity is removed automatically.
-5. Turn it **On**: the Geofencing popup opens with Home/Away temperatures.
-   Optionally use **Create Sleep Settings** to enter start, end and night temperature.
-   Save sleep into the draft, then **Review & save**, confirm and **Save to Resideo**.
-6. Turn it **Off**: the timed-week popup opens. Edit your periods or import a
-   backup through the full editor if the cloud omits the inactive routine.
-   **Review & save**, confirm and **Save to Resideo**.
-7. **Cancel** closes either popup without changing the cloud or switch state.
-8. The full **Schedule editor** has the same create/edit/remove sleep controls.
-   Confirm **Editor 0.3.7** in the popup or full page.
-
-The mode switch reflects confirmed cloud type; the separate Heating schedule
-switch controls native schedule On/Off. Opening setup and saving sleep into a
-draft send no cloud command. Export a timed backup before changing type.
-Phone geofence registration/location permissions remain in the official app.
-
-**Add scheduler to sidebar** remains Off by default and preserves existing
-preferences. No household temperatures or periods are installed by this update.
-
-For sleep settings, use [the focused sleep retest](docs/SLEEP_PAYLOAD_RETEST.md).
-The [full switch/sleep test plan](docs/MODE_SWITCH_TEST_PLAN.md) is also included.
+The device's **Switch to Geofencing** switch opens a setup popup over the current HA page. Phone geofence registration and location permissions are managed in the official app. [Scheduler guide](docs/SCHEDULES.md)

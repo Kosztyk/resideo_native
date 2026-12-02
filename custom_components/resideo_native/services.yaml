@@ -43,6 +43,7 @@ set_heating_schedule:
         text:
     days:
       name: Days and periods
+      description: Each supplied day replaces that day's rows. For a moved row, source_time is its original local time on the same day. Use source_time null for a new row when replacing an old time.
       required: true
       selector:
         object:
@@ -100,6 +101,7 @@ set_heating_schedule_mode:
         boolean:
     days:
       name: Timed days
+      description: Supply all seven day lists. An existing row may specify its original time as source_time. A source_time of null identifies a new row.
       required: false
       selector:
         object:
@@ -131,6 +133,7 @@ set_hot_water_schedule:
         text:
     days:
       name: Days and periods
+      description: Each supplied day replaces that day's rows. For a moved row, source_time is its original local time on the same day. Use source_time null for a new row when replacing an old time.
       required: true
       selector:
         object:

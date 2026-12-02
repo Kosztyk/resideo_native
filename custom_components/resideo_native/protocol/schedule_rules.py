@@ -1,12 +1,12 @@
 """Jasper timed-week rules and the app's geofence temperature profile."""
 
 from copy import deepcopy
+from math import floor
 import re
 
 from .errors import CommandError
 
 DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
-# GeofenceTriggers uses hd/g.values(), whose native enum starts on Sunday.
 SLEEP_DAYS = ("Sunday", *DAYS[:6])
 WEEK_COVERAGE_ERROR = (
     "Keep at least one weekday (Monday–Friday) and one weekend day "
@@ -15,12 +15,44 @@ WEEK_COVERAGE_ERROR = (
 
 
 def validate_heating_week(days):
-    """Match the EMEA app minimum reported by the maintainer; never add defaults."""
     if not any(days.get(d) for d in DAYS[:5]) or not any(days.get(d) for d in DAYS[5:]):
         raise CommandError(WEEK_COVERAGE_ERROR)
 
 
-def sleep_profile(geo, device):
+def schedule_temperature(raw, device, *, display=True):
+    """Use the APK's half-degree Celsius display without changing stored Fahrenheit."""
+    value = device._temperature_from_wire(raw)
+    if display and value is not None and device.unit == "Celsius" and device.wire_unit == "Fahrenheit":
+        return floor(value * 2 + 0.5) / 2
+    return value
+
+
+def heat_value(period):
+    return period.get("heatSetPoint", period.get("heatSetpoint"))
+
+
+def update_heat(period, value, device, *, display_value=False):
+    """Reuse the original wire value if the supplied value matches its representation."""
+    original = heat_value(period)
+    shown = schedule_temperature(original, device, display=display_value)
+    if shown is not None and not isinstance(value, bool) and value == shown:
+        device.validate_temperature(device._temperature_from_wire(original), "heat")
+    else:
+        original = device.temperature_to_wire(device.validate_temperature(value, "heat"))
+    period["heatSetPoint"] = original
+    period.pop("heatSetpoint", None)
+    if "coolSetpoint" in period:
+        period.setdefault("coolSetPoint", period.pop("coolSetpoint"))
+    period.setdefault("coolSetPoint", 0)
+
+
+def _profile_temperature(period, device, display):
+    raw = heat_value(period)
+    precise = device.validate_temperature(device._temperature_from_wire(raw), "heat")
+    return schedule_temperature(raw, device) if display else precise
+
+
+def sleep_profile(geo, device, *, display=True):
     sleep = geo.get("sleepMode") if isinstance(geo, dict) else None
     if not isinstance(sleep, dict):
         return None
@@ -31,7 +63,7 @@ def sleep_profile(geo, device):
         return {
             "start_time": sleep_time(times.get("startTime")),
             "end_time": sleep_time(times.get("endTime")),
-            "temperature": device.validate_temperature(device._temperature_from_wire(sleep.get("heatSetPoint")), "heat"),
+            "temperature": _profile_temperature(sleep, device, display),
         }
     except (CommandError, AttributeError, TypeError):
         return None
@@ -44,7 +76,6 @@ def sleep_time(value):
 
 
 def _sleep_days(sleep):
-    """Recognize the single-trigger day coverage without inventing missing days."""
     if not isinstance(sleep, dict):
         return None
     triggers = sleep.get("triggers")
@@ -64,39 +95,73 @@ def sleep_readback_matches(expected, actual, device):
     actual_sleep = actual.get("sleepMode") if isinstance(actual, dict) else None
     if expected_sleep == actual_sleep:
         return True
-    profile = sleep_profile(expected, device)
+    profile = sleep_profile(expected, device, display=False)
     days = _sleep_days(expected_sleep)
     return (
         profile is not None
         and days is not None
-        and profile == sleep_profile(actual, device)
+        and profile == sleep_profile(actual, device, display=False)
         and days == _sleep_days(actual_sleep)
     )
 
 
-def geofence_profile(raw, device):
-    """Expose temperatures only, without account or phone geofence information."""
+def geofence_profile(raw, device, *, display=True):
+    """Expose only the thermostat's temperatures and weekly sleep coverage."""
     geo = raw.get("geoFenceSchedule")
     if not isinstance(geo, dict):
         return None
     result = {}
     for field, key in (("homePeriod", "home_temperature"), ("awayPeriod", "away_temperature")):
         period = geo.get(field)
-        value = device._temperature_from_wire(period.get("heatSetPoint")) if isinstance(period, dict) else None
-        if value is None:
+        if not isinstance(period, dict):
             return None
         try:
-            result[key] = device.validate_temperature(value, "heat")
+            result[key] = _profile_temperature(period, device, display)
         except CommandError:
             return None
     result["has_sleep"] = isinstance(geo.get("sleepMode"), dict)
     if result["has_sleep"]:
-        result["sleep"] = sleep_profile(geo, device)
+        result["sleep"] = sleep_profile(geo, device, display=display)
+        days = _sleep_days(geo["sleepMode"])
+        if days is not None:
+            result["sleep_days"] = [d for d in DAYS if d in days]
     return result
 
 
+def _edited_sleep(original, sleep, device):
+    if not isinstance(sleep, dict) or set(sleep) != {"start_time", "end_time", "temperature"}:
+        raise CommandError("Sleep requires start_time, end_time and temperature")
+    start, end = sleep_time(sleep["start_time"]), sleep_time(sleep["end_time"])
+    if start == end:
+        raise CommandError("Sleep start and end must be different")
+    if original is not None and not isinstance(original, dict):
+        raise CommandError("Unrecognized geofence sleep profile; use the Resideo app")
+    settings = deepcopy(original or {})
+    if "triggers" in settings:
+        days = _sleep_days(settings)
+        if days is None:
+            raise CommandError("Cannot safely edit this Sleep trigger; use the Resideo app")
+        trigger = settings["triggers"][0]
+        # Android serializes enum order; preserve existing day membership.
+        trigger["days"] = [day for day in SLEEP_DAYS if day in days]
+    else:
+        trigger = {"days": list(SLEEP_DAYS)}
+        for key in ("startTime", "endTime"):
+            if key in settings:
+                trigger[key] = settings.pop(key)
+        settings["triggers"] = [trigger]
+    step = device.schedule_time_step
+    for field, time in (("startTime", start), ("endTime", end)):
+        existing = trigger.get(field)
+        if (not isinstance(existing, str) or time[:5] != existing[:5]) and step and (int(time[:2]) * 60 + int(time[3:5])) % step:
+            raise CommandError(f"Sleep times must use {step}-minute increments")
+        trigger[field] = time
+    update_heat(settings, sleep["temperature"], device, display_value=True)
+    return settings
+
+
 def geofence_settings(raw, device, changes=None):
-    """Build the Y9/a.b / ef/c.A0 shape, retaining a returned sleep profile."""
+    """Use the legacy V3 write shape, retaining unedited native metadata."""
     original = raw.get("geoFenceSchedule")
     settings = deepcopy(original) if isinstance(original, dict) else {}
     if set(settings) - {"homePeriod", "awayPeriod", "sleepMode"}:
@@ -109,46 +174,16 @@ def geofence_settings(raw, device, changes=None):
     if not isinstance(changes, dict) or not {"home_temperature", "away_temperature"} <= set(changes) or set(changes) - {"home_temperature", "away_temperature", "sleep"}:
         raise CommandError("Geofence requires Home/Away temperatures and optional sleep settings")
     for field, key in (("homePeriod", "home_temperature"), ("awayPeriod", "away_temperature")):
-        value = changes[key]
-        if isinstance(value, bool):
-            raise CommandError("Geofence temperatures must be numeric")
-        value = device.validate_temperature(value, "heat")
-        period = settings.get(field)
-        period = deepcopy(period) if isinstance(period, dict) else {}
-        if set(period) - {"heatSetPoint", "coolSetPoint", "fanSwitch", "priority", "schedSysSwitch"}:
+        period = settings.setdefault(field, {})
+        if not isinstance(period, dict) or set(period) - {"heatSetPoint", "heatSetpoint", "coolSetPoint", "coolSetpoint", "fanSwitch", "priority", "schedSysSwitch"}:
             raise CommandError("Unrecognized geofence period fields; use the Resideo app")
-        period["heatSetPoint"] = device.temperature_to_wire(value)
-        # The app's heating-only builder converts a missing cooling value to 0.
-        period.setdefault("coolSetPoint", 0)
-        settings[field] = period
+        update_heat(period, changes[key], device, display_value=True)
     if "sleep" in changes:
         sleep = changes["sleep"]
         if sleep is None:
             settings.pop("sleepMode", None)
         else:
-            if not isinstance(sleep, dict) or set(sleep) != {"start_time", "end_time", "temperature"}:
-                raise CommandError("Sleep requires start_time, end_time and temperature")
-            start, end = sleep_time(sleep["start_time"]), sleep_time(sleep["end_time"])
-            if start == end:
-                raise CommandError("Sleep start and end must be different")
-            step = device.schedule_time_step
-            if step and any((int(t[:2]) * 60 + int(t[3:5])) % step for t in (start, end)):
-                raise CommandError(f"Sleep times must use {step}-minute increments")
-            value = sleep["temperature"]
-            if isinstance(value, bool):
-                raise CommandError("Sleep temperature must be numeric")
-            value = device.validate_temperature(value, "heat")
-            original_sleep = settings.get("sleepMode")
-            original_sleep = original_sleep if isinstance(original_sleep, dict) else {}
-            # ef/c.A0 calls GeofenceScheduleSetting.a(), which converts the
-            # internal flat SleepModeSettings into SleepModeSettingsV3 before
-            # serialization. GeofenceTriggers supplies all seven native days.
-            settings["sleepMode"] = {
-                **{k: original_sleep[k] for k in ("fanSwitch", "priority", "schedSysSwitch") if k in original_sleep},
-                "triggers": [{"days": list(SLEEP_DAYS), "startTime": start, "endTime": end}],
-                "heatSetPoint": device.temperature_to_wire(value),
-                "coolSetPoint": original_sleep.get("coolSetPoint", 0),
-            }
+            settings["sleepMode"] = _edited_sleep(settings.get("sleepMode"), sleep, device)
     if settings.get("sleepMode") is None:
         settings.pop("sleepMode", None)
     elif not isinstance(settings["sleepMode"], dict):

@@ -234,7 +234,7 @@ async def test_malformed_schedule_never_written(client):
 
 async def test_hot_water_create_full_week(client):
     raw = {"timedSchedule": None}
-    changes = {d: [{"time": "00:00", "state": "Off"}] for d in DAYS}
+    changes = {d: [{"time": "07:00", "state": "On"}, {"time": "08:00", "state": "Off"}] for d in DAYS}
     saved = {
         "timedSchedule": {
             "days": merge_days(raw, changes, client.devices["T6R-parent"], True)

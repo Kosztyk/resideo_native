@@ -15,6 +15,11 @@ EDITOR_VERSION = VERSION
 VERSIONED_STATIC_URL = f"/resideo_native/schedule-editor-{EDITOR_VERSION}.js"
 PANEL_ELEMENT = f"resideo-schedule-panel-{EDITOR_VERSION.replace('.', '-')}"
 ENTITY_MODULE_URL = f"/resideo_native/schedule-entity-{EDITOR_VERSION}.js"
+# Dashboards configured with the previous release can keep their resource URL.
+PREVIOUS_EDITOR_URL = "/resideo_native/schedule-editor-0.3.7.js"
+PICKER_URL = "/resideo_native/schedule-picker.js"
+WEEK_URL = "/resideo_native/schedule-week.js"
+LOGO_URL = "/resideo_native/schedule-logo.png"
 
 
 async def _register_panel(hass, state):
@@ -54,24 +59,19 @@ async def async_setup_editor(hass: HomeAssistant, entry_id: str, *, show_in_side
     lock = state.setdefault("lock", asyncio.Lock())
     async with lock:
         if not state.get("static_registered"):
+            component = Path(__file__).parent
+            editor = component / "www" / "schedule-editor.js"
+            assets = {
+                STATIC_URL: editor,
+                VERSIONED_STATIC_URL: editor,
+                PREVIOUS_EDITOR_URL: editor,
+                ENTITY_MODULE_URL: component / "www" / "schedule-entity.js",
+                PICKER_URL: component / "www" / "schedule-picker.js",
+                WEEK_URL: component / "www" / "schedule-week.js",
+                LOGO_URL: component / "brand" / "logo.png",
+            }
             await hass.http.async_register_static_paths(
-                [
-                    StaticPathConfig(
-                        STATIC_URL,
-                        str(Path(__file__).parent / "www" / "schedule-editor.js"),
-                        False,
-                    ),
-                    StaticPathConfig(
-                        ENTITY_MODULE_URL,
-                        str(Path(__file__).parent / "www" / "schedule-entity.js"),
-                        False,
-                    ),
-                    StaticPathConfig(
-                        VERSIONED_STATIC_URL,
-                        str(Path(__file__).parent / "www" / "schedule-editor.js"),
-                        False,
-                    ),
-                ]
+                [StaticPathConfig(url, str(path), False) for url, path in assets.items()]
             )
             state["static_registered"] = True
         if not state.get("entity_module_registered"):

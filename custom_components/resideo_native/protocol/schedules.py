@@ -1,4 +1,4 @@
-"""Legacy Jasper schedule API, traced from Android 6.21.1 (ef/c, Ce/c)."""
+"""Legacy Jasper schedule API, verified against Android 6.21.2 (ef/c, Ce/c)."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ import re
 from urllib.parse import quote
 
 from .errors import CommandError, InvalidResponse
-from .schedule_rules import DAYS, geofence_profile, validate_heating_week
+from .schedule_rules import DAYS, geofence_profile, heat_value, update_heat, validate_heating_week
 from .schedule_readback import verification_result, verify_readback
 
 
@@ -84,7 +84,7 @@ def schedule_days(raw):
 
 
 def present(raw, device, hot_water):
-    """Readable/editable periods in the thermostat display unit, without identifiers."""
+    """Portable periods in the thermostat unit. Round for display only in the UI."""
     days = {}
     for day in schedule_days(raw):
         periods = []
@@ -101,9 +101,7 @@ def present(raw, device, hot_water):
             if hot_water:
                 item["state"] = p.get("dhwState")
             else:
-                item["temperature"] = device._temperature_from_wire(
-                    p.get("heatSetPoint", p.get("heatSetpoint"))
-                )
+                item["temperature"] = device._temperature_from_wire(heat_value(p))
             periods.append(item)
         days[day["day"]] = periods
     return {
@@ -166,13 +164,67 @@ def present(raw, device, hot_water):
         "schedule_controls_supported": not hot_water
         and raw.get("scheduleType") in ("Timed", "Geofence", "None")
         and raw.get("scheduleSubType") in ("EMEA", "None", None),
-        "schedule_following": (
-            False if not hot_water and (device.schedule_enabled is False or raw.get("scheduleType") == "None")
-            else device.values.get("thermostatSetpointStatus") == "NoHold"
-            if not hot_water and device.schedule_enabled is True
-            and device.values.get("thermostatSetpointStatus") in ("NoHold", "PermanentHold", "TemporaryHold", "HoldUntil")
-            else None
-        ),
+        "schedule_following": None if hot_water else device.schedule_following(raw.get("scheduleType")),
+    }
+
+
+def _source_periods(old, periods, device, hot_water):
+    """Match native rows by their original wall-clock time, never by row number."""
+    native = {}
+    for period in old:
+        start = time_value(period.get("startTime"))
+        if start in native:
+            raise CommandError("Cannot safely identify native periods with duplicate start times")
+        native[start] = period
+    sources = {}
+    for index, period in enumerate(periods):
+        if "source_time" not in period:
+            continue
+        if period["source_time"] is None:  # explicitly added, even if reusing a freed time
+            sources[index] = {}
+            continue
+        source = native.pop(time_value(period["source_time"]), None)
+        if source is None:
+            raise CommandError("The original period is missing or referenced twice; reload the day")
+        sources[index] = source
+    for index, period in enumerate(periods):
+        time = time_value(period["time"])
+        if index not in sources and time in native:
+            sources[index] = native.pop(time)
+    remaining = [index for index in range(len(periods)) if index not in sources]
+    if len(remaining) == len(native) == 1:
+        sources[remaining[0]] = next(iter(native.values()))
+    elif remaining and native:
+        # Legacy callers do not identify moved rows. Independent replacements
+        # are safe only when no per-period metadata or wire precision can be lost.
+        for period in native.values():
+            if hot_water:
+                opaque = set(period) - {"startTime", "dhwState"}
+            else:
+                opaque = set(period) - {"startTime", "heatSetPoint", "heatSetpoint", "coolSetPoint", "coolSetpoint", "periodType", "isCancelled"}
+                cool = period.get("coolSetPoint", period.get("coolSetpoint", 0))
+                heat = heat_value(period)
+                precise = device._temperature_from_wire(heat)
+                if cool != 0 or precise is None or device.temperature_to_wire(precise) != heat:
+                    opaque = True
+            if opaque:
+                raise CommandError("Several native periods could match this edit; specify source_time for moved periods or null for new periods")
+    return [sources.get(i, {}) for i in range(len(periods))]
+
+
+def _hot_water_errors(days):
+    """Find redundant transitions on a cyclic week, even across empty days."""
+    # GET payloads can list days and individual transitions out of order.
+    # Check wall-clock order without rewriting any untouched vendor records.
+    by_day = {record["day"]: record["periods"] for record in days}
+    events = []
+    for day in DAYS:
+        periods = [(day, time_value(p.get("startTime")), p.get("dhwState")) for p in by_day.get(day, [])]
+        events.extend(sorted(periods, key=lambda event: event[1]))
+    return {
+        (day, time, state)
+        for i, (day, time, state) in enumerate(events)
+        if state in ("On", "Off") and events[i - 1][2] == state
     }
 
 
@@ -189,53 +241,54 @@ def merge_days(raw, changes, device, hot_water):
     # An explicit empty list clears this day of an existing routine. Keep the
     # day in the PUT so removal is distinguished from an untouched/omitted day.
     # New routines and geofence conversions retain their full-week validation.
-    minimum = 1 if hot_water and creating else 0
+    original_events = {}
     for name, periods in changes.items():
-        if not isinstance(periods, list) or not minimum <= len(periods) <= 6:
+        if not isinstance(periods, list) or len(periods) > 6:
             raise CommandError(
-                f"{name}: provide {minimum}–6 ordered periods for this edited day"
+                f"{name}: provide 0–6 ordered periods for this edited day"
             )
         original = existing.get(name, {"day": name, "periods": []})
         old = original["periods"]
+        keys = {"time", "state"} if hot_water else {"time", "temperature"}
+        for p in periods:
+            if not isinstance(p, dict) or set(p) - {"source_time"} != keys:
+                raise CommandError(f"Each period requires {sorted(keys)} and optional source_time")
+        sources = _source_periods(old, periods, device, hot_water)
         new = []
         previous = ""
-        for index, p in enumerate(periods):
-            keys = {"time", "state"} if hot_water else {"time", "temperature"}
-            if not isinstance(p, dict) or set(p) != keys:
-                raise CommandError(f"Each period requires exactly {sorted(keys)}")
+        for p, source in zip(periods, sources):
             start = time_value(p["time"])
+            original_time = time_value(source["startTime"]) if source else None
             step = 10 if hot_water else device.schedule_time_step
-            if step and (int(start[:2]) * 60 + int(start[3:5])) % step:
+            if step and start != original_time and (int(start[:2]) * 60 + int(start[3:5])) % step:
                 raise CommandError(f"{name}: times must use {step}-minute increments")
             if start <= previous:
                 raise CommandError("Periods must have unique increasing times")
             previous = start
-            item = deepcopy(old[index]) if index < len(old) else {}
+            item = deepcopy(source)
             item["startTime"] = start
             if hot_water:
                 if p["state"] not in ("On", "Off"):
                     raise CommandError("Hot-water state must be On or Off")
                 item["dhwState"] = p["state"]
+                if source and source.get("dhwState") == p["state"]:
+                    original_events[name, start, p["state"]] = (name, original_time, p["state"])
             else:
-                value = device.validate_temperature(p["temperature"], "heat")
-                if isinstance(p["temperature"], bool):
-                    raise CommandError("Temperature must be numeric")
-                item["heatSetPoint"] = device.temperature_to_wire(value)
-                # App's Jasper period builder emits 0 for an absent cooling
-                # setpoint on heating-only devices (Y9/a.c -> qi/d.v).
-                item.setdefault("coolSetPoint", item.get("coolSetpoint", 0))
-                item.pop("heatSetpoint", None)
-                item.pop("coolSetpoint", None)
-                # Jasper schedules may omit cancellation entirely. Preserve
-                # the native schema instead of injecting another model's flag.
-                if "isCancelled" in item:
-                    item["isCancelled"] = False
-                item.setdefault("periodType", f"P{index + 1}")
+                update_heat(item, p["temperature"], device)
             new.append(item)
         original["periods"] = new
         existing[name] = original
     result = [existing[d] for d in DAYS if d in existing]
-    if not hot_water:
+    if hot_water:
+        if creating and not any(day["periods"] for day in result):
+            raise CommandError("Add at least one hot-water On/Off window to the week")
+        for day in result:
+            if day["day"] in changes and sum(p.get("dhwState") == "On" for p in day["periods"]) > 3:
+                raise CommandError(f"{day['day']}: hot water allows three On windows per day")
+        previous_errors = _hot_water_errors(schedule_days(raw))
+        if any(original_events.get(event, event) not in previous_errors for event in _hot_water_errors(result)):
+            raise CommandError("Hot-water On and Off must alternate across the week, including overnight windows")
+    else:
         validate_heating_week({d["day"]: d["periods"] for d in result})
     return result
 
@@ -267,7 +320,7 @@ class ScheduleClientMixin:
         if not hot_water and (
             "Heat" not in device.allowed_modes or "Cool" in device.allowed_modes
         ):
-            raise CommandError("This test build supports heating-only Jasper schedules")
+            raise CommandError("Heating schedules require a heating-only Jasper thermostat")
         return device
 
     async def _read_schedule(self, device, hot_water):

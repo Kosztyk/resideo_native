@@ -71,8 +71,7 @@ periods are valid; equal start/end times are rejected. Missing fields, unknown
 keys, booleans/non-finite temperatures and values outside limits stop before PUT.
 
 Omit sleep to preserve returned native sleep settings. Use `sleep: null` to
-remove them explicitly. Creating/editing sleep constructs the traced V3 trigger
-shape for all seven days; it does not copy arbitrary GET fields into a new model.
+remove them explicitly. Creating Sleep constructs the traced V3 trigger for all seven days. Editing an existing supported trigger keeps its reported day coverage.
 
 Readback compares normalized sleep start/end, heat temperature and trigger day
 coverage. Day ordering and HH:MM versus HH:MM:00 do not cause a mismatch. A

@@ -12,6 +12,7 @@ import json
 import logging
 import re
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote
@@ -58,8 +59,7 @@ class NativeClient(ScheduleClientMixin, ScheduleModesMixin):
         self._session_lock = asyncio.Lock()
         self._command_lock = asyncio.Lock()
         self._retry_at = 0.0
-        self._rooms_error_types: dict[str, str] = {}
-        self._room_retry_after: dict[str, float] = {}
+        self._room_backoffs: dict[tuple[str, str], tuple[float, str]] = {}
 
     async def initialize(self) -> None:
         async with self._session_lock:
@@ -90,57 +90,49 @@ class NativeClient(ScheduleClientMixin, ScheduleModesMixin):
         The API is observed in Android 6.21.2. No pairing, priority, or
         configuration writes are made. Avoid logging cloud body or IDs.
         """
-        if time.monotonic() < self._room_retry_after.get(device.device_id, 0):
-            return
-        combined = {}
-        failures = []
         group_ids = discover_group_ids(device.raw)
+
+        def add_rooms(payload: Any, group_id: int) -> None:
+            device.room_accessories.update(parse_room_response(
+                payload, group_id=group_id, convert_temperature=device._temperature_from_wire,
+            ))
+
         for group_id in group_ids:
-            path = self._path(device, f"group/{group_id}/rooms", "v1/")
-            try:
-                async with asyncio.timeout(12):
-                    payload = await self._request("GET", path)
-                combined.update(parse_room_response(
-                    payload, group_id=group_id,
-                    convert_temperature=device._temperature_from_wire,
-                ))
-            except (AuthenticationError, CannotConnect, InteractionRequired,
-                    InvalidResponse, RateLimited, TimeoutError) as err:
-                failures.append(type(err).__name__)
-        # The same APK provides /priority; read it for the room-priority
-        # selector and as a fallback source of per-room values. This does not
-        # alter device settings.
-        path = self._path(device, "priority", "v1/")
+            await self._poll_room_endpoint(
+                device, f"group/{group_id}/rooms",
+                lambda payload, group_id=group_id: add_rooms(payload, group_id),
+            )
+
+        def apply_priority(payload: Any) -> None:
+            device.room_priority = parse_room_priority(payload)
+            if not device.room_accessories:
+                add_rooms(payload, group_ids[0])
+
+        await self._poll_room_endpoint(device, "priority", apply_priority)
+
+    async def _poll_room_endpoint(
+        self, device: Thermostat, suffix: str, apply: Callable[[Any], None],
+    ) -> None:
+        # A failed group must not suppress healthy groups or /priority. Leave
+        # unavailable readings absent rather than borrowing a previous poll.
+        key = (device.device_id, suffix)
+        backoff = self._room_backoffs.get(key)
+        if backoff and time.monotonic() < backoff[0]:
+            return
+        category = "priority" if suffix == "priority" else "rooms"
         try:
             async with asyncio.timeout(12):
-                priority = await self._request("GET", path)
-            device.room_priority = parse_room_priority(priority)
-            if not combined:
-                combined.update(parse_room_response(
-                    priority, group_id=group_ids[0],
-                    convert_temperature=device._temperature_from_wire,
-                ))
-        except (AuthenticationError, CannotConnect, InteractionRequired,
-                InvalidResponse, RateLimited, TimeoutError) as err:
-            failures.append(type(err).__name__)
-        device.room_accessories = combined
-        if failures and not combined:
-            self._room_retry_after[device.device_id] = time.monotonic() + 900
+                payload = await self._request("GET", self._path(device, suffix, "v1/"))
+            apply(payload)
+        except (AuthenticationError, CannotConnect, InvalidResponse, RateLimited, TimeoutError) as err:
+            error_class = type(err).__name__
+            retry_in = err.retry_after if isinstance(err, RateLimited) else 900
+            self._room_backoffs[key] = (time.monotonic() + retry_in, error_class)
+            if not backoff or backoff[1] != error_class:
+                _LOGGER.warning("FlyCatcher %s read unavailable (%s)", category, error_class)
         else:
-            self._room_retry_after.pop(device.device_id, None)
-        # Emit once per failure-category transition; avoid flooding the log
-        # every 60 seconds on devices lacking the optional endpoint.
-        new_error = ",".join(sorted(set(failures))) if failures and not combined else ""
-        old_error = self._rooms_error_types.get(device.device_id, "")
-        if new_error != old_error:
-            if new_error:
-                _LOGGER.warning(
-                    "FlyCatcher room discovery unavailable; the thermostat remains available "
-                    "(error_classes=%s, group_count=%d)", new_error, len(group_ids),
-                )
-            elif old_error:
-                _LOGGER.info("FlyCatcher room discovery recovered")
-            self._rooms_error_types[device.device_id] = new_error
+            if self._room_backoffs.pop(key, None):
+                _LOGGER.info("FlyCatcher %s read recovered", category)
 
     async def _request(self, method: str, path: str, body: dict[str, Any] | None = None) -> Any:
         if self._retry_at > time.monotonic():
@@ -381,10 +373,10 @@ class NativeClient(ScheduleClientMixin, ScheduleModesMixin):
                 cool = device.validate_temperature(cool, "cool")
                 if not any(mode in device.allowed_modes for mode in ("Cool", "Auto", "AutoCool")):
                     raise CommandError("The thermostat does not support cooling")
-            if device.mode == "Auto" and (heat is None or cool is None):
+            if device.in_auto_mode and (heat is None or cool is None):
                 raise CommandError("Both temperature limits are required in automatic mode")
             if heat is not None and cool is not None:
-                if device.mode != "Auto" or "Auto" not in device.allowed_modes:
+                if not device.supports_temperature_range:
                     raise CommandError(
                         "A temperature range requires automatic heating/cooling mode"
                     )

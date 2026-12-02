@@ -105,3 +105,74 @@ async def test_unconfirmed_schedule_is_response_data_instead_of_http_error(hass,
     entity = water_state(hass).entity_id
     response = await hass.services.async_call("resideo_native", "set_hot_water_schedule", {"entity_id": entity, "days": {"Sunday": []}, "expected_revision": "fresh"}, blocking=True, return_response=True)
     assert response[entity] == result
+
+
+async def test_resume_without_a_routine_never_reports_following(hass, entry, client):
+    for device in client.devices.values():
+        device.raw["scheduleStatus"] = "Resume"
+        device.values["thermostatSetpointStatus"] = "NoHold"
+    result = {
+        "revision": "current", "schedule_type": "None", "schedule_enabled": True,
+        "schedule_controls_supported": True, "schedule_following": False,
+        "verification_scope": "native_schedule_status",
+    }
+    client.set_schedule_enabled = AsyncMock(return_value=result)
+    entity = hass.states.async_all("climate")[0].entity_id
+    response = await hass.services.async_call(
+        "resideo_native", "set_heating_schedule_enabled",
+        {"entity_id": entity, "enabled": True, "expected_revision": "previous"},
+        blocking=True, return_response=True,
+    )
+    assert response[entity]["schedule_enabled"] is True
+    assert response[entity]["schedule_following"] is False
+
+
+async def test_real_heating_service_moves_native_metadata_and_inserts_new_period(hass, entry, client):
+    """Cover HA action validation, registered entity method, wire body and readback."""
+    from homeassistant.helpers import entity_registry as er
+    from custom_components.resideo_native.protocol.client import NativeClient
+
+    native = NativeClient(None, None)
+    native.devices = client.devices
+    client.get_schedule = native.get_schedule
+    client.set_schedule = native.set_schedule
+    thermostat_id = "T6R-parent"
+    entity = er.async_get(hass).async_get_entity_id("climate", "resideo_native", thermostat_id)
+    assert entity is not None
+    wire = {"scheduleType": "Timed", "scheduleSubType": "EMEA", "timedSchedule": {"days": [
+        {"day": "Monday", "periods": [
+            {"startTime": "06:30:00", "heatSetPoint": 70, "fanSwitch": {"position": "On"}},
+            {"startTime": "22:00:00", "heatSetPoint": 60.8, "priority": {"selectedRooms": [3]}},
+        ]},
+        {"day": "Saturday", "periods": [{"startTime": "08:00:00", "heatSetPoint": 68}]},
+    ]}}
+    puts = []
+
+    async def transport(method, path, body=None):
+        nonlocal wire
+        if method == "PUT":
+            puts.append(body)
+            wire = body
+        return wire
+
+    native._request = AsyncMock(side_effect=transport)
+    current = await hass.services.async_call(
+        "resideo_native", "get_heating_schedule", {"entity_id": entity}, blocking=True, return_response=True
+    )
+    result = await hass.services.async_call(
+        "resideo_native", "set_heating_schedule",
+        {"entity_id": entity, "expected_revision": current[entity]["revision"], "days": {"Monday": [
+            {"time": "06:30", "temperature": 18, "source_time": None},
+            {"time": "07:45", "temperature": current[entity]["days"]["Monday"][0]["temperature"], "source_time": "06:30"},
+            {"time": "22:00", "temperature": 16},
+        ]}}, blocking=True, return_response=True,
+    )
+    assert result[entity]["verification_status"] == "verified"
+    assert len(puts) == 1 and puts[0]["deviceIDs"] == [thermostat_id]
+    morning, moved, evening = puts[0]["timedSchedule"]["days"][0]["periods"]
+    assert "fanSwitch" not in morning
+    assert moved["fanSwitch"] == {"position": "On"}
+    assert moved["startTime"] == "07:45:00" and moved["heatSetPoint"] == 70
+    assert evening["priority"] == {"selectedRooms": [3]}
+    assert all("source_time" not in period for period in (morning, moved, evening))
+    assert "source_time" not in result[entity]["days"]["Monday"][1]

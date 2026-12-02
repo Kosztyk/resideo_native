@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0 — Redesign the scheduler
+
+- Select an installed Resideo thermostat or hot-water zone, then view and edit its week. Geofencing and Sleep, native schedule Pause/Resume, backups and account settings share the device page.
+- Preserve sparse backups and native heating period data. Match Jasper time increments, Celsius display and hot-water window authoring to the Android app.
+- Fix schedule-status readback in mixed-device accounts, independent T10 room-priority recovery and AutoHeat/AutoCool temperature-range writes.
+
 ## 0.3.7 — HACS metadata and CI maintenance
 
 - Add the thermostat integration category and enforce it in packaging checks.

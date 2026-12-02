@@ -12,6 +12,12 @@ This is an independent community integration for the legacy Resideo / Honeywell 
 
 **Quick links:** [Installation](#installation) · [Room sensors and priority](#wireless-room-sensors-and-room-priority) · [Schedule editor](#schedule-entities-and-editor) · [Validation](VALIDATION.md) · [Updating](#updating) · [Troubleshooting](#troubleshooting)
 
+## What's new in v0.4.0
+
+Open **Resideo schedules** to choose a thermostat or hot-water zone from your Home Assistant installation. Each device opens its own weekly overview. Select a day to edit a heating period or a hot-water window, copy the day, then review the changes before saving to Resideo.
+
+The same editor includes Geofencing Home/Away and optional Sleep, switching back to Timed, pausing or resuming heating schedules, JSON backups and account settings. The thermostat's Schedule editor entity and pinned dashboard cards still open that device directly. [Scheduler guide](docs/SCHEDULES.md) · [Release notes](RELEASE_NOTES_0.4.0.md)
+
 ## What's new in v0.3.7
 
 - Maintenance release: add the thermostat integration category, update CI action dependencies and use IPv4 loopback in local HTTP test clients.
@@ -46,7 +52,7 @@ See the [v0.3.5 release notes](RELEASE_NOTES_0.3.5.md).
 | First Alert / Auth0 / Titan-only accounts or devices | Not supported |
 | Total Connect Comfort or Total Connect security systems | Not supported |
 
-The integration is based on the protocol used by Resideo Smart Home Android **6.21.1**, with FlyCatcher room support based on **6.21.2**. An Android phone is not required for setup.
+The integration is based on the protocol used by Resideo Smart Home Android **6.21.1**, with FlyCatcher room support and the scheduler also checked against **6.21.2**. An Android phone is not required for setup.
 
 ## Features
 
@@ -147,35 +153,13 @@ Open **Settings → Devices & services → Resideo Native → your thermostat**.
 | **Add scheduler to sidebar** (`switch`) | Optional shared shortcut, Off by default; saved per account |
 | **Schedule editor** (`sensor`) | Opens the full schedule page for this thermostat |
 
-**Switch to Geofencing is a left/right switch.** The old Press entity is removed
-on upgrade. Its state follows the cloud's schedule type: On for Geofence and Off
-for Timed. Schedule enabled/disabled remains the separate Heating schedule switch.
+The picker reads the Resideo entities in the Home Assistant registry. An account-scoped link limits discovery to that config entry. Eligible heating devices and hot-water zones open their own schedules. A recognized read-only heating schedule shows its reported periods.
 
-- **On:** Home/Away popup → optional **Create Sleep Settings** → **Review & save**
-  → confirm → **Save to Resideo**.
-- **Off:** timed-week popup → edit/import your periods → **Review & save**
-  → confirm → **Save to Resideo**.
-- **Cancel:** closes the popup; the cloud mode and switch state remain unchanged.
+From the thermostat page, **Switch to Geofencing** opens setup over the current HA page. Enter Home and Away temperatures, optionally set Sleep, then review and confirm the change. To return to Timed, use the stored week, a saved backup or your own periods. Opening the form, editing a draft and cancelling it send no schedule write. Heating schedule On/Off uses its own native action.
 
-The popup stays over the current HA page. No command is sent when it opens or
-while a draft is edited. The switch updates after confirmed cloud readback.
-Missing profile values and omitted timed routines receive no invented defaults.
-Export a timed backup before changing type; inactive routines may be omitted by
-Resideo. Sleep start/end and night temperature support overnight periods. The
-same create/edit/remove sleep controls are available in the existing editor,
-including **Edit Geofencing settings** for an already active profile.
+Sleep supports overnight start and end times. New Sleep settings apply daily. Editing a returned Sleep profile with known day coverage keeps that coverage. Phone registration and location permissions belong to the Resideo app. [Sleep protocol](docs/SLEEP_PROTOCOL.md)
 
-Version **0.3.1** corrects the sleep request format from 0.3.0: the final app
-serializer sends a trigger array with all seven days and the sleep times.
-Readback checks day coverage as well as times and temperature. See
-[the protocol investigation](docs/SLEEP_PROTOCOL.md).
-
-Replace the complete integration folder, restart HA and refresh the browser.
-Confirm **Editor 0.3.7** in the full editor or setup popup. Use the hour and
-minute dropdowns for period start times and Sleep start and end. The editor
-entity, Configure options and optional sidebar remain available. Sidebar-only
-changes preserve poll/default-hold values without reloading thermostat controls.
-Thermostats sharing an account show one preference.
+After updating, restart HA and refresh the browser. Periods and Sleep use separate hour and minute selectors, including in the macOS companion app. Sidebar visibility is saved per Resideo account. The optional dashboard resource can use the stable path `/resideo_native/schedule-editor.js`.
 
 Mode is read at startup and once per minute for each supported thermostat, as
 well as after schedule action readback. Phone registration/location permissions

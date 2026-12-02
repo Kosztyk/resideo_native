@@ -174,11 +174,43 @@
         },
         "days": {
           "name": "Timed days",
-          "description": "For Timed: seven day lists, with at least one populated weekday and weekend day."
+          "description": "For Timed: seven day lists, with at least one populated weekday and weekend day. Each supplied list replaces all periods for that day. For a moved period, source_time is its original local time on the same day. A source_time of null marks a new period."
         },
         "geofence": {
           "name": "Geofence temperatures",
           "description": "Home/Away temperatures; optional sleep with start_time, end_time and temperature. sleep: null removes sleep; omitting it preserves the returned profile."
+        }
+      }
+    },
+    "set_heating_schedule": {
+      "name": "Set heating schedule",
+      "description": "Update selected days of a Jasper heating schedule.",
+      "fields": {
+        "days": {
+          "name": "Days and periods",
+          "description": "Each supplied list replaces all periods for that day. For a moved period, source_time is its original local time on the same day. A source_time of null marks a new period."
+        },
+        "expected_revision": {
+          "name": "Expected revision",
+          "description": "Revision returned by the latest schedule read."
+        },
+        "confirm_conversion": {
+          "name": "Confirm geofence conversion",
+          "description": "Confirm the change from Geofence to Timed."
+        }
+      }
+    },
+    "set_hot_water_schedule": {
+      "name": "Set hot-water schedule",
+      "description": "Update selected days of a hot-water schedule using On and Off transitions.",
+      "fields": {
+        "days": {
+          "name": "Days and periods",
+          "description": "Each supplied list replaces all periods for that day. For a moved period, source_time is its original local time on the same day. A source_time of null marks a new period."
+        },
+        "expected_revision": {
+          "name": "Expected revision",
+          "description": "Revision returned by the latest schedule read."
         }
       }
     }

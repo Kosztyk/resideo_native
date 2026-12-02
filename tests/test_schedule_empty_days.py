@@ -169,7 +169,7 @@ async def test_cannot_delete_the_last_active_day_in_either_group(client, raw, de
 async def test_first_creation_still_requires_nonempty_days(client, hot):
     source = {"timedSchedule": None} if hot else {"scheduleType": "None"}
     client._request.return_value = source
-    with pytest.raises(CommandError, match="Monday.*1–6.*no write was sent" if hot else "weekday.*weekend.*no write was sent"):
+    with pytest.raises(CommandError, match="On/Off window.*no write was sent" if hot else "weekday.*weekend.*no write was sent"):
         await client.set_schedule("T6R-parent", {d: [] for d in DAYS}, revision(source), hot_water=hot)
     assert client._request.await_count == 1
 

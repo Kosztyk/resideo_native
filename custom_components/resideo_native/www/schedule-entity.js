@@ -37,17 +37,51 @@ export async function openScheduleModeDialog(hass, url, mode) {
   const header=document.createElement("div");Object.assign(header.style,{display:"flex",alignItems:"center",justifyContent:"space-between",gap:"16px",marginBottom:"16px"});
   const title=document.createElement("h2");title.textContent=mode==="Geofence"?"Geofencing setup":"Timed schedule setup";Object.assign(title.style,{font:"600 22px system-ui",margin:"0"});
   const cancel=document.createElement("button");cancel.textContent="Cancel";Object.assign(cancel.style,{font:"inherit",padding:"9px 16px",borderRadius:"10px",border:"1px solid #ccc",background:surface,color:"inherit",cursor:"pointer"});
-  const caption=document.createElement("p");caption.textContent=(hass.states?.[entity]?.attributes?.friendly_name || entity)+" · Editor 0.3.7";Object.assign(caption.style,{font:"13px system-ui",margin:"4px 0 0",color:"var(--secondary-text-color)"});
+  const caption=document.createElement("p");caption.textContent=(hass.states?.[entity]?.attributes?.friendly_name || entity)+" · Editor 0.4.0";Object.assign(caption.style,{font:"13px system-ui",margin:"4px 0 0",color:"var(--secondary-text-color)"});
   const heading=document.createElement("div");heading.append(title,caption);
   header.append(heading,cancel);dialog.append(style,header);document.body.append(dialog);
   let editor;
-  const close=()=>{if(editor && !editor.canClose)return;dialog.close();dialog.remove();if(activeDialog===dialog)activeDialog=null;};
-  cancel.addEventListener("click",close);dialog.addEventListener("cancel",event=>{event.preventDefault();close();});dialog.showModal();
+  const close = () => {
+    dialog.close();
+    dialog.remove();
+    if (activeDialog === dialog) activeDialog = null;
+  };
+  const requestClose = () => {
+    if (editor && !editor.canClose) return;
+    if (!editor?.hasPopupEdits) {
+      close();
+      return;
+    }
+    const prompt = document.createElement("dialog");
+    prompt.setAttribute("aria-label", "Discard setup changes?");
+    prompt.style.cssText = "border:1px solid var(--divider-color,#aaa);border-radius:16px;padding:24px;max-width:min(340px,90vw);background:var(--card-background-color,#fff);color:inherit";
+    const message = document.createElement("p");
+    message.textContent = "Discard your changes and return to Home Assistant?";
+    const keep = cancel.cloneNode(false);
+    keep.textContent = "Keep editing";
+    keep.autofocus = true;
+    const discard = cancel.cloneNode(false);
+    discard.textContent = "Discard and return";
+    discard.style.margin = "4px";
+    keep.addEventListener("click", () => prompt.close());
+    discard.addEventListener("click", () => { prompt.close(); close(); });
+    prompt.addEventListener("close", () => prompt.remove(), {once:true});
+    prompt.append(message, keep, discard);
+    dialog.append(prompt);
+    prompt.showModal();
+  };
+  cancel.addEventListener("click", requestClose);
+  dialog.addEventListener("cancel", event => {
+    if (event.target !== dialog) return;
+    event.preventDefault();
+    requestClose();
+  });
+  dialog.showModal();
   try {
-    const {PANEL_ELEMENT}=await import("./schedule-editor-0.3.7.js");
+    const {PANEL_ELEMENT}=await import("./schedule-editor-0.4.0.js");
     if(!dialog.isConnected)return;
     editor=document.createElement(PANEL_ELEMENT);editor.setConfig({dialog:true,entity,config_entry:entry,mode});editor.hass=hass;
-    editor.addEventListener("resideo-mode-saved",()=>{dialog.close();dialog.remove();activeDialog=null;});dialog.append(editor);
+    editor.addEventListener("resideo-mode-saved",close);dialog.append(editor);
   } catch(error) {
     const message=document.createElement("p");message.textContent="Could not open schedule setup. Refresh Home Assistant after installing the complete integration folder. "+String(error.message || error);dialog.append(message);
   }

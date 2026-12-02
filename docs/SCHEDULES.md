@@ -1,117 +1,34 @@
-# Schedule editor — Resideo Native 0.3.7
+# Schedule editor — Resideo Native 0.4.0
 
-## Open the visible entity
+## Choose a device
 
-Replace the complete integration folder, restart HA and refresh the browser.
-Open **Settings → Devices & services → Resideo Native → your thermostat** and
-click **Schedule editor**, the entity with a calendar/edit icon and Open state.
-It opens that thermostat's page. Confirm **Editor 0.3.7**.
+Open **Resideo schedules** from the optional sidebar or go to `/resideo-schedules`. The cards show Resideo entities from this Home Assistant installation. A link containing `config_entry` limits the list to that account. The sidebar panel requires an HA administrator. A device's **Schedule editor** entity links directly to the thermostat, and a configured dashboard card opens its pinned entity. **Refresh device list** reads the registry again.
 
-Use the hour and minute dropdowns for heating and hot-water period times and
-the start and end of Geofencing Sleep. The dropdowns avoid the time picker
-crash in the Home Assistant macOS app. On narrow screens, Timed setup places
-the temperature or hot-water state below the time controls.
-Stored minutes outside the allowed increment remain visible. Choose a valid
-minute when saving edited periods or Sleep settings.
-[PR #10](https://github.com/Kosztyk/resideo_native/pull/10)
+For each eligible thermostat or hot-water zone, open the card to load the cloud routine. Offline devices are marked. The editor displays returned read-only heating periods and makes editing available only for supported routine types. A recognized empty schedule can be created or populated from a compatible backup. A failed read is shown as an error.
 
-Each supported thermostat has **Heating schedule**, **Add scheduler to sidebar**
-and **Switch to Geofencing** switches on its device page. They can be added to a
-dashboard. The sidebar switch is Off by default and saves one account preference.
+## Edit the week
 
-The Geofencing switch is a left/right control. On opens the Home/Away popup;
-Off opens the timed-week popup. Each follows **setup → review → confirmed Save**.
-Cancel leaves the current cloud mode and observed switch state unchanged.
-The popup stays on the current HA page and sends no command just by opening.
-The old Press entity is removed during integration setup after a restart.
+Choose a day to inspect the timeline and period list in the thermostat's local time. Each heating period sets the target until the next period. Each hot-water window has an On start and Off end. The state carries over midnight, including Sunday into Monday. A day without transitions inherits the preceding state.
 
-Sleep is optional: use **Create Sleep Settings**, enter Sleep start, Sleep end
-and Night temperature, then **Save sleep settings** into the draft. Continue
-through the main profile review and Save to apply it. Overnight periods are
-allowed; identical start/end times are rejected. Use **Edit sleep settings** or
-**Remove sleep settings** for an existing draft/profile. The full editor has
-these same controls; **Edit Geofencing settings** opens an already active profile.
+- Add, edit or remove a period or window. Use the separate hour and minute selectors in browsers and the macOS companion app.
+- Copy a day to other days, then review the affected days before saving. An existing day may be cleared. Heating needs at least one populated weekday and one populated weekend day.
+- Heating respects the thermostat's reported time increment and uses the app's 15-minute fallback when the legacy Jasper response omits it. The hot-water grid is 10 minutes, with up to three On windows and six transitions per day. Stored values remain visible when reading a routine.
+- **Review** shows the proposed changes. Confirming the final save sends one write to Resideo. The integration checks the revision from a fresh read and verifies the result with subsequent reads.
+- Returning with pending edits gives a choice to keep editing or discard and return. Reloading gets the stored schedule. Backups export the stored timed week. Import puts a compatible backup into the draft for review.
 
-Export a timed backup before changing type. If Resideo omits the inactive timed
-routine, import a backup through the full editor or enter your own periods in
-the popup. Missing Home/Away and sleep values stay blank. Phone registration
-and location permissions stay in the official app.
+## Geofencing, Sleep and schedule status
 
-Direct `switch.turn_on/off` calls cannot collect form inputs. They create a
-setup notification/link and do not change the cloud mode. Automations should
-use `set_heating_schedule_mode` with explicit parameters. The observed mode is
-read at startup, once per minute and on schedule-action readback.
+From the thermostat page, open Geofencing setup to enter Home and Away temperatures. Add, edit or remove optional Sleep and set its start, end and overnight temperature. Saving Sleep in the form stages it for the profile review. A new Sleep profile applies daily. For a known existing Sleep trigger, edits preserve its active days. Phone location permissions and registration are managed in the Resideo app.
 
-The integration loads its local
-navigation module automatically; no manual dashboard resource is needed for
-entity navigation. It only handles its own marked editor entities on normal
-taps; unrelated entity popups and explicit entity settings are left alone.
+To switch back to Timed, use the inactive week returned by Resideo, import your backup or enter the week. Review the values and explicitly confirm a mode change. Export a timed backup before switching if you want to keep a local copy. The cloud may omit an inactive routine.
 
-The Configure gear keeps HA's native poll/default-hold/sidebar options.
-**Integration settings** on the editor is an alternative. The visible **Add
-scheduler to sidebar** toggle at the top of the editor is Off by default.
-Click to enable it; click again to disable this account's preference. It uses
-HA's options flow and applies without reloading the thermostat integration.
-Save/discard a schedule draft before toggling it. With multiple accounts the
-shared shortcut is visible while any account enables it. The preference applies
-to Home Assistant users, not just this browser. Editor links scope the picker to their account and selected
-thermostat. Direct path: `/resideo-schedules`. The normal climate popup remains
-HA's standard thermostat control.
+**Pause schedule** and **Resume schedule** use the native heating schedule status endpoint. The schedule type, its periods and manual holds are separate controls. A sparse routine can be paused or resumed. When status is confirmed but the routine could not be refreshed, reload before editing. The Heating schedule switch reports the observed status. DHW follows its own auto/on/off/boost controls.
 
-## Native schedule On/Off
+## Account settings and device switches
 
-Use the **Heating schedule** switch on the thermostat device page, or reviewed
-**Turn schedule off/on** buttons in the editor. They call the app's dedicated
-native schedule-status API, retaining the saved routine.
+The scheduler and the integration's native **Configure** gear expose the account refresh interval, default hold and sidebar preference. The sidebar is off by default. It remains visible while any configured account enables it. A sidebar-only change applies immediately.
 
-Inside the editor, use **Switch to Geofencing** above the On/Off controls for the
-explicit mode-change form. The dropdown remains an alternative. Both open a draft; neither sends a command
-until values are reviewed and Save is confirmed.
-
-No PermanentHold, NoHold, temperature or HVAC-mode command is sent for this
-operation. Manual holds, native schedule status and heating mode are separate.
-Native On/Off does not validate or replace timed periods. A sparse routine or
-an inactive `None` schedule type can be resumed through the status endpoint.
-The weekday/weekend minimum remains a period-edit rule. After status readback,
-the routine is fetched afresh. If that fetch fails, native On/Off success stays
-confirmed while editing is blocked until a new load.
-
-The switch reads the reported native `scheduleStatus`, never inferring it from
-a hold. Missing status produces unknown. If verification is unconfirmed, it
-keeps the observed state and exposes `last_command_verification`.
-
-DHW retains its existing auto/on/off/boost controls. The heating-only schedule
-status endpoint is not applied to the nested DHW zone.
-
-## Read, edit, review and save
-
-Load the actual cloud routine. No example household schedule is installed.
-Heating rows use thermostat-local time and the device's display temperature
-unit. DHW rows are On/Off transitions on the app's **10-minute grid**:
-07:00, 07:10, 07:20, etc. A transition applies until the next one, including
-across midnight. An empty day removes transitions; it does not mean Off all day.
-
-Add/delete periods, copy days, then **Review & save**. Only **Save to Resideo**
-sends a command. A partial update replaces the complete list of each supplied
-day and merges untouched days from a fresh cloud response. Existing edited
-days allow 0–6 periods. Heating must retain a populated weekday and weekend
-day, following the maintainer's native-app observation. Empty Timed weeks are
-readable for repair; no replacement temperatures are invented.
-
-The requester confirmed heating/DHW action-based edits, row/day deletion and
-whole-week restoration on 0.3.1, with verified readback and other days unchanged.
-They did not test visual deletion or the popup flows. See
-[the evidence matrix](TESTING_2026-10-27.md) and
-[the deletion test](DELETION_TEST_PLAN.md) for that remaining coverage.
-
-Dirty drafts block device switching. Discard/reload abandons the draft.
-Revision checks prevent overwriting a change already visible in the fresh
-pre-write GET. There is no traced atomic compare-and-swap; avoid simultaneous
-app/HA editing during a save. Schedules load on demand, without a push
-subscription or automatic schedule polling.
-
-Heating validates reported `allowedTimeIncrements` when available. DHW uses
-the traced 10-minute app grid. Invalid times are rejected locally, never rounded.
+On a supported thermostat, the **Heating schedule**, **Switch to Geofencing** and **Add scheduler to sidebar** switches can also be added to a dashboard. **Switch to Geofencing** opens a reviewed Geofence or Timed setup dialog. The switch reflects the observed cloud mode. Direct switch service calls provide a setup link. Automations can use `set_heating_schedule_mode` with explicit values and confirmation. The integration reads the reported mode at startup, once per minute and on schedule-action readback.
 
 ## Readback verification
 
@@ -154,8 +71,7 @@ household routines. Import validates kind, units and periods and changes only
 the draft; it never imports an old revision.
 
 Recognized no-schedule responses can open a blank first-time draft. Heating
-uses all seven day lists and the day-group minimum; a new DHW routine needs
-1–6 transitions per day. A GET error/404/unknown shape is not an empty routine.
+uses all seven day lists and the day-group minimum; a new DHW routine takes all seven day lists and needs an On/Off window. Days can be empty. A GET error/404/unknown shape is not an empty routine.
 First-time creation remains outside current live testing.
 
 ## Actions
@@ -182,12 +98,46 @@ response_variable: current_schedule
 On/Off takes `enabled: true/false` and a fresh `expected_revision`.
 Mode takes Timed/Geofence, `confirm_change: true`, a fresh revision, and either
 all seven `days` lists or `geofence: {home_temperature: NUMBER, away_temperature: NUMBER}`.
-Use owner-chosen temperatures. Heating rows are `{time: "07:15", temperature: 19.5}`;
-DHW rows are `{time: "07:10", state: "On"}`. These are shapes, not defaults.
+Heating rows take `time` and `temperature` in the thermostat’s selected unit.
+The action returns the converted temperature at service precision. For example,
+a native 70 °F is returned as 21.111111 °C and displayed as 21 °C in the
+scheduler. When moving, copying or backing up periods, keep the returned value.
+Supplying exactly 21 °C explicitly programs 69.8 °F.
+Hot-water rows take `time` and `state` (`On` or `Off`). Each supplied day
+replaces that day's list, so include every row to keep on that day. Omit
+untouched days from a partial update.
 
-Times must be increasing and unique; optional seconds must be :00 and 24:00 is
-unsupported. Revision hashes include native metadata and are not increasing
-counters. Always fetch afresh before a write.
+When moving a period, include its original local start time in the optional
+`source_time` field. Home Assistant carries that period's native settings
+(such as fan mode and room priority) to its new time. Set `source_time: null`
+for a newly inserted row, including when reusing a time freed by a move.
+The original time belongs to the same day, target device and loaded revision.
+It can be used once per day. Existing callers can omit it when matching is
+unambiguous. Reads and exported backups omit this write-only field.
+
+For example, if the loaded Monday contains just a 06:30 and a 22:30 period,
+the following action moves its morning period to 07:15, inserts a new midday
+period, and keeps the evening period. Replace the entity and temperatures
+with those from your own schedule.
+
+```yaml
+action: resideo_native.set_heating_schedule
+target:
+  entity_id: climate.replace_with_your_thermostat
+data:
+  expected_revision: "{{ current_schedule['climate.replace_with_your_thermostat']['revision'] }}"
+  days:
+    Monday:
+      - {time: "07:15", temperature: 19.5, source_time: "06:30"}
+      - {time: "12:00", temperature: 18, source_time: null}
+      - {time: "22:30", temperature: 16}
+response_variable: saved_schedule
+```
+
+List rows in increasing order with unique start times. Times accept
+`HH:MM` or `HH:MM:00` from 00:00 through 23:59 on the device's supported
+grid. Fetch a fresh revision before writing because the revision covers
+native period metadata as well as visible times and temperatures.
 
 See [per-device actions](ACTION_TEST_PLAN.md), [On/Off test](SCHEDULE_CONTROLS_TEST_PLAN.md)
 and [Sunday/DHW retest](READBACK_RETEST.md).
@@ -197,7 +147,7 @@ and [Sunday/DHW retest](READBACK_RETEST.md).
 For an embedded editor, register this JavaScript module resource:
 
 ```text
-/resideo_native/schedule-editor-0.3.7.js
+/resideo_native/schedule-editor.js
 ```
 
 ```yaml
@@ -209,7 +159,7 @@ The normal Schedule editor entity needs no manual resource entry.
 
 ## Protocol evidence and scope
 
-Supplied Resideo Smart Home Android **6.21.1** APK:
+Legacy schedule routes traced in Resideo Smart Home Android **6.21.1** and checked against **6.21.2**:
 
 | Operation | Method/path | Symbols |
 | --- | --- | --- |
@@ -230,6 +180,5 @@ selectable minute values with that increment. This is the basis for the DHW grid
 EMEA PUT periods exclude `periodType`/`isCancelled`, as established by earlier
 live server errors and successful corrections. One selected parent is addressed.
 Supported scope is heating-only legacy Jasper/EMEA and its reported DHW zone.
-NA/cooling/partner schedules, phone setup and >6 periods are
-outside this build. New On/Off and retry acceptance still need live testing.
+Recognized NA heating routines can be viewed. Cooling and partner schedule writers, phone setup and more than six periods per day are outside this build. New On/Off and retry acceptance still need live testing.
 See [VALIDATION.md](../VALIDATION.md).

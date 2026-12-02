@@ -1,9 +1,14 @@
-/* Resideo Native 0.3.7. Local UI; all account access stays in HA. */
+/* Resideo Native 0.4.0. Local UI; all account access stays in HA. */
+import {discoverScheduleCards, pickerStyle, renderScheduleMasthead, renderSchedulePicker} from "./schedule-picker.js?v=0.4.0";
+import {renderWeek, handleWeekClick, hotWaterWeekError} from "./schedule-week.js?v=0.4.0";
+
 export const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
-export const EDITOR_VERSION = "0.3.7";
+export const EDITOR_VERSION = "0.4.0";
 export const PANEL_ELEMENT = `resideo-schedule-panel-${EDITOR_VERSION.replaceAll(".", "-")}`;
 const clone = (v) => JSON.parse(JSON.stringify(v));
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const shownTemperature=(value,unit)=>typeof value==="number" && Number.isFinite(value)
+  ? (unit==="Celsius"?Math.round(value*2)/2:unit==="Fahrenheit"?Math.round(value):value) : null;
 const shownTime = v => /^\d{2}:\d{2}(?::00)?$/.test(v || "") ? v.slice(0, 5) : v || "";
 // PR #10 by Alex-ley-scrub: use hour/minute selects instead of the native time picker,
 // which crashes the Home Assistant macOS app. Retain existing off-grid minutes
@@ -28,11 +33,30 @@ const fieldValue = t => {
 export function normalizedDays(days = {}) {
   return Object.fromEntries(DAYS.map(day => [day, (days[day] || []).map(p => ({...p, time: shownTime(p.time)}))]));
 }
-export function changedDays(before, after) {
-  const a = normalizedDays(before), b = normalizedDays(after);
-  return Object.fromEntries(DAYS.filter(d => JSON.stringify(a[d]) !== JSON.stringify(b[d])).map(d => [d, clone(b[d])]));
+// Row provenance belongs to one native day. Display comparisons, creation and
+// portable backups operate on the public schedule fields only.
+function publicPeriods(periods) {
+  return periods.map(({source_time, ...period}) => period);
 }
-export function validateDraft(days, hot, limits = [], maxPeriods = 6, fullWeek = false, allowEmptyDays = !fullWeek || !hot, timeStep = hot ? 10 : null) {
+function publicWeek(days) {
+  return Object.fromEntries(Object.entries(normalizedDays(days)).map(([day, periods]) => [day, publicPeriods(periods)]));
+}
+function comparablePeriods(periods) {
+  return publicPeriods(periods)
+    .sort((a,b)=>String(a.time ?? "").localeCompare(String(b.time ?? "")))
+    .map(period=>Object.entries(period).sort(([a],[b])=>a.localeCompare(b)));
+}
+function orderedHotWaterDays(days) {
+  if(!days || typeof days!=="object" || Array.isArray(days))return days;
+  return Object.fromEntries(Object.entries(days).map(([day,periods])=>[day,Array.isArray(periods)?
+    [...periods].sort((a,b)=>String(a?.time ?? "").localeCompare(String(b?.time ?? ""))):periods]));
+}
+export function changedDays(before, after) {
+  const a=normalizedDays(before), b=normalizedDays(after);
+  return Object.fromEntries(DAYS.filter(day=>JSON.stringify(comparablePeriods(a[day]))!==JSON.stringify(comparablePeriods(b[day])))
+    .map(day=>[day,clone(b[day])]));
+}
+export function validateDraft(days, hot, limits = [], maxPeriods = 6, fullWeek = false, allowEmptyDays = true, timeStep = hot ? 10 : 15, allowSourceTime = false, originalDays = null) {
   if (!days || typeof days !== "object" || Array.isArray(days)) return "Days must be an object.";
   if (fullWeek && DAYS.some(d => !Object.hasOwn(days, d))) return "A new timed schedule requires all seven days.";
   for (const [day, periods] of Object.entries(days)) {
@@ -42,11 +66,15 @@ export function validateDraft(days, hot, limits = [], maxPeriods = 6, fullWeek =
     let previous = "";
     for (const p of periods) {
       if (!p || typeof p !== "object") return `${day}: invalid period.`;
-      const keys = Object.keys(p).sort().join(",");
+      if (allowSourceTime && Object.hasOwn(p,"source_time") && p.source_time !== null &&
+          !/^(?:[01]\d|2[0-3]):[0-5]\d(?::00)?$/.test(p.source_time)) return `${day}: invalid original period time.`;
+      const keys = Object.keys(p).filter(k=>!allowSourceTime || k!=="source_time").sort().join(",");
       if (keys !== (hot ? "state,time" : "temperature,time")) return `${day}: invalid period fields.`;
       if (!/^(?:[01]\d|2[0-3]):[0-5]\d(?::00)?$/.test(p.time || "")) return `${day}: choose a valid time.`;
       const time = p.time.slice(0, 5);
-      if (timeStep && (Number(time.slice(0,2))*60+Number(time.slice(3,5)))%timeStep) return `${day}: times must use ${timeStep}-minute increments. Choose a valid minute before saving.`;
+      const source=Object.hasOwn(p,"source_time")?shownTime(p.source_time):time;
+      const retained=source===time && originalDays?.[day]?.some(original=>shownTime(original.time)===time);
+      if (timeStep && !retained && (Number(time.slice(0,2))*60+Number(time.slice(3,5)))%timeStep) return `${day}: times must use ${timeStep}-minute increments. Choose a valid minute before saving.`;
       if (time <= previous) return `${day}: times must be in increasing order without duplicates.`;
       previous = time;
       if (hot) {
@@ -72,11 +100,13 @@ export function makeSaveRequest(entity, baseline, draft, confirmConversion = fal
   if (!baseline?.revision || baseline.write_supported === false) throw new Error("Load a supported cloud schedule before saving.");
   const hot = entity.startsWith("water_heater.");
   const full = requiresFullWeek(baseline, hot);
-  const days = full ? normalizedDays(draft) : changedDays(baseline.days, draft);
+  const days = full ? publicWeek(draft) : changedDays(baseline.days, draft);
   if (!Object.keys(days).length) throw new Error("There are no changes to save.");
-  const error = validateDraft(days, hot, baseline.temperature_limits || [], baseline.max_periods_per_day || 6, full, !full || !hot, baseline.time_step_minutes || (hot ? 10 : null));
+  const error = validateDraft(days, hot, baseline.temperature_limits || [], baseline.max_periods_per_day || 6, full, true, baseline.time_step_minutes || (hot ? 10 : 15), true, baseline.days);
   if (error) throw new Error(error);
-  if (!hot && heatingWeekError(draft)) throw new Error(heatingWeekError(draft));
+  const weekError=hot ? hotWaterWeekError(draft,baseline.max_periods_per_day || 6,baseline.time_step_minutes || 10,baseline.days) : heatingWeekError(draft);
+  if (weekError) throw new Error(weekError);
+  if (hot && full && !Object.values(days).some(periods=>periods.length)) throw new Error("Add at least one hot-water On/Off window to the week.");
   if (baseline.requires_conversion && !confirmConversion) throw new Error("Confirm the switch from geofence to timed schedule.");
   return {type: "call_service", domain: "resideo_native", service: `set_${hot ? "hot_water" : "heating"}_schedule`,
     target: {entity_id: entity}, service_data: {days, expected_revision: baseline.revision,
@@ -97,7 +127,7 @@ export function makeModeRequest(entity, baseline, mode, days, geofence, confirme
   const request=controlRequest(entity,baseline,"set_heating_schedule_mode",{});
   let data={mode,confirm_change:true};
   if (mode==="Timed") {
-    const week=normalizedDays(days),problem=validateDraft(week,false,baseline.temperature_limits || [],6,true,true,baseline.time_step_minutes);
+    const week=publicWeek(days),problem=validateDraft(week,false,baseline.temperature_limits || [],6,true,true,baseline.time_step_minutes || 15,false,baseline.days);
     if (problem || heatingWeekError(week)) throw new Error(problem || heatingWeekError(week));
     data.days=week;
   } else {
@@ -108,18 +138,18 @@ export function makeModeRequest(entity, baseline, mode, days, geofence, confirme
     }
     data.geofence=input;
     if(Object.hasOwn(geofence || {},"sleep")){
-      if(geofence.sleep!==null){const problem=sleepDraftError(geofence.sleep,baseline.temperature_limits || [],baseline.time_step_minutes);if(problem)throw new Error(problem);}
+      if(geofence.sleep!==null){const problem=sleepDraftError(geofence.sleep,baseline.temperature_limits || [],baseline.time_step_minutes || 15,baseline.geofence_settings?.sleep);if(problem)throw new Error(problem);}
       data.geofence.sleep=geofence.sleep===null?null:clone(geofence.sleep);
     }
   }
   request.service_data={...request.service_data,...data};return request;
 }
 
-export function sleepDraftError(sleep,limits=[],step=null) {
+export function sleepDraftError(sleep,limits=[],step=null,original=null) {
   if(!sleep || Object.keys(sleep).sort().join(",")!=="end_time,start_time,temperature")return "Enter sleep start, end and temperature.";
   if(![sleep.start_time,sleep.end_time].every(t=>/^(?:[01]\d|2[0-3]):[0-5]\d(?::00)?$/.test(t || "")))return "Enter valid sleep start and end times.";
   if(sleep.start_time.slice(0,5)===sleep.end_time.slice(0,5))return "Sleep start and end must be different.";
-  if(step && [sleep.start_time,sleep.end_time].some(t=>(Number(t.slice(0,2))*60+Number(t.slice(3,5)))%step))return `Sleep times must use ${step}-minute increments. Choose a valid minute before saving.`;
+  if(step && ["start_time","end_time"].some(k=>shownTime(sleep[k])!==shownTime(original?.[k]) && (Number(sleep[k].slice(0,2))*60+Number(sleep[k].slice(3,5)))%step))return `Sleep times must use ${step}-minute increments. Choose a valid minute before saving.`;
   if(validateDraft({Monday:[{time:"00:00",temperature:sleep.temperature}]},false,limits))return "Enter a sleep temperature within the thermostat limits.";
   return null;
 }
@@ -167,6 +197,20 @@ const STYLE = `
 @container resideo-schedule-editor (max-width:480px){${NARROW_STYLE}}
 `;
 
+const DEVICE_STYLE = `
+.schedule-page .device-shell{padding-block:26px 40px;min-width:0}
+.device-shell .crumb{color:var(--secondary-text-color,#586360);background:none;border:0;padding:7px 0;margin:0 0 16px}
+.device-shell .device-intro{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-bottom:22px}
+.device-shell .device-intro h1{font-size:clamp(28px,4.2vw,52px);letter-spacing:-.05em;line-height:1.04}
+.device-shell .desc{color:var(--secondary-text-color,#586360);margin:7px 0}
+.device-shell .profile-values{display:grid;grid-template-columns:max-content 1fr;gap:9px 22px}
+.device-shell .profile-values dd{margin:0}.device-shell .tools{align-items:center}
+.device-shell .status{margin-top:10px}.device-shell .week{min-width:0}
+.device-shell .leave-dialog{background:var(--card-background-color,#fff);color:var(--primary-text-color,#1f2726);border:1px solid var(--divider-color,#dce1dc);border-radius:16px;max-width:min(420px,90%);padding:24px}
+.device-shell .leave-dialog::backdrop{background:#0007}
+.popup .device-shell{padding:0;width:100%}.popup .review{position:static;background:none;padding:0;display:block}.popup .modal{max-width:100%;max-height:none;box-shadow:none;padding:6px}
+@media(max-width:480px){.device-shell .panel,.device-shell .layout{min-width:0}.device-shell .layout{grid-template-columns:minmax(0,1fr)}}
+`;
 const ElementBase = globalThis.HTMLElement || class {};
 export class ResideoScheduleEditor extends ElementBase {
   constructor() {
@@ -180,7 +224,10 @@ export class ResideoScheduleEditor extends ElementBase {
     this._sleepEditing=false;this._sleepDraft={};
     this._entryByEntity=new Map(); this._entryFilter=new URLSearchParams(globalThis.location?.search || "").get("config_entry") || "";
     this._optionsForm=null; this._optionsValues={};
-    this._sidebarByEntry=new Map(); this._sidebarLoading=null;
+    this._cards=[]; this._owner=null; this._ownerMissing=false; this._writePending=false;
+    this._discoveryNonce=0; this._showIds=false; this._pane="device";
+    this._sleepChanged=false; this._leavePrompt=false;
+    this._sidebarByEntry=new Map(); this._accountGeneration=0; this._optionsContext=null;
     const requestedMode=new URLSearchParams(globalThis.location?.search || "").get("mode");
     this._requestedMode=["Timed","Geofence"].includes(requestedMode)?requestedMode:null;
     this.shadowRoot.addEventListener("click", e => this._onClick(e));
@@ -192,7 +239,7 @@ export class ResideoScheduleEditor extends ElementBase {
     });
     this.shadowRoot.addEventListener("keydown", e => {
       if (!this._review) return;
-      if (e.key === "Escape" && !this._busy) {this._review = false; this._enabledReview=null; this.render(); return;}
+      if (e.key === "Escape" && !this._busy) {e.preventDefault();e.stopPropagation();this._review = false; this._enabledReview=null; this.render(); return;}
       if (e.key === "Tab") {
         const elements = [...this.shadowRoot.querySelectorAll('.modal button:not(:disabled), .modal input:not(:disabled)')];
         const first = elements[0], last = elements.at(-1), active = this.shadowRoot.activeElement;
@@ -203,9 +250,22 @@ export class ResideoScheduleEditor extends ElementBase {
   }
   setConfig(config) {
     if (!config || typeof config !== "object") throw new Error("Editor configuration is required.");
-    this._config = config; this._selected = config.entity || this._selected;
-    this._entryFilter=config.config_entry || this._entryFilter;
-    if(["Timed","Geofence"].includes(config.mode))this._requestedMode=config.mode;
+    const previous=this._config, query=new URLSearchParams(globalThis.location?.search || "");
+    const entry=config.config_entry || query.get("config_entry") || "";
+    const sameRoute=!config.config_entry || !query.has("config_entry") || config.config_entry===query.get("config_entry");
+    const entity=config.entity || (sameRoute && query.get("entity")) || "";
+    const mode=config.mode || (sameRoute && entity===query.get("entity") && query.get("mode")) || null;
+    const scopeChanged=!previous || previous.entity!==config.entity || previous.config_entry!==config.config_entry;
+    this._config=config;
+    if (scopeChanged) {
+      this._discoveryNonce++; this._loadingEntities=false; this._loadedEntities=false;
+      this._cards=[];this._entities=[];this._entryByEntity.clear();
+      this._resetDevice(entity); this._entryFilter=entry;
+    }
+    if(scopeChanged || previous?.mode!==config.mode) {
+      this._requestedMode=["Timed","Geofence"].includes(mode)?mode:null;
+    }
+    if(scopeChanged && this.isConnected && this._hass)void this._fetchEntities();
     this.render();
   }
   get canClose(){return !this._busy;}
@@ -217,40 +277,94 @@ export class ResideoScheduleEditor extends ElementBase {
   get hass() {return this._hass;}
   connectedCallback() {this.render(); if (this._hass && !this._loadedEntities) this._fetchEntities();}
   disconnectedCallback() {
-    this._nonce++; this._busy = false; this._loadingEntities = false;
-    const flow=this._optionsForm;this._optionsForm=null;
-    if(flow?.flow_id && this._hass?.callApi)void this._hass.callApi("DELETE",`config/config_entries/options/flow/${flow.flow_id}`).catch(()=>{});
+    if(this._writePending){
+      this._uncertain=true;this._writePending=false;
+      this._message="A write was in progress when the editor closed. Check the Resideo app and reload before another write.";
+      this._messageType="warning";
+    }
+    this._nonce++; this._discoveryNonce++; this._busy = false; this._loadingEntities = false; this._loadedEntities=false;
+    this._resetOptions();
   }
   get hot() {return this._selected.startsWith("water_heater.");}
   get fullWeek() {return requiresFullWeek(this._baseline, this.hot) || this._targetMode==="Timed" && this._baseline?.schedule_type!=="Timed";}
   get dirty() {return !!this._baseline?.revision && (this._targetMode && this._targetMode!==this._baseline.schedule_type || this._targetMode==="Geofence" && JSON.stringify(this._geoDraft)!==JSON.stringify(this._geoValues(this._baseline.geofence_settings)) || this._newDraft || Object.keys(changedDays(this._baseline.days, this._draft)).length > 0);}
   _geoValues(profile){return {home_temperature:profile?.home_temperature ?? null,away_temperature:profile?.away_temperature ?? null,...(profile?.sleep?{sleep:clone(profile.sleep)}:{})};}
   _stateName(id) {return this._hass?.states?.[id]?.attributes?.friendly_name || id;}
+  _resetDevice(id="") {
+    this._resetOptions();this._nonce++;this._requestedMode=null;
+    this._selected=id; this._owner=null; this._ownerMissing=false; this._writePending=false;
+    this._baseline=null; this._draft={}; this._day=DAYS[0]; this._targets.clear();
+    this._busy=false; this._newDraft=false; this._targetMode=null; this._enabledReview=null;
+    this._review=false; this._conversionConfirmed=false; this._uncertain=false;
+    this._geoDraft={}; this._sleepDraft={}; this._sleepEditing=false; this._sleepChanged=false;
+    this._pane="device"; this._leavePrompt=false; this._message=""; this._messageType="";
+  }
   async _fetchEntities() {
-    if (!this._hass?.connection) return;
-    this._loadingEntities = true;
+    if (!this._hass?.connection || this._loadingEntities) return;
+    const nonce=++this._discoveryNonce;
+    this._loadingEntities=true;
     try {
-      const list = await this._hass.connection.sendMessagePromise({type:"config/entity_registry/list"});
-      const own=list.filter(e=>e.platform==="resideo_native" && !e.disabled_by && /^(climate|water_heater)\./.test(e.entity_id) && (!this._entryFilter || e.config_entry_id===this._entryFilter));
-      this._entryByEntity=new Map(own.map(e=>[e.entity_id,e.config_entry_id]));
-      this._entities = own.map(e=>e.entity_id).sort((a,b) => this._stateName(a).localeCompare(this._stateName(b)));
-      this._loadedEntities = true;
-      if (this._selected && !this._entities.includes(this._selected)) this._selected = "";
-      if (!this._selected && this._entities.length === 1) this._selected = this._entities[0];
-      this.render();
-      void this._loadSidebar();
-      if (this._selected && !this._baseline) await this.loadSchedule();
-    } catch (e) {this._message = `Could not list Resideo entities: ${e.message || e}`; this._messageType = "error"; this.render();}
-    finally {this._loadingEntities = false;}
+      const cards=await discoverScheduleCards(this._hass,this._entryFilter);
+      if (nonce!==this._discoveryNonce) return;
+      this._cards=cards;
+      this._entities=cards.map(card=>card.id);
+      this._entryByEntity=new Map(cards.map(card=>[card.id,card.entryId]));
+      this._loadedEntities=true;
+      const card=cards.find(card=>card.id===this._selected);
+      if(this._selected){
+        const sameOwner=card && (!this._owner ||
+          this._sameOwner(this._owner,card));
+        if (!sameOwner || !card.available || card.supported===false) {
+          this._nonce++; this._busy=false; this._ownerMissing=true;
+          this._message=!sameOwner?"This device is no longer available under the selected account.":card.supported===false?"This device does not support this scheduler.":"This device is currently unavailable.";
+          this._messageType="warning";
+        } else {
+          if(this._ownerMissing){this._uncertain=true;this._message="Device available again. Reload its schedule before editing.";this._messageType="warning";}
+          this._ownerMissing=false; this._owner=card;
+          if (!this._baseline) await this.loadSchedule();
+        }
+      }
+    } catch (e) {
+      if(nonce===this._discoveryNonce){
+        this._loadedEntities=true; this._message=`Could not list Resideo devices: ${e.message || e}`; this._messageType="error";
+      }
+    } finally {
+      if(nonce===this._discoveryNonce){this._loadingEntities=false;this.render();}
+    }
+  }
+  async _openDevice(id) {
+    const card=this._cards.find(c=>c.id===id);
+    if (this._loadingEntities || !this._loadedEntities || !card || !card.available || card.supported===false ||
+        this._entryFilter && card.entryId!==this._entryFilter) return;
+    this._resetDevice(id); this._owner=card;
+    await this.loadSchedule();
+    this.shadowRoot.querySelector("h1")?.focus({preventScroll:true});
+  }
+  _sameOwner(original,current) {
+    return !!original && !!current && current.id===original.id && current.entryId===original.entryId &&
+      current.uniqueId===original.uniqueId && current.deviceId===original.deviceId;
+  }
+  async _confirmWriteTarget(owner) {
+    let cards;
+    try {
+      cards=await discoverScheduleCards(this._hass,this._entryFilter);
+    } catch {
+      throw new Error("Could not verify the selected device in Home Assistant; no write was sent.");
+    }
+    const current=cards.find(card=>card.id===owner.id);
+    if (!this._sameOwner(owner,current) || !current.available || current.supported===false) {
+      if(this._owner===owner)this._ownerMissing=true;
+      throw new Error("The selected device changed or is unavailable. Refresh the device list; no write was sent.");
+    }
   }
   async _call(request) {
     const result = await this._hass.connection.sendMessagePromise(request);
-    const response = result?.response?.[this._selected];
+    const response = result?.response?.[request.target.entity_id];
     if (!response || typeof response !== "object") throw new Error("Home Assistant returned no schedule response. Check the integration version and log.");
     return response;
   }
   async loadSchedule(discard = false) {
-    if (!this._selected || this._busy) return;
+    if (!this._selected || this._busy || this._ownerMissing || !this._owner) return;
     if (this.dirty && !discard) {this._message = "You have unsaved edits. Use Discard & reload to fetch the cloud schedule."; this._messageType = "error"; this.render(); return;}
     const nonce = ++this._nonce;
     this._busy = true; this._message = ""; this._review = false; this.render();
@@ -260,18 +374,18 @@ export class ResideoScheduleEditor extends ElementBase {
       this._baseline = clone(schedule); this._draft = normalizedDays(schedule.days);
       this._newDraft = false; this._conversionConfirmed = false;
       this._targetMode=null; this._enabledReview=null; this._uncertain=false;
-      this._geoDraft=this._geoValues(schedule.geofence_settings);this._sleepEditing=false;
+      this._geoDraft=this._geoValues(schedule.geofence_settings);this._sleepEditing=false;this._sleepChanged=false;this._pane="device";
       if (!schedule.revision || schedule.status === "unrecognized_response") {
         this._message = `${schedule.message || "The cloud returned an unsupported schedule."}\n${JSON.stringify(schedule.response_structure || {})}`;
         this._messageType = "error";
       } else {this._message = "Loaded from Resideo. Changes stay in this draft until you save."; this._messageType = "";}
-    } catch (e) {if (nonce === this._nonce) {this._message = `${e.message || e}`; this._messageType = "error";}}
+    } catch (e) {if (nonce === this._nonce) {this._message = `${e.message || e}`; this._messageType = "error";}return;}
     finally {if (nonce === this._nonce) {this._busy = false; this.render();}}
-    if(this._requestedMode && !this.hot && this._baseline?.revision && this._baseline.schedule_controls_supported && this._baseline.write_supported!==false){
-      const mode=this._requestedMode;this._requestedMode=null;this._chooseMode(mode);
+    if(nonce===this._nonce && this._requestedMode && !this.hot && this._baseline?.revision && this._baseline.schedule_controls_supported && this._baseline.write_supported!==false){
+      const mode=this._requestedMode;this._requestedMode=null;this._pane=mode==="Geofence"?"geofence":"timed";this._chooseMode(mode);
     }
   }
-  _summary(periods) {return (periods || []).map(p => `${shownTime(p.time)} ${this.hot ? p.state || "—" : `${p.temperature ?? "—"}°`}`).join(" · ") || "No timed periods";}
+  _summary(periods) {return (periods || []).map(p => `${shownTime(p.time)} ${this.hot ? p.state || "—" : `${shownTemperature(p.temperature,this._baseline?.temperature_unit) ?? "—"}°`}`).join(" · ") || "No timed periods";}
   _bar(periods) {
     const items = (periods || []).filter(p => /^(?:[01]\d|2[0-3]):[0-5]\d/.test(p.time || ""));
     if (!items.length) return "";
@@ -284,58 +398,158 @@ export class ResideoScheduleEditor extends ElementBase {
     }); return `<div class="bar" aria-hidden="true">${html}</div>`;
   }
   render() {
-    if (!this.shadowRoot) return;
-    if(this._config?.dialog && this._review){this.shadowRoot.innerHTML=`<style>${STYLE}.review{position:static;display:block;background:transparent;padding:0}.modal{width:100%;max-height:none;padding:8px;box-shadow:none}</style>${this._reviewHTML()}`;return;}
-    if(this._config?.dialog && !this._baseline?.revision){this.shadowRoot.innerHTML=`<style>${STYLE}</style><p role="status">${esc(this._message || "Loading the current schedule…")}</p><button data-action="load" ${this._busy?"disabled":""}>Load from Resideo</button>`;return;}
-    const b = this._baseline, ready = b?.revision && b.write_supported !== false;
-    const editable = ready && this._targetMode!=="Geofence" && (!this.fullWeek || this._newDraft);
-    const unit = b?.temperature_unit === "Fahrenheit" ? "°F" : "°C";
-    const changed = b?.revision ? changedDays(b.days, this._draft) : {};
-    const periods = this._draft[this._day] || [];
-    const disabled = this._busy ? "disabled" : "";
-    this.shadowRoot.innerHTML = `<style>${STYLE}${this._config?.dialog?".heading,.shell>section:first-of-type,.meta,.shell>p.sub{display:none}.shell{padding:0;max-width:none}":""}</style><div class="shell">
-      <header class="heading"><button class="menu" data-action="menu" aria-label="Open Home Assistant menu">☰</button><div class="mark" aria-hidden="true">r</div><div><h1>${esc(this._config?.title || "Resideo schedules")}</h1><p class="sub">Your cloud routine, editable in Home Assistant · <span data-editor-version>Editor ${EDITOR_VERSION}</span></p></div></header>
-      <section class="panel"><div class="toolbar"><label><span>THERMOSTAT OR HOT WATER</span><select id="entity" aria-label="Select Resideo device" ${disabled}><option value="">Choose a device…</option>${this._entities.map(id => `<option value="${esc(id)}" ${id === this._selected ? "selected" : ""}>${esc(this._stateName(id))} · ${id.startsWith("water_heater.") ? "Hot water" : "Heating"}</option>`).join("")}</select></label><button data-action="load" ${!this._selected || this._busy || this.dirty ? "disabled" : ""}>${this._busy ? "Working…" : "Load from Resideo"}</button><button data-action="discard" ${!this.dirty && !this._uncertain ? "hidden" : ""} ${disabled}>Discard & reload</button></div>
-      <div class="tools"><button class="small" data-action="entities" ${disabled}>Refresh device list</button><button class="small" data-action="export" ${!b?.revision || !Object.values(b.days || {}).some(p=>p.length) || b.requires_conversion || this._busy ? "disabled" : ""}>Export cloud backup</button><button class="small" data-action="import" ${!ready || this._busy ? "disabled" : ""}>Import backup into draft</button><button class="small" data-action="settings" ${this._busy || this._optionsForm || this._sidebarLoading ? "disabled" : ""}>Integration settings</button><input id="file" class="file" type="file" accept="application/json,.json"></div>
-      <div class="tools"><button class="small ${this._sidebarByEntry.get(this._settingsEntry())===true ? "primary" : ""}" data-action="sidebar" role="switch" aria-label="Add scheduler to sidebar" aria-checked="${this._sidebarByEntry.get(this._settingsEntry())===true}" ${this._busy || this._optionsForm || this._sidebarLoading || this.dirty || this._uncertain || !this._settingsEntry() || !this._hass?.callApi ? "disabled" : ""}>Add scheduler to sidebar <span aria-hidden="true">· ${this._sidebarLoading ? "Loading…" : this._sidebarByEntry.has(this._settingsEntry()) ? this._sidebarByEntry.get(this._settingsEntry()) ? "On" : "Off" : "Check setting"}</span></button></div><p class="sub">Optional, off by default. Saves this account’s preference for Home Assistant users. With multiple accounts, the shortcut stays visible while any account enables it.</p></section>
-      ${this._message ? `<div role="status" aria-live="polite" class="status ${esc(this._messageType)}">${esc(this._message)}</div>` : ""}
-      ${this._optionsForm ? this._optionsHTML() : ""}
-      ${!this._entities.length && this._loadedEntities ? `<section class="panel empty">No Resideo climate or hot-water entities are enabled. A hot-water editor appears only for a reported DHW zone.</section>` : ""}
-      ${b?.revision ? `<div class="meta"><span class="badge">${this.hot ? "Hot water" : "Heating"}</span><span class="badge">Cloud mode: ${esc(b.schedule_type || (this.hot ? "Timed" : "Unknown"))}</span><span class="badge">Thermostat-local time${this.hot ? "" : ` · ${unit}`}</span><span class="badge" data-draft-status>${this.dirty ? "Unsaved draft" : "Cloud data loaded"}</span></div>
-      ${b.write_supported === false ? `<div class="notice">${b.schedule_content_refreshed===false?"Native On/Off was confirmed. Load from Resideo again before editing the stored routine.":"This schedule type can be viewed but is not supported for editing or conversion. No changes will be sent."}</div>` : ""}
-      ${!this.hot && ready && b.schedule_controls_supported ? this._controlsHTML() : ""}
-      ${!this.hot && b.schedule_enabled===false && b.schedule_type==="None" ? `<p class="notice">Scheduling is off. Use Turn schedule on above to resume the stored routine. It may be hidden while scheduling is off.</p>` : ""}
-      ${this.fullWeek && !this._newDraft && this._targetMode!=="Geofence" ? `<section class="panel"><h2>${b.requires_conversion ? "Geofence schedule is selected" : "No active timed routine"}</h2><p class="explain">${this.hot ? "Start with a blank week and enter your own On/Off transitions for each day." : "Start with your own timed routine. Keep at least one weekday and one weekend day with periods; the other days may be empty."} Nothing changes until you review and save.</p><button class="primary" data-action="new" ${!ready || this._busy ? "disabled" : ""}>Create timed schedule</button></section>` : ""}
-      ${editable ? `<div class="layout"><nav class="panel week" aria-label="Days">${DAYS.map(d=>`<button class="day ${d===this._day ? "active" : ""}" aria-pressed="${d===this._day}" data-day="${d}" ${disabled}><div class="day-head"><strong>${d}</strong>${this._newDraft || changed[d] ? `<span class="dot">Edited</span>` : ""}</div>${this._bar(this._draft[d])}<div class="summary">${esc(this._summary(this._draft[d]))}</div></button>`).join("")}</nav>
+    const root=this.shadowRoot;
+    if (!root) return;
+    if (!this._selected && !this._config?.dialog) {
+      root.innerHTML=renderSchedulePicker(this._cards,{
+        showIds:this._showIds,loading:!this._loadedEntities || this._loadingEntities,
+        error:this._message, showMenu:!this._config, title:this._config?.title
+      });
+      return;
+    }
+    const b=this._baseline, popup=this._config?.dialog;
+    const onDevice=this._pane==="device";
+    const card=this._owner;
+    const titles={device:card?.name || this._stateName(this._selected),geofence:"Geofencing",timed:"Timed schedule",create:"Create a timed schedule",backup:"Schedule backups",settings:"Integration settings"};
+    const showBack=!popup && (!onDevice || !this._config?.entity);
+    const recovery=this._uncertain && !onDevice && !this._ownerMissing?
+      '<div class="tools"><button data-action="discard">Discard &amp; reload</button></div>':"";
+    const message=this._message ? `<div role="status" aria-live="polite" class="status ${esc(this._messageType)}">${esc(this._message)}${recovery}</div>` : "";
+    let content="";
+    if(this._ownerMissing || !b?.revision) {
+      content=`<section class="panel"><p>${this._busy || this._loadingEntities ? "Loading schedule…" : this._ownerMissing?"Refresh the device list to check availability.":"Load a recognized cloud schedule to edit the routine."}</p>
+        <div class="tools"><button data-action="${this._ownerMissing?"entities":"load"}" ${this._busy?"disabled":""}>${this._ownerMissing?"Refresh device list":"Load from Resideo"}</button></div></section>`;
+    } else if(this._pane==="settings") {
+      content=this._accountHTML();
+    } else if(this._pane==="backup") {
+      content=this._backupHTML();
+    } else if(this._pane==="geofence") {
+      content=this._controlsHTML();
+    } else if(this._pane==="create" || this._pane==="timed") {
+      content=this._timedCreationHTML();
+    } else {
+      const editable=b.write_supported!==false && !this._uncertain;
+      const isGeo=!this.hot && b.schedule_type==="Geofence";
+      const hasPeriods=Object.values(b.days || {}).some(periods=>periods.length);
+      const empty=!hasPeriods && !Object.values(this._draft).some(periods=>periods.length) && !this.dirty && !isGeo && editable;
+      const routine=isGeo ? this._profileHTML() : empty ?
+        '<section class="panel"><h2>Create a timed schedule</h2><p class="desc">This device has no programmed periods.</p><div class="tools"><button data-control="create" class="primary">Create timed schedule</button><button data-control="backup">Import backup</button></div></section>' :
+        renderWeek(this);
+      content=this._deviceControlsHTML()+routine;
+    }
+    const sub=onDevice ? [card?.model,card?.kind].filter(Boolean).join(" · ") : card?.name || this._stateName(this._selected);
+    root.innerHTML=`<style>${STYLE}${pickerStyle}${DEVICE_STYLE}</style><div class="schedule-page ${popup?"popup":""}">
+      ${popup?"":renderScheduleMasthead({showMenu:!this._config})}
+      <main class="wrap device-shell">
+        ${showBack?`<button class="crumb" data-action="back" ${this._busy?"disabled":""}>← ${onDevice?"All devices":"Back to "+esc(card?.name || this._stateName(this._selected))}</button>`:""}
+        ${popup?"":`<header class="device-intro"><div><h1 tabindex="-1">${esc(titles[this._pane])}</h1><p class="desc">${esc(sub)}</p></div>
+        ${b?.revision && onDevice?`<span class="badge">${esc(b.schedule_type || (this.hot?"Timed":"Unknown"))} schedule</span>`:""}</header>`}
+        ${message}${popup && this._review?"":content}
+        ${this._review?this._reviewHTML():""}
+      </main></div>`;
+    if(this._leavePrompt)this._showLeavePrompt();
+  }
+
+  _deviceControlsHTML() {
+    const b=this._baseline;
+    const editing=this.dirty || this._busy || this._uncertain;
+    const change=(action,label)=>`<button data-control="${action}" ${editing?"disabled":""}>${label}</button>`;
+    const native=!this.hot && b.schedule_controls_supported && b.write_supported!==false;
+    const on=b.schedule_enabled===true?"On":b.schedule_enabled===false?"Paused":"Unreported";
+    return `<section class="panel schedule-tools"><div class="period-head"><h2>Schedule controls</h2>${native?`<span class="badge">Schedule ${on}</span>`:""}</div><div class="tools">
+      ${native?change("geofence",b.schedule_type==="Geofence"?"Edit Geofencing &amp; Sleep":"Set up Geofencing"):""}
+      ${native && b.schedule_type==="Geofence"?change("timed","Switch to timed schedule"):""}
+      ${native && typeof b.schedule_enabled==="boolean"?change("status",b.schedule_enabled?"Pause schedule":"Resume schedule"):""}
+      ${native && typeof b.schedule_enabled!=="boolean"?change("enable","Turn schedule on")+change("disable","Turn schedule off"):""}
+      ${change("backup","Backups")}${change("settings","Account settings")}
+      <button data-action="${this.dirty || this._uncertain?"discard":"load"}" ${this._busy?"disabled":""}>${this.dirty || this._uncertain?"Discard &amp; reload":"Reload from Resideo"}</button>
+      </div>${b.write_supported===false?'<p class="desc">Read-only schedule. Resideo has not enabled changes for this routine in this editor.</p>':""}</section>`;
+  }
+
+  _profileHTML() {
+    const profile=this._baseline.geofence_settings;
+    if (!profile) return '<section class="panel"><h2>Geofencing routine</h2><p>The device returned a profile the editor cannot display.</p></section>';
+    const unit=this._baseline.temperature_unit==="Fahrenheit"?"°F":"°C";
+    const rows=[["Home",profile.home_temperature],["Away",profile.away_temperature]].map(([label,temp])=>
+      `<dt>${label}</dt><dd>${typeof temp==="number"?esc(temp)+" "+unit:"Unreported"}</dd>`);
+    const sleep=profile.sleep;
+    if(sleep)rows.push(`<dt>Sleep while home</dt><dd>${esc(sleep.temperature)} ${unit} · ${esc(shownTime(sleep.start_time))}–${esc(shownTime(sleep.end_time))}</dd>`);
+    if(profile.has_sleep) {
+      if(!sleep)rows.push("<dt>Sleep</dt><dd>Existing device profile</dd>");
+      rows.push(`<dt>Sleep starts on</dt><dd>${esc(profile.sleep_days?.join(", ") || "Days unreported")}</dd>`);
+    }
+    return `<section class="panel"><h2>Geofencing routine</h2><dl class="profile-values">${rows.join("")}</dl><p class="desc">Phone location is configured in the Resideo app.</p></section>`;
+  }
+
+  _backupHTML() {
+    const b=this._baseline, canExport=!b.requires_conversion && Object.values(b.days || {}).some(periods=>periods.length);
+    return `<section class="panel"><h2>Timed schedule backup</h2><p class="desc">Export the loaded cloud routine as JSON or import a backup into a local draft for review.</p>
+      <div class="tools"><button data-action="export" ${!canExport || this._busy?"disabled":""}>Export cloud backup</button>
+      <button data-action="import" ${b.write_supported===false || this._busy || this._uncertain?"disabled":""}>Import backup into draft</button>
+      <input id="file" class="file" type="file" accept="application/json,.json"></div></section>`;
+  }
+
+  _accountHTML() {
+    const entry=this._settingsEntry(), active=this._sidebarByEntry.get(entry);
+    return `${this._optionsForm?this._optionsHTML():`<section class="panel"><h2>Account preferences</h2>
+      <div class="tools"><button data-action="settings" ${this._busy || !this._hass?.callApi?"disabled":""}>Edit integration settings</button></div></section>`}
+      <section class="panel"><h2>Home Assistant sidebar</h2><p class="desc">Show the scheduler shortcut when any account enables it.</p><div class="tools">
+      <button data-action="sidebar" role="switch" aria-label="Add scheduler to sidebar" aria-checked="${active===true}" ${this._busy||this._optionsForm||!entry||!this._hass?.callApi?"disabled":""}>Add scheduler to sidebar · ${active===true?"On":active===false?"Off":"Check setting"}</button></div></section>`;
+  }
+
+  _timedCreationHTML() {
+    const b=this._baseline;
+    const changed=changedDays(b.days,this._draft);
+    const periods=this._draft[this._day] || [];
+    const unit=b.temperature_unit==="Fahrenheit"?"°F":"°C";
+    const disabled=this._busy || this._uncertain?"disabled":"";
+    return `<div class="layout"><nav class="panel week" aria-label="Days">${DAYS.map(d=>`<button class="day ${d===this._day ? "active" : ""}" aria-pressed="${d===this._day}" data-day="${d}" ${disabled}><div class="day-head"><strong>${d}</strong>${this._newDraft || changed[d] ? `<span class="dot">Edited</span>` : ""}</div>${this._bar(this._draft[d])}<div class="summary">${esc(this._summary(this._draft[d]))}</div></button>`).join("")}</nav>
       <section class="panel"><div class="period-head"><div><h2>${this._day}</h2><p class="sub">${this.hot ? "On/Off transitions in 10-minute increments; each state lasts until the next transition." : "Temperature takes effect at each time until the next period."}</p></div><span class="badge">${periods.length} / ${b.max_periods_per_day || 6}</span></div>
       ${!periods.length ? `<p class="empty">No timed changes on this day. Add a period or copy another day.</p>` : ""}
-      ${periods.map((p,i)=>`<div class="period-row"><span class="num">${i+1}</span><div class="field"><span>Start time</span>${timeSelects(p.time, b.time_step_minutes || (this.hot ? 10 : 1), `data-index="${i}" data-field="time"`, `Period ${i+1} start time`, disabled)}</div>${this.hot ? `<label class="field"><span>Hot water</span><select data-index="${i}" data-field="state" aria-label="Period ${i+1} state" ${disabled}><option value="">Choose…</option><option value="On" ${p.state==="On" ? "selected" : ""}>On</option><option value="Off" ${p.state==="Off" ? "selected" : ""}>Off</option></select></label>` : `<label class="field"><span>Temperature ${unit}</span><input type="number" step="${b.temperature_unit==="Fahrenheit" ? "1" : "0.5"}" ${typeof b.temperature_limits?.[0] === "number" ? `min="${esc(b.temperature_limits[0])}"` : ""} ${typeof b.temperature_limits?.[1] === "number" ? `max="${esc(b.temperature_limits[1])}"` : ""} value="${esc(p.temperature)}" data-index="${i}" data-field="temperature" aria-label="Period ${i+1} temperature" ${disabled}></label>`}<button class="delete danger" data-action="delete" data-index="${i}" aria-label="Remove period ${i+1}" ${disabled}>×</button></div>`).join("")}
+      ${periods.map((p,i)=>`<div class="period-row"><span class="num">${i+1}</span><div class="field"><span>Start time</span>${timeSelects(p.time, b.time_step_minutes || (this.hot ? 10 : 15), `data-index="${i}" data-field="time"`, `Period ${i+1} start time`, disabled)}</div>${this.hot ? `<label class="field"><span>Hot water</span><select data-index="${i}" data-field="state" aria-label="Period ${i+1} state" ${disabled}><option value="">Choose…</option><option value="On" ${p.state==="On" ? "selected" : ""}>On</option><option value="Off" ${p.state==="Off" ? "selected" : ""}>Off</option></select></label>` : `<label class="field"><span>Temperature ${unit}</span><input type="number" step="${b.temperature_unit==="Fahrenheit" ? "1" : "0.5"}" ${typeof b.temperature_limits?.[0] === "number" ? `min="${esc(b.temperature_limits[0])}"` : ""} ${typeof b.temperature_limits?.[1] === "number" ? `max="${esc(b.temperature_limits[1])}"` : ""} value="${esc(shownTemperature(p.temperature,b.temperature_unit))}" data-index="${i}" data-field="temperature" aria-label="Period ${i+1} temperature" ${disabled}></label>`}<button class="delete danger" data-action="delete" data-index="${i}" aria-label="Remove period ${i+1}" ${disabled}>×</button></div>`).join("")}
       <button data-action="add" ${this._busy || periods.length >= (b.max_periods_per_day || 6) ? "disabled" : ""}>+ Add period</button>
       <div class="copy"><h3>Copy ${this._day} to other days</h3><p>Replaces only the selected days in your draft. Review before saving.</p><div class="tools"><button class="small" data-action="weekdays" ${disabled}>Weekdays</button><button class="small" data-action="weekend" ${disabled}>Weekend</button><button class="small" data-action="all" ${disabled}>All other days</button></div><div class="checks">${DAYS.filter(d=>d!==this._day).map(d=>`<label><input type="checkbox" data-copy="${d}" ${this._targets.has(d) ? "checked" : ""} ${disabled}>${d.slice(0,3)}</label>`).join("")}</div><button data-action="copy" ${this._busy || !this._targets.size ? "disabled" : ""}>Copy periods</button></div>
-      </section></div><div class="panel footer"><p>Changes are local until saved.<br>Saving updates the same cloud schedule used by the Resideo app.</p><button class="primary" data-action="review" ${!this.dirty || this._busy || this._uncertain ? "disabled" : ""}>Review & save</button></div>` : ""}
-      <p class="sub">Schedules load on demand. Refresh to import app-side changes. Reading or editing a schedule does not itself change the thermostat’s current mode or hold.</p>` : `<section class="panel empty">Choose a Resideo device and load its schedule to begin.</section>`}
-      ${this._review ? this._reviewHTML() : ""}
-    </div>`;
+      </section></div><div class="panel footer"><p>Changes are local until saved.<br>Saving updates the same cloud schedule used by the Resideo app.</p><button class="primary" data-action="review" ${!this.dirty || this._busy || this._uncertain ? "disabled" : ""}>Review & save</button></div>`;
+  }
+  _sleepCoverage() {
+    const profile=this._baseline?.geofence_settings;
+    if(!this._geoDraft?.sleep && !this._sleepEditing && !profile?.has_sleep)return "";
+    if(Object.hasOwn(this._geoDraft,"sleep") && this._geoDraft.sleep===null && !this._sleepEditing)return "";
+    const days=Array.isArray(profile?.sleep_days)?profile.sleep_days:null;
+    const label=days?.length===7 || !profile?.has_sleep?"Every day":days?.join(", ") || "Days unreported";
+    return `<p class="sub">Sleep starts on: ${esc(label)}</p>`;
   }
   _sleepHTML() {
     const b=this._baseline,sleep=this._geoDraft.sleep,existing=b.geofence_settings?.has_sleep && !Object.hasOwn(this._geoDraft,"sleep"),disabled=this._busy?"disabled":"";
-    if(this._sleepEditing)return `<section class="panel" role="group" aria-label="Sleep settings"><h3>Sleep settings</h3><div class="toolbar">${[["start_time","Sleep start"],["end_time","Sleep end"]].map(([key,label])=>`<div class="field"><span>${label}</span>${timeSelects(this._sleepDraft[key], b.time_step_minutes || 1, `data-sleep="${key}"`, label, disabled)}</div>`).join("")}<label class="field"><span>Night temperature (${b.temperature_unit==="Fahrenheit"?"°F":"°C"})</span><input type="number" step="${b.temperature_unit==="Fahrenheit"?1:.5}" data-sleep="temperature" aria-label="Night temperature" value="${esc(this._sleepDraft.temperature)}" ${disabled}></label></div><p class="sub">Sleep can continue past midnight. It applies while you are home.</p><div class="tools"><button data-action="sleep-cancel" ${disabled}>Cancel sleep edit</button><button data-action="sleep-save" ${disabled}>Save sleep settings</button></div></section>`;
-    return `<section class="panel"><h3>Sleep settings</h3>${sleep?`<p>Sleep start ${esc(shownTime(sleep.start_time))} · Sleep end ${esc(shownTime(sleep.end_time))} · Heat to ${esc(sleep.temperature)}°</p>`:existing?'<p class="sub">Existing sleep settings are preserved. Create settings to replace the returned profile.</p>':'<p class="sub">No sleep settings in this draft.</p>'}<div class="tools"><button data-action="${sleep?"sleep-edit":"sleep-create"}" ${disabled}>${sleep?"Edit sleep settings":"Create Sleep Settings"}</button>${sleep || existing?`<button data-action="sleep-remove" ${disabled}>Remove sleep settings</button>`:""}</div></section>`;
+    if(this._sleepEditing)return `<section class="panel" role="group" aria-label="Sleep settings"><h3>Sleep settings</h3>${this._sleepCoverage()}<div class="toolbar">${[["start_time","Sleep start"],["end_time","Sleep end"]].map(([key,label])=>`<div class="field"><span>${label}</span>${timeSelects(this._sleepDraft[key], b.time_step_minutes || 15, `data-sleep="${key}"`, label, disabled)}</div>`).join("")}<label class="field"><span>Night temperature (${b.temperature_unit==="Fahrenheit"?"°F":"°C"})</span><input type="number" step="${b.temperature_unit==="Fahrenheit"?1:.5}" data-sleep="temperature" aria-label="Night temperature" value="${esc(this._sleepDraft.temperature)}" ${disabled}></label></div><p class="sub">Sleep can continue past midnight. It applies while you are home.</p><div class="tools"><button data-action="sleep-cancel" ${disabled}>Cancel sleep edit</button><button data-action="sleep-save" ${disabled}>Save sleep settings</button></div></section>`;
+    return `<section class="panel"><h3>Sleep settings</h3>${this._sleepCoverage()}${sleep?`<p>Sleep start ${esc(shownTime(sleep.start_time))} · Sleep end ${esc(shownTime(sleep.end_time))} · Heat to ${esc(sleep.temperature)}°</p>`:existing?'<p class="sub">Existing sleep settings are preserved. Create settings to replace the returned profile.</p>':'<p class="sub">No sleep settings in this draft.</p>'}<div class="tools"><button data-action="${sleep?"sleep-edit":"sleep-create"}" ${disabled}>${sleep?"Edit sleep settings":"Create Sleep Settings"}</button>${sleep || existing?`<button data-action="sleep-remove" ${disabled}>Remove sleep settings</button>`:""}</div></section>`;
   }
   _controlsHTML() {
-    const b=this._baseline,mode=this._targetMode || b.schedule_type,disabled=this._busy?"disabled":"";
-    if(this._config?.dialog && mode==="Timed")return "";
-    const blocked=this._busy || this.dirty || this._uncertain || !["Timed","Geofence","None"].includes(b.schedule_type);
-    const controls=this._config?.dialog?"":`<div class="tools">${b.schedule_type!=="Geofence"?`<button data-action="mode-geofence" ${this._busy || this.dirty || this._uncertain?"disabled":""}>Switch to Geofencing</button>`:`<button data-action="mode-timed" ${this._busy || this.dirty || this._uncertain?"disabled":""}>Switch to timed schedule</button><button data-action="mode-geofence" ${disabled}>Edit Geofencing settings</button>`}</div><div class="toolbar"><div><p class="sub">Schedule: ${b.schedule_enabled===true?"On":b.schedule_enabled===false?"Off":"status not reported"}</p><div class="tools" role="group" aria-label="Schedule On/Off"><button data-action="schedule-on" ${blocked || b.schedule_enabled===true?"disabled":""}>Turn schedule on</button><button data-action="schedule-off" ${blocked || b.schedule_enabled===false?"disabled":""}>Turn schedule off</button></div></div><label><span>Schedule type</span><select id="schedule-mode" aria-label="Schedule type" ${disabled}>${b.schedule_type==="None"?'<option value="None" disabled>No schedule configured</option>':""}<option value="Timed" ${mode==="Timed"?"selected":""}>Timed</option><option value="Geofence" ${mode==="Geofence"?"selected":""}>Geofence</option></select></label></div><p class="sub">Schedule On/Off retains its periods. Manual holds and heating mode are separate controls.</p><p class="sub">When editing a timed routine, keep at least one weekday and one weekend day with periods.</p>`;
-    return `<section class="panel"><h2>${this._config?.dialog?"Home and Away temperatures":"Schedule controls"}</h2>${controls}${this._targetMode==="Geofence"?`<div class="notice">Phone geofencing must be configured in the Resideo app. Export a timed backup before switching; the cloud may omit the inactive routine.</div><div class="toolbar">${[["home_temperature","Home"],["away_temperature","Away"]].map(([key,label])=>`<label class="field"><span>${label} temperature (${b.temperature_unit==="Fahrenheit"?"°F":"°C"})</span><input type="number" step="${b.temperature_unit==="Fahrenheit"?"1":"0.5"}" data-geo="${key}" aria-label="${label} geofence temperature" value="${esc(this._geoDraft[key])}" ${disabled}></label>`).join("")}</div>${this._sleepHTML()}<div class="footer"><span class="sub">Draft only until saved.</span><button class="primary" data-action="review" ${this._busy || this._sleepEditing?"disabled":""}>Review & save</button></div>`:""}</section>`;
+    const b=this._baseline,disabled=this._busy || this._uncertain?"disabled":"",unit=b.temperature_unit==="Fahrenheit"?"°F":"°C";
+    return `<section class="panel"><h2>Home and Away temperatures</h2><p class="desc">Phone geofencing is configured in the Resideo app.</p><div class="toolbar">
+      ${[["home_temperature","Home"],["away_temperature","Away"]].map(([key,label])=>`<label class="field"><span>${label} temperature (${unit})</span><input type="number" step="${unit==="°F"?"1":"0.5"}" data-geo="${key}" aria-label="${label} geofence temperature" value="${esc(this._geoDraft[key])}" ${disabled}></label>`).join("")}</div></section>
+      ${this._sleepHTML()}<div class="panel footer"><p>Review the profile before applying it to the thermostat.</p><button class="primary" data-action="review" ${this._busy || this._uncertain || this._sleepEditing?"disabled":""}>Review &amp; save</button></div>`;
+  }
+  _precisionNote(day) {
+    if(this.hot)return "";
+    const unit=this._baseline.temperature_unit, old=this._baseline.days?.[day] || [];
+    const detail=[];
+    for(const period of this._draft[day] || []){
+      const previous=old.find(p=>shownTime(p.time)===shownTime(period.time));
+      if(previous && Number.isFinite(previous.temperature) && Number.isFinite(period.temperature) &&
+         previous.temperature!==period.temperature && shownTemperature(previous.temperature,unit)===shownTemperature(period.temperature,unit)){
+        detail.push(`${esc(shownTime(period.time))} · ${esc(previous.temperature)} → ${esc(period.temperature)} ${unit==="Fahrenheit"?"°F":"°C"}`);
+      }
+    }
+    return detail.length?`<p class="sub">Exact setpoint change: ${detail.join(" · ")}</p>`:"";
   }
   _reviewHTML() {
     const b = this._baseline, days = this.fullWeek ? this._draft : changedDays(b.days, this._draft);
     const changing=!!this._targetMode && this._targetMode!==b.schedule_type;
     let content;
     if(this._enabledReview!==null) content=`<p class="notice">${this._enabledReview?"Turn this thermostat’s native schedule On.":"Turn this thermostat’s native schedule Off."} The saved routine is retained.</p>`;
-    else if(this._targetMode==="Geofence") content=`<div class="reviewday"><strong>Geofence temperatures</strong><p>Home: ${esc(this._geoDraft.home_temperature)}° · Away: ${esc(this._geoDraft.away_temperature)}°</p><p class="sub">${this._geoDraft.sleep?`Sleep: ${esc(shownTime(this._geoDraft.sleep.start_time))} → ${esc(shownTime(this._geoDraft.sleep.end_time))}, ${esc(this._geoDraft.sleep.temperature)}°.`:Object.hasOwn(this._geoDraft,"sleep")?"Sleep settings will be removed.":b.geofence_settings?.has_sleep?"Existing sleep settings are preserved.":"No sleep period is added."} Phone geofencing continues to use the official app.</p></div>`;
-    else content=DAYS.filter(d=>Object.hasOwn(days,d)).map(d=>`<div class="reviewday"><strong>${d}</strong><div class="reviewgrid"><div><span>Cloud before</span><pre>${esc(this._summary(b.days?.[d]))}</pre></div><div><span>Draft after</span><pre>${esc(this._summary(days[d]))}</pre></div></div>${!days[d].length && b.days?.[d]?.length ? `<p class="notice">All periods on ${d} will be removed. ${this.hot?"Other days are preserved.":"The remaining week keeps a weekday and a weekend day."}</p>` : ""}</div>`).join("");
+    else if(this._targetMode==="Geofence") content=`<div class="reviewday"><strong>Geofence temperatures</strong><p>Home: ${esc(this._geoDraft.home_temperature)}° · Away: ${esc(this._geoDraft.away_temperature)}°</p><p class="sub">${this._geoDraft.sleep?`Sleep: ${esc(shownTime(this._geoDraft.sleep.start_time))} → ${esc(shownTime(this._geoDraft.sleep.end_time))}, ${esc(this._geoDraft.sleep.temperature)}°.`:Object.hasOwn(this._geoDraft,"sleep")?"Sleep settings will be removed.":b.geofence_settings?.has_sleep?"Existing sleep settings are preserved.":"No sleep period is added."} Phone geofencing continues to use the official app.</p>${this._sleepCoverage()}</div>`;
+    else content=DAYS.filter(d=>Object.hasOwn(days,d)).map(d=>`<div class="reviewday"><strong>${d}</strong><div class="reviewgrid"><div><span>Cloud before</span><pre>${esc(this._summary(b.days?.[d]))}</pre></div><div><span>Draft after</span><pre>${esc(this._summary(days[d]))}</pre></div></div>${this._precisionNote(d)}${!days[d].length && b.days?.[d]?.length ? `<p class="notice">All periods on ${d} will be removed. ${this.hot?"Other days are preserved.":"The remaining week keeps a weekday and a weekend day."}</p>` : ""}</div>`).join("");
     return `<div class="review"><section class="modal" role="dialog" aria-modal="true" aria-labelledby="review-title" tabindex="-1"><h2 id="review-title">Review cloud changes</h2><p class="explain">${esc(this._stateName(this._selected))}${changing?` · ${esc(b.schedule_type)} → ${esc(this._targetMode)}`:""}. Nothing has been sent yet.</p>${content}
       ${changing ? `<label class="confirm"><input id="confirm-conversion" type="checkbox" ${this._conversionConfirmed ? "checked" : ""} ${this._busy ? "disabled" : ""}><span>I confirm changing this thermostat to ${esc(this._targetMode)} scheduling.</span></label>` : ""}
       <p class="sub">The cloud revision is checked again before saving. Avoid editing in the app while this request is running.</p><div class="footer"><button data-action="close-review" ${this._busy ? "disabled" : ""}>Back to draft</button><button class="primary" data-action="save" ${this._busy || changing && !this._conversionConfirmed ? "disabled" : ""}>${this._busy ? "Saving…" : "Save to Resideo"}</button></div></section></div>`;
@@ -348,18 +562,96 @@ export class ResideoScheduleEditor extends ElementBase {
     if(mode==="Timed"){this._draft=normalizedDays(this._baseline.days);this._newDraft=true;}
     this._message="Schedule type changed in your draft only. Review before saving.";this._messageType="";this.render();
   }
+  async _openControl(action) {
+    const b=this._baseline;
+    if (!b?.revision || this._busy || this.dirty || this._uncertain || this._ownerMissing) return;
+    if(action==="backup"){
+      this._pane="backup";this._message="";this.render();
+      this.shadowRoot.querySelector('[data-action="export"]:not(:disabled),[data-action="import"]:not(:disabled)')?.focus();return;
+    }
+    if(action==="settings"){
+      this._pane="settings";this._message="";this.render();await this._openOptions();
+      this.shadowRoot.querySelector("[data-option]")?.focus();return;
+    }
+    if(b.write_supported===false)return;
+    if(action==="create"){
+      if(Object.values(b.days || {}).some(periods=>periods.length))return;
+      this._pane="create";this._draft=normalizedDays({});this._newDraft=true;
+      if(!this.hot && b.schedule_type!=="Timed")this._targetMode="Timed";
+      this._message=this.hot?"Add an On and an Off for each window. Days without transitions can stay empty.":"Add periods to at least one weekday and one weekend day.";
+      this._messageType="";this.render();this.shadowRoot.querySelector('[data-action="add"]')?.focus();return;
+    }
+    if(this.hot || !b.schedule_controls_supported)return;
+    if(action==="geofence" || action==="timed"){
+      this._pane=action;this._chooseMode(action==="geofence"?"Geofence":"Timed");this.render();
+      this.shadowRoot.querySelector(action==="geofence"?"[data-geo]":"[data-day]")?.focus();return;
+    }
+    if(["status","enable","disable"].includes(action)){
+      this._enabledReview=action==="status"?!b.schedule_enabled:action==="enable";
+      try{this._buildRequest(true);this._review=true;this._message="";}
+      catch(err){this._enabledReview=null;this._message=err.message;this._messageType="error";}
+      this.render();this.shadowRoot.querySelector(".modal")?.focus();
+    }
+  }
+
+  get hasPopupEdits() {
+    if(!this._baseline?.revision)return false;
+    const geoChanged=this._targetMode==="Geofence" &&
+      JSON.stringify(this._geoDraft)!==JSON.stringify(this._geoValues(this._baseline.geofence_settings));
+    const pendingSleep=this._sleepEditing && JSON.stringify(this._sleepDraft)!==
+      JSON.stringify(this._geoDraft.sleep || {start_time:"",end_time:"",temperature:null});
+    return geoChanged || pendingSleep || Object.keys(changedDays(this._baseline.days,this._draft)).length>0;
+  }
+  async _leaveView() {
+    const from=this._pane, previous=this._selected;
+    const generation=this._accountGeneration;
+    if(this._optionsForm) await this._cancelOptions();
+    if(generation!==this._accountGeneration)return;
+    const picker=from==="device";
+    if(picker){
+      this._resetDevice();
+    } else {
+      this._pane="device"; this._draft=normalizedDays(this._baseline?.days);
+      this._geoDraft=this._geoValues(this._baseline?.geofence_settings);this._sleepChanged=false;
+      this._newDraft=false;this._sleepEditing=false;this._targetMode=null;this._enabledReview=null;
+      this._leavePrompt=false;this._review=false;this._conversionConfirmed=false;this._targets.clear();
+      if(!this._uncertain){this._message="";this._messageType="";}
+    }
+    this.render();
+    const focus=picker?[...this.shadowRoot.querySelectorAll("[data-open]")].find(el=>el.dataset.open===previous):
+      this.shadowRoot.querySelector('[data-control="'+from+'"]:not(:disabled)');
+    (focus || this.shadowRoot.querySelector("h1"))?.focus();
+  }
+  _showLeavePrompt() {
+    const root=this.shadowRoot;
+    if(root.querySelector("dialog.leave-dialog"))return;
+    const dialog=document.createElement("dialog");
+    dialog.className="leave-dialog";dialog.setAttribute("aria-label","Discard unsaved changes?");
+    const reloading=this._leavePrompt==="reload";
+    dialog.innerHTML=`<h2>Discard unsaved changes?</h2><p>${reloading?"Load the latest schedule from Resideo.":"Leave this view and discard unapplied edits."}</p>
+      <div class="tools"><button type="button" data-keep>Keep editing</button><button type="button" class="primary" data-leave>${reloading?"Discard and reload":"Discard and return"}</button></div>`;
+    (root.querySelector("main") || root).append(dialog);
+    const close=(restore)=>{
+      this._leavePrompt=false;dialog.close();dialog.remove();
+      if(restore)root.querySelector('[data-action="'+(reloading?"discard":"back")+'"]')?.focus();
+    };
+    dialog.querySelector("[data-keep]").onclick=()=>close(true);
+    dialog.oncancel=e=>{e.preventDefault();e.stopPropagation();close(true);};
+    dialog.querySelector("[data-leave]").onclick=()=>{
+      close(false);
+      if(reloading){void this.loadSchedule(true);}else{void this._leaveView();}
+    };
+    dialog.showModal();
+  }
   async _onChange(e) {
     const t = e.target;
-    if (t.id === "entity") {
-      if (this.dirty || this._optionsForm) {t.value=this._selected; this._message="Save/discard the draft and close integration settings before switching devices."; this._messageType="error"; this.render(); return;}
-      this._nonce++; this._selected=t.value; this._baseline=null; this._draft={}; this._targets.clear(); this._newDraft=false; this._message=""; this.render();
-      void this._loadSidebar();
-      if(this._selected) await this.loadSchedule(); return;
+    if(t.id==="ids"){
+      this._showIds=t.checked;this.shadowRoot.querySelector(".cards")?.classList.toggle("with-ids",t.checked);return;
     }
-    if(t.id==="schedule-mode") return this._chooseMode(t.value);
+    if(t.dataset.geo && !this._busy)this._geoDraft[t.dataset.geo]=t.value.trim()===""?null:Number(t.value);
     if(t.dataset.option){this._optionsValues[t.dataset.option]=t.type==="checkbox"?t.checked:t.dataset.option==="poll_interval"?Number(t.value):t.value;return;}
     if (t.id === "file") {await this._importFile(t.files?.[0]); return;}
-    if (t.id === "confirm-conversion") {this._conversionConfirmed=t.checked; this.render(); return;}
+    if (t.id === "confirm-conversion") {this._conversionConfirmed=t.checked; this.render(); this.shadowRoot.getElementById("confirm-conversion")?.focus({preventScroll:true}); return;}
     if (t.dataset.copy) {t.checked ? this._targets.add(t.dataset.copy) : this._targets.delete(t.dataset.copy); this.render(); return;}
     if (t.dataset.field && !this._busy) this._updatePeriod(t);
     // Some native WebKit dropdowns dispatch change without input.
@@ -374,12 +666,15 @@ export class ResideoScheduleEditor extends ElementBase {
   _updatePeriod(t) {
     if (this._busy) return;
     const p = this._draft[this._day]?.[Number(t.dataset.index)]; if (!p) return;
-    p[t.dataset.field] = t.dataset.field === "temperature" ? (t.value.trim() === "" ? null : Number(t.value)) : fieldValue(t);
+    if (t.dataset.field==="temperature") {
+      const value=t.value.trim()===""?null:Number(t.value);
+      if(value!==shownTemperature(p.temperature,this._baseline?.temperature_unit))p.temperature=value;
+    } else {p[t.dataset.field]=fieldValue(t);}
     // Update indicators without replacing the focused input while typing.
     this.shadowRoot.querySelectorAll("[data-draft-status]").forEach(el => {el.textContent = this.dirty ? "Unsaved draft" : "Cloud data loaded";});
     const review = this.shadowRoot.querySelector('[data-action="review"]'); if (review) review.disabled = !this.dirty;
     const load = this.shadowRoot.querySelector('[data-action="load"]'); if (load) load.disabled = this.dirty;
-    const sidebar = this.shadowRoot.querySelector('[data-action="sidebar"]'); if (sidebar) sidebar.disabled = this.dirty || this._uncertain || !!this._sidebarLoading || !!this._optionsForm;
+    const sidebar = this.shadowRoot.querySelector('[data-action="sidebar"]'); if (sidebar) sidebar.disabled = this.dirty || this._uncertain || !!this._optionsForm;
     const discard = this.shadowRoot.querySelector('[data-action="discard"]'); if (discard) discard.hidden = !this.dirty;
     const day = this.shadowRoot.querySelector(`[data-day="${this._day}"]`);
     if(day) {
@@ -395,38 +690,43 @@ export class ResideoScheduleEditor extends ElementBase {
 
   async _onClick(e) {
     const button=e.target.closest("button"); if(!button || button.disabled) return;
+    if(button.dataset.weekAction && handleWeekClick(this,button))return;
+    if(button.dataset.open)return this._openDevice(button.dataset.open);
+    if(button.dataset.control)return this._openControl(button.dataset.control);
     if(button.dataset.day) {this._day=button.dataset.day; this._targets.clear(); this.render(); return;}
     const a=button.dataset.action;
     if(a==="menu") {this.dispatchEvent(new CustomEvent("hass-toggle-menu",{bubbles:true,composed:true})); return;}
+    if(a==="back"){
+      if(this._busy)return;
+      if(this.hasPopupEdits || this._optionsForm || this._sleepEditing || this._newDraft){
+        this._leavePrompt="back";this._showLeavePrompt();return;
+      }
+      return this._leaveView();
+    }
     if(a==="load") return this.loadSchedule();
-    if(a==="discard") return this.loadSchedule(true);
+    if(a==="discard") {
+      if(!this.dirty)return this.loadSchedule(true);
+      this._leavePrompt="reload";this._showLeavePrompt();return;
+    }
     if(a==="entities") {this._loadedEntities=false; return this._fetchEntities();}
     if(a==="settings")return this._openOptions();
     if(a==="sidebar")return this._toggleSidebar();
     if(a==="settings-cancel")return this._cancelOptions();
     if(a==="settings-save")return this._saveOptions();
-    if(a==="mode-geofence")return this._chooseMode("Geofence");
-    if(a==="mode-timed")return this._chooseMode("Timed");
     if(a==="sleep-create" || a==="sleep-edit"){this._sleepDraft=clone(this._geoDraft.sleep || {start_time:"",end_time:"",temperature:null});this._sleepEditing=true;this.render();return;}
     if(a==="sleep-cancel"){this._sleepEditing=false;this.render();return;}
-    if(a==="sleep-remove"){this._geoDraft.sleep=null;this._sleepEditing=false;this.render();return;}
+    if(a==="sleep-remove"){this._sleepChanged=true;this._geoDraft.sleep=null;this._sleepEditing=false;this.render();return;}
     if(a==="sleep-save"){
-      const problem=sleepDraftError(this._sleepDraft,this._baseline.temperature_limits || [],this._baseline.time_step_minutes);
-      if(problem){this._message=problem;this._messageType="error";}else{this._geoDraft.sleep=clone(this._sleepDraft);this._sleepEditing=false;this._message="Sleep settings saved in your draft. Review and save the profile to apply them.";this._messageType="";}
+      const problem=sleepDraftError(this._sleepDraft,this._baseline.temperature_limits || [],this._baseline.time_step_minutes || 15,this._baseline.geofence_settings?.sleep);
+      if(problem){this._message=problem;this._messageType="error";}else{this._sleepChanged=true;this._geoDraft.sleep=clone(this._sleepDraft);this._sleepEditing=false;this._message="Sleep settings saved in your draft. Review and save the profile to apply them.";this._messageType="";}
       this.render();return;
-    }
-    if(a==="new") {this._draft=Object.fromEntries(DAYS.map(d=>[d,[]])); this._newDraft=true; if(!this.hot)this._targetMode="Timed";this._message=this.hot?"Blank draft created. Add your own transitions to all seven days.":"Blank draft created. Add your own periods to at least one weekday and one weekend day."; this._messageType=""; this.render(); return;}
-    if(a==="schedule-on" || a==="schedule-off"){
-      if(this.dirty){this._message="Save or discard the draft before changing schedule On/Off.";this._messageType="error";this.render();return;}
-      this._enabledReview=a==="schedule-on";
-      try{this._buildRequest(true);this._review=true;this._message="";}catch(err){this._enabledReview=null;this._message=err.message;this._messageType="error";}
     }
     if(a==="add") {this._draft[this._day].push(this.hot ? {time:"",state:""} : {time:"",temperature:null});}
     if(a==="delete") this._draft[this._day].splice(Number(button.dataset.index),1);
     if(["weekdays","weekend","all"].includes(a)) this._targets=new Set(DAYS.filter((d,i)=>d!==this._day && (a==="all" || a==="weekdays" && i<5 || a==="weekend" && i>=5)));
     if(a==="copy") {
-      const problem=validateDraft({[this._day]:this._draft[this._day]},this.hot,this._baseline.temperature_limits || [],6,false,!this.hot || !this.fullWeek,this._baseline.time_step_minutes || (this.hot ? 10 : null));
-      if(problem) {this._message=problem; this._messageType="error";} else {for(const d of this._targets) this._draft[d]=clone(this._draft[this._day]); this._targets.clear(); this._message="Copied to selected days in your draft."; this._messageType="";}
+      const problem=validateDraft({[this._day]:this._draft[this._day]},this.hot,this._baseline.temperature_limits || [],6,false,true,this._baseline.time_step_minutes || (this.hot ? 10 : 15),true,this._baseline.days);
+      if(problem) {this._message=problem; this._messageType="error";} else {for(const d of this._targets) this._draft[d]=clone(publicPeriods(this._draft[this._day])); this._targets.clear(); this._message="Copied to selected days in your draft."; this._messageType="";}
     }
     if(a==="review") {
       try {this._buildRequest(true); this._review=true; this._message="";}
@@ -440,10 +740,16 @@ export class ResideoScheduleEditor extends ElementBase {
     if(this._review) this.shadowRoot.querySelector(".modal")?.focus();
   }
   _buildRequest(confirmed) {
+    const owner=this._cards.find(c=>c.id===this._selected);
+    if(!this._owner || !owner || this._ownerMissing || owner.entryId!==this._owner.entryId || owner.uniqueId!==this._owner.uniqueId || owner.supported===false || !owner.available)throw new Error("Reload the selected device before saving.");
     if(this._uncertain)throw new Error("Check the app and reload before sending another write. The last write was accepted but unconfirmed.");
     if(this._sleepEditing)throw new Error("Save or cancel the sleep settings before reviewing the profile.");
     if(this._enabledReview!==null)return makeEnabledRequest(this._selected,this._baseline,this._enabledReview);
-    if(this._targetMode && (this._targetMode==="Geofence" || this._targetMode!==this._baseline.schedule_type))return makeModeRequest(this._selected,this._baseline,this._targetMode,this._draft,this._geoDraft,confirmed || this._targetMode===this._baseline.schedule_type);
+    if(this._targetMode && (this._targetMode==="Geofence" || this._targetMode!==this._baseline.schedule_type)){
+      const profile={...this._geoDraft};
+      if(!this._sleepChanged)delete profile.sleep;
+      return makeModeRequest(this._selected,this._baseline,this._targetMode,this._draft,profile,confirmed || this._targetMode===this._baseline.schedule_type);
+    }
     return makeSaveRequest(this._selected,this._baseline,this._draft,confirmed);
   }
   async saveSchedule() {
@@ -451,8 +757,11 @@ export class ResideoScheduleEditor extends ElementBase {
     let request;
     try {request=this._buildRequest(this._conversionConfirmed);}
     catch(err) {this._message=err.message; this._messageType="error"; this._review=false; this.render(); return;}
-    const nonce=++this._nonce; this._busy=true; this.render();
+    const nonce=++this._nonce, owner=this._owner; this._busy=true; this.render();
     try {
+      await this._confirmWriteTarget(owner);
+      if(nonce!==this._nonce || !this._sameOwner(owner,this._owner))return;
+      this._writePending=true;
       const result=await this._call(request);
       if(nonce!==this._nonce) return;
       if(result.status==="readback_unconfirmed") {
@@ -460,26 +769,27 @@ export class ResideoScheduleEditor extends ElementBase {
         this._message=`${result.message}\n${result.mismatched_days?.length?`Not yet confirmed: ${result.mismatched_days.join(", ")}. `:""}Your draft is retained. Discard & reload after checking the app.`;
         this._messageType="warning";return;
       }
-      if(!result.revision || result.status==="unrecognized_response") throw new Error("No confirmed schedule readback. Check the app and load again before retrying.");
+      if(!result.revision || result.status==="unrecognized_response" || result.verification_status!=="verified" || result.write_accepted===false) throw new Error("No confirmed schedule readback. Check the app and load again before retrying.");
       this._baseline=clone(result); this._draft=normalizedDays(result.days); this._newDraft=false;
-      this._targetMode=null;this._enabledReview=null;this._geoDraft=this._geoValues(result.geofence_settings);this._sleepEditing=false;
+      this._targetMode=null;this._enabledReview=null;this._geoDraft=this._geoValues(result.geofence_settings);this._sleepEditing=false;this._sleepChanged=false;this._pane="device";
       this._review=false; this._conversionConfirmed=false; this._message=result.schedule_content_refreshed===false?result.message:"Saved to Resideo and read back successfully. Refresh the schedule in the official app to confirm."; this._messageType=result.schedule_content_refreshed===false?"warning":"success";
       if(this._config?.dialog && result.verification_status==="verified")this.dispatchEvent(new CustomEvent("resideo-mode-saved",{bubbles:true,composed:true,detail:{mode:result.schedule_type}}));
     } catch(err) {if(nonce===this._nonce) {this._review=false;this._enabledReview=null;
       const reason=String(err.message || err);
-      this._message=reason.toLowerCase().includes("no write was sent")
-        ? `${reason}\nYour draft is retained. Correct the indicated input or reload the cloud data.`
-        : `${reason}\nYour draft is retained. If delivery or readback is uncertain, check the app and reload before retrying.`;
+      const rejected=/no write was sent|rejected the command \(HTTP 4\d\d\)/i.test(reason);
+      this._uncertain=!rejected;
+      this._message=rejected?`${reason}\nYour draft is retained. Correct the input or reload the cloud schedule.`:
+        `${reason}\nDelivery could not be confirmed. Your draft is retained. Check the app and reload before another write.`;
       this._messageType="error";}}
-    finally {if(nonce===this._nonce) {this._busy=false; this.render();}}
+    finally {if(nonce===this._nonce) {this._writePending=false; this._busy=false; this.render();}}
   }
   _exportBackup() {
-    const data={format:"resideo-native-schedule-v1",schedule_kind:this.hot ? "hot_water" : "heating",temperature_unit:this._baseline.temperature_unit, schedule_type:this._baseline.schedule_type,days:clone(this._baseline.days),exported_at:new Date().toISOString()};
+    const data={format:"resideo-native-schedule-v1",schedule_kind:this.hot ? "hot_water" : "heating",temperature_unit:this._baseline.temperature_unit, schedule_type:this._baseline.schedule_type,days:this.hot?orderedHotWaterDays(publicWeek(this._baseline.days)):publicWeek(this._baseline.days),exported_at:new Date().toISOString()};
     const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:"application/json"}));
     const a=document.createElement("a"); a.href=url; a.download=`resideo-${data.schedule_kind}-schedule.json`; a.click(); setTimeout(()=>URL.revokeObjectURL(url),1000);
   }
   async _importFile(file) {
-    if(!file) return;
+    if(!file || this._ownerMissing || this._uncertain || !this._baseline?.revision || this._baseline.write_supported===false) return;
     const entity = this._selected, baseline = this._baseline;
     try {
       if(this._targetMode==="Geofence")throw new Error("Choose a Timed draft before importing a timed backup.");
@@ -488,10 +798,19 @@ export class ResideoScheduleEditor extends ElementBase {
       if (entity !== this._selected || baseline !== this._baseline) return;
       if(data.format!=="resideo-native-schedule-v1" || data.schedule_kind!==(this.hot ? "hot_water" : "heating")) throw new Error("Choose an editor backup for this type of device.");
       if(!this.hot && data.temperature_unit!==this._baseline.temperature_unit) throw new Error("Backup temperature unit differs from this thermostat.");
-      const problem=validateDraft(data.days,this.hot,this._baseline.temperature_limits || [],6,true,!this.hot || !this.fullWeek,this._baseline.time_step_minutes || (this.hot ? 10 : null)); if(problem) throw new Error(problem);
-      this._draft=normalizedDays(data.days); this._newDraft=this.fullWeek; this._message="Backup imported into draft only. Review before saving to this device."; this._messageType="";
-      if(!this.hot && this.fullWeek && this._baseline.schedule_type!=="Timed")this._targetMode="Timed";
-    } catch(err) {this._message=err.message || String(err); this._messageType="error";}
+      const step=baseline.time_step_minutes || (this.hot?10:15), max=baseline.max_periods_per_day || 6;
+      const inputDays=this.hot?orderedHotWaterDays(data.days):data.days;
+      const invalid=validateDraft(inputDays,this.hot,baseline.temperature_limits || [],max,false,true,step,false,baseline.days);
+      if(invalid)throw new Error(invalid);
+      const week=normalizedDays(inputDays);
+      const issue=validateDraft(week,this.hot,baseline.temperature_limits || [],max,true,true,step,false,baseline.days) ||
+        (this.hot?hotWaterWeekError(week,max,step,baseline.days):heatingWeekError(week));
+      if(issue)throw new Error(issue);
+      if(this.hot && this.fullWeek && !Object.values(week).some(periods=>periods.length))throw new Error("Add at least one hot-water On/Off window to the week.");
+      this._draft=week; this._newDraft=this.fullWeek; this._pane=this._newDraft?"create":"device";
+      this._message="Backup imported into draft only. Review before saving to this device."; this._messageType="";
+      if(!this.hot && this.fullWeek && baseline.schedule_type!=="Timed")this._targetMode="Timed";
+    } catch(err) {if(entity!==this._selected || baseline!==this._baseline)return;this._message=err.message || String(err); this._messageType="error";}
     this.render();
   }
   _settingsEntry() {
@@ -499,60 +818,68 @@ export class ResideoScheduleEditor extends ElementBase {
     if(this._entryByEntity.get(this._selected))return this._entryByEntity.get(this._selected);
     const ids=[...new Set([...this._entryByEntity.values()].filter(Boolean))];return ids.length===1?ids[0]:null;
   }
-  async _getOptions(entry) {
-    const flow=await this._hass.callApi("POST","config/config_entries/options/flow",{handler:entry});
-    const fields=Object.fromEntries((flow.data_schema || []).map(f=>[f.name,f]));
+  _resetOptions() {
+    this._accountGeneration++;
+    const form=this._optionsForm;
+    this._optionsForm=null;this._optionsContext=null;this._optionsValues={};
+    if(form?.flow_id && this._hass?.callApi)void this._deleteFlow(this._hass,form);
+  }
+  async _deleteFlow(hass, flow) {
+    if(flow?.flow_id)await hass.callApi("DELETE",`config/config_entries/options/flow/${flow.flow_id}`).catch(()=>{});
+  }
+  _currentAccount(context) {
+    return context.generation===this._accountGeneration && context.entry===this._settingsEntry();
+  }
+  async _getOptions(context) {
+    const {hass,entry}=context;
+    const flow=await hass.callApi("POST","config/config_entries/options/flow",{handler:entry});
+    const fields=Object.fromEntries((flow.data_schema || []).map(field=>[field.name,field]));
     const names=["poll_interval","default_hold","show_schedule_sidebar"];
     if(flow.type!=="form" || !flow.flow_id || Object.keys(fields).some(k=>!names.includes(k)) || names.some(k=>!Object.hasOwn(fields,k))){
-      if(flow.flow_id)await this._hass.callApi("DELETE",`config/config_entries/options/flow/${flow.flow_id}`).catch(()=>{});
-      throw new Error("Integration settings differ from this editor. Reload after updating the complete integration folder.");
+      await this._deleteFlow(hass,flow);
+      throw new Error("Integration settings differ from this editor. Reload after updating the integration.");
     }
     return {flow,values:Object.fromEntries(names.map(k=>[k,fields[k].default]))};
   }
-  async _loadSidebar() {
-    if(this._config?.dialog)return;
-    const entry=this._settingsEntry();
-    if(!entry || !this._hass?.callApi || this._sidebarLoading || this._optionsForm)return;
-    this._sidebarLoading=entry;this.render();let flow;
-    try{
-      const options=await this._getOptions(entry);flow=options.flow;
-      this._sidebarByEntry.set(entry,options.values.show_schedule_sidebar===true);
-    }catch(err){this._message=`Could not read the sidebar setting: ${err.message || err}`;this._messageType="error";}
-    finally{
-      if(flow)await this._hass.callApi("DELETE",`config/config_entries/options/flow/${flow.flow_id}`).catch(()=>{});
-      this._sidebarLoading=null;this.render();
-      if(this.isConnected && this._settingsEntry() && this._settingsEntry()!==entry)void this._loadSidebar();
-    }
-  }
   async _toggleSidebar() {
     const entry=this._settingsEntry();
-    if(!entry || this._busy || this._sidebarLoading || this._optionsForm || this.dirty || this._uncertain)return;
-    this._busy=true;this.render();let flow;
+    if(!entry || this._busy || this._optionsForm || this.dirty || this._uncertain || !this._hass?.callApi)return;
+    const context={entry,generation:this._accountGeneration,hass:this._hass};
+    this._busy=true;this.render();
+    let flow;
     try{
-      const options=await this._getOptions(entry);flow=options.flow;
+      const options=await this._getOptions(context);flow=options.flow;
+      if(!this._currentAccount(context))return;
       const enabled=!options.values.show_schedule_sidebar;
-      const result=await this._hass.callApi("POST",`config/config_entries/options/flow/${flow.flow_id}`,{...options.values,show_schedule_sidebar:enabled});
+      const result=await context.hass.callApi("POST",`config/config_entries/options/flow/${flow.flow_id}`,{...options.values,show_schedule_sidebar:enabled});
       if(result.type!=="create_entry")throw new Error("Home Assistant did not accept the sidebar setting.");
-      flow=null;this._sidebarByEntry.set(entry,enabled);
+      flow=null;
+      if(!this._currentAccount(context))return;
+      this._sidebarByEntry.set(entry,enabled);
       this._message=enabled?"Scheduler added to the sidebar.":"Sidebar shortcut disabled for this account. It remains visible if another account has it enabled.";this._messageType="success";
-    }catch(err){this._message=`Could not change the sidebar setting: ${err.message || err}`;this._messageType="error";}
-    finally{
-      if(flow)await this._hass.callApi("DELETE",`config/config_entries/options/flow/${flow.flow_id}`).catch(()=>{});
-      this._busy=false;this.render();
+    }catch(err){
+      if(this._currentAccount(context)){this._message=`Could not change the sidebar setting: ${err.message || err}`;this._messageType="error";}
+    }finally{
+      if(flow)await this._deleteFlow(context.hass,flow);
+      if(this._currentAccount(context)){this._busy=false;this.render();}
     }
   }
   async _openOptions() {
-    if(this._busy || this._sidebarLoading)return;
-    if(this.dirty){this._message="Save or discard the draft before changing integration settings.";this._messageType="error";this.render();return;}
+    if(this._busy || this._optionsForm || this.dirty)return;
     const entry=this._settingsEntry();
-    if(!entry || !this._hass.callApi){this._message="Choose a thermostat from the account whose settings you want to edit.";this._messageType="error";this.render();return;}
-    this._busy=true;this.render();let flow;
+    if(!entry || !this._hass?.callApi){this._message="Choose a device from the account whose settings you want to edit.";this._messageType="error";this.render();return;}
+    const context={entry,generation:this._accountGeneration,hass:this._hass};
+    this._busy=true;this.render();
     try{
-      const options=await this._getOptions(entry);flow=options.flow;
-      this._optionsValues=options.values;this._optionsForm=flow;
-      this._sidebarByEntry.set(entry,options.values.show_schedule_sidebar===true);
-    }catch(err){if(flow?.flow_id)await this._hass.callApi("DELETE",`config/config_entries/options/flow/${flow.flow_id}`).catch(()=>{});this._message=err.message || String(err);this._messageType="error";}
-    finally{this._busy=false;this.render();}
+      const {flow,values}=await this._getOptions(context);
+      if(!this._currentAccount(context)){await this._deleteFlow(context.hass,flow);return;}
+      this._optionsValues=values;this._optionsForm=flow;this._optionsContext=context;
+      this._sidebarByEntry.set(entry,values.show_schedule_sidebar===true);
+    }catch(err){
+      if(this._currentAccount(context)){this._message=err.message || String(err);this._messageType="error";}
+    }finally{
+      if(this._currentAccount(context)){this._busy=false;this.render();}
+    }
   }
   _optionsHTML() {
     const v=this._optionsValues,disabled=this._busy?"disabled":"";
@@ -560,23 +887,33 @@ export class ResideoScheduleEditor extends ElementBase {
   }
   async _cancelOptions() {
     if(!this._optionsForm || this._busy)return;
-    const flow=this._optionsForm;this._optionsForm=null;this._busy=true;this.render();
-    try{await this._hass.callApi("DELETE",`config/config_entries/options/flow/${flow.flow_id}`);}
-    catch(err){this._message=err.message || String(err);this._messageType="error";}
-    finally{this._busy=false;this.render();}
+    const form=this._optionsForm,context=this._optionsContext;
+    this._optionsForm=null;this._optionsContext=null;this._optionsValues={};
+    this._busy=true;this.render();
+    await this._deleteFlow(context.hass,form);
+    if(this._currentAccount(context)){this._busy=false;this.render();}
   }
   async _saveOptions() {
-    if(!this._optionsForm || this._busy)return;
-    const values=this._optionsValues;
+    const flow=this._optionsForm,context=this._optionsContext;
+    if(!flow || !context || !this._currentAccount(context) || this._busy)return;
+    const values=clone(this._optionsValues);
     if(!Number.isInteger(values.poll_interval) || values.poll_interval<30 || values.poll_interval>600 || !["TemporaryHold","PermanentHold"].includes(values.default_hold) || typeof values.show_schedule_sidebar!=="boolean"){this._message="Choose a refresh interval from 30 to 600 seconds and valid hold/sidebar settings.";this._messageType="error";this.render();return;}
-    const flow=this._optionsForm;this._optionsForm=null;this._busy=true;this.render();
-    try{const result=await this._hass.callApi("POST",`config/config_entries/options/flow/${flow.flow_id}`,clone(values));
-      if(result.type!=="create_entry"){this._optionsForm=result;throw new Error("Home Assistant did not accept these integration settings.");}
-      this._sidebarByEntry.set(this._settingsEntry(),values.show_schedule_sidebar);
+    this._optionsForm=null;this._busy=true;this.render();
+    try{
+      const result=await context.hass.callApi("POST",`config/config_entries/options/flow/${flow.flow_id}`,values);
+      if(!this._currentAccount(context)){if(result.type==="form")await this._deleteFlow(context.hass,result);return;}
+      if(result.type!=="create_entry"){if(result.type==="form" && result.flow_id)this._optionsForm=result;throw new Error("Home Assistant did not accept these integration settings.");}
+      this._optionsContext=null;this._optionsValues={};
+      this._sidebarByEntry.set(context.entry,values.show_schedule_sidebar);
       this._message="Integration settings saved. Sidebar-only changes apply immediately; other changes reload the account.";this._messageType="success";
-    }catch(err){if(!this._optionsForm)this._optionsForm=flow;this._message=err.message || String(err);this._messageType="error";}
-    finally{this._busy=false;this.render();}
+    }catch(err){
+      if(this._currentAccount(context)){if(!this._optionsForm)this._optionsForm=flow;this._message=err.message || String(err);this._messageType="error";}
+      else await this._deleteFlow(context.hass,flow);
+    }finally{
+      if(this._currentAccount(context)){this._busy=false;this.render();}
+    }
   }
+
 }
 if(globalThis.customElements) {
   // A previously imported module may already own the legacy element name.
