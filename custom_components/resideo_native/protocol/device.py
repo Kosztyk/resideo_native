@@ -168,6 +168,16 @@ class Thermostat:
         return [self.mode] if self.mode else []
 
     @property
+    def in_auto_mode(self) -> bool:
+        return self.mode in ("Auto", "AutoHeat", "AutoCool")
+
+    @property
+    def supports_temperature_range(self) -> bool:
+        # The APK's combined-setpoint command requests Auto. A directional
+        # operating state alone does not grant that writable capability.
+        return self.in_auto_mode and "Auto" in self.allowed_modes
+
+    @property
     def operation(self) -> str | None:
         status = self.thermostat.get("operationStatus") or {}
         mode = status.get("mode")
@@ -235,10 +245,24 @@ class Thermostat:
         status = self.raw.get("scheduleStatus")
         return {"Resume": True, "Pause": False}.get(status)
 
+    def schedule_following(self, schedule_type: str | None) -> bool | None:
+        if schedule_type == "None" or self.schedule_enabled is False:
+            return False
+        if schedule_type not in ("Timed", "Geofence"):
+            return None
+        hold = self.values.get("thermostatSetpointStatus")
+        if self.schedule_enabled is True and hold in (
+            "NoHold", "PermanentHold", "TemporaryHold", "HoldUntil",
+        ):
+            return hold == "NoHold"
+        return None
+
     @property
     def schedule_time_step(self) -> int | None:
-        """Use a reported increment; never silently round an owner's time."""
+        """Use the native legacy scheduler default when the device omits the increment."""
         value = self.raw.get("allowedTimeIncrements")
+        if value is None:
+            return 15
         if type(value) is int and 1 <= value <= 60 and 60 % value == 0:
             return value
         return None

@@ -7,6 +7,10 @@ from homeassistant.components import frontend
 
 from custom_components.resideo_native.frontend import (
     PANEL_PATH,
+    PICKER_URL,
+    WEEK_URL,
+    LOGO_URL,
+    PREVIOUS_EDITOR_URL,
     ENTITY_MODULE_URL,
     PANEL_ELEMENT,
     STATIC_URL,
@@ -39,10 +43,12 @@ async def test_shared_panel_and_static_path_lifecycle(hass):
     assert panel.config["_panel_custom"]["module_url"] == VERSIONED_STATIC_URL
     hass.http.async_register_static_paths.assert_awaited_once()
     configs = hass.http.async_register_static_paths.call_args.args[0]
-    assert {config.url_path for config in configs} == {STATIC_URL, VERSIONED_STATIC_URL, ENTITY_MODULE_URL}
+    assert {config.url_path for config in configs} == {
+        STATIC_URL, VERSIONED_STATIC_URL, PREVIOUS_EDITOR_URL, ENTITY_MODULE_URL,
+        PICKER_URL, WEEK_URL, LOGO_URL,
+    }
     for config in configs:
         assert config.cache_headers is False
-        assert config.path.endswith(("/www/schedule-editor.js", "/www/schedule-entity.js"))
     await async_unload_editor(hass, "entry-a")
     assert frontend.async_panel_exists(hass, PANEL_PATH)
     await async_unload_editor(hass, "entry-b")
@@ -92,7 +98,7 @@ async def test_editor_module_served_by_home_assistant_http(hass, hass_client):
     hass.data.setdefault(frontend.DATA_EXTRA_MODULE_URL, frontend.UrlManager(lambda *args: None, []))
     await async_setup_editor(hass, 'entry-a')
     client = await hass_client()
-    for path in (STATIC_URL, VERSIONED_STATIC_URL):
+    for path in (STATIC_URL, VERSIONED_STATIC_URL, PREVIOUS_EDITOR_URL):
         response = await client.get(path)
         assert response.status == 200
         text = await response.text()
@@ -102,4 +108,11 @@ async def test_editor_module_served_by_home_assistant_http(hass, hass_client):
     response = await client.get(ENTITY_MODULE_URL)
     assert response.status == 200
     assert 'hass-more-info' in await response.text()
+    for path, symbol in ((PICKER_URL, "discoverScheduleCards"), (WEEK_URL, "renderWeek")):
+        response = await client.get(path + "?v=test")
+        assert response.status == 200
+        assert symbol in await response.text()
+    response = await client.get(LOGO_URL)
+    assert response.status == 200
+    assert (await response.read()).startswith(b"\x89PNG")
     await async_unload_editor(hass, 'entry-a')

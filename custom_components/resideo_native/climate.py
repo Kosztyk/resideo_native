@@ -94,7 +94,8 @@ class ResideoThermostat(ScheduleEntityMixin, CoordinatorEntity[ResideoCoordinato
     def supported_features(self) -> ClimateEntityFeature:
         features = ClimateEntityFeature.PRESET_MODE
         if self.hvac_mode == HVACMode.HEAT_COOL:
-            features |= ClimateEntityFeature.TARGET_TEMPERATURE_RANGE
+            if self.device.supports_temperature_range:
+                features |= ClimateEntityFeature.TARGET_TEMPERATURE_RANGE
         else:
             features |= ClimateEntityFeature.TARGET_TEMPERATURE
         if HVACMode.OFF in self.hvac_modes:

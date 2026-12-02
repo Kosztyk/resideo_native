@@ -53,7 +53,7 @@ class ScheduleModesMixin:
             def matches(result):
                 return (
                     result.get("scheduleType") == "Geofence"
-                    and geofence_profile(body, device) == geofence_profile(result, device)
+                    and geofence_profile(body, device, display=False) == geofence_profile(result, device, display=False)
                     and sleep_readback_matches(body["geoFenceSchedule"], result.get("geoFenceSchedule"), device)
                 )
             return await self._verify_written_schedule(device, body, False, matches)
@@ -85,12 +85,15 @@ class ScheduleModesMixin:
 
             async def read():
                 devices = parse_locations(await self._request("GET", "api/v4/locations"))
-                self.devices = devices
-                fresh = self._schedule_device(device_id, False)
-                return {"schedule_enabled": fresh.schedule_enabled, "schedule_status": fresh.raw.get("scheduleStatus")}
+                observed = devices.get(device_id)
+                if not observed or not observed.online or observed.location_id != device.location_id:
+                    raise CommandError("The thermostat is unavailable at the requested location")
+                return observed
 
-            actual, verified, attempts, error = await verify_readback(read, lambda value: value["schedule_enabled"] is enabled)
-            fresh = self.devices.get(device_id, device)
+            observed, verified, attempts, error = await verify_readback(
+                read, lambda current: current.schedule_enabled is enabled,
+            )
+            fresh = observed or device
             refreshed = False
             if verified:
                 try:
@@ -98,7 +101,12 @@ class ScheduleModesMixin:
                     refreshed = True
                 except ResideoError:
                     pass
-            result = verification_result({**present(raw, fresh, False), **(actual or {"schedule_enabled": None})}, verified, attempts, error)
+            actual = present(raw, fresh, False)
+            actual["schedule_enabled"] = observed.schedule_enabled if observed else None
+            actual["schedule_status"] = observed.raw.get("scheduleStatus") if observed else None
+            if observed is None and raw.get("scheduleType") != "None":
+                actual["schedule_following"] = None
+            result = verification_result(actual, verified, attempts, error)
             result["verification_scope"] = "native_schedule_status"
             result["schedule_content_refreshed"] = refreshed
             if verified and not refreshed:

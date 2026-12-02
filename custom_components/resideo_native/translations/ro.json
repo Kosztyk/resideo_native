@@ -174,11 +174,43 @@
         },
         "days": {
           "name": "Zile programate",
-          "description": "Pentru Timed: șapte liste de zile, cu cel puțin o zi lucrătoare și una de weekend care conțin perioade."
+          "description": "Pentru Timed: șapte liste de zile, cu cel puțin o zi lucrătoare și una de weekend care conțin perioade. O listă înlocuiește toate perioadele zilei respective. Pentru o perioadă mutată, source_time este ora locală inițială din aceeași zi. Pentru o perioadă nouă, source_time poate fi null."
         },
         "geofence": {
           "name": "Temperaturi geofencing",
           "description": "Temperaturi home_temperature și away_temperature; opțional sleep cu start_time, end_time și temperature. sleep: null elimină somnul; omiterea păstrează profilul existent."
+        }
+      }
+    },
+    "set_heating_schedule": {
+      "name": "Setează programul de încălzire",
+      "description": "Actualizează zilele selectate din programul de încălzire Jasper.",
+      "fields": {
+        "days": {
+          "name": "Zile și perioade",
+          "description": "O listă înlocuiește toate perioadele zilei respective. Pentru o perioadă mutată, source_time este ora locală inițială din aceeași zi. Pentru o perioadă nouă, source_time poate fi null."
+        },
+        "expected_revision": {
+          "name": "Revizie așteptată",
+          "description": "Revizia primită la ultima citire a programului."
+        },
+        "confirm_conversion": {
+          "name": "Confirmă trecerea la program orar",
+          "description": "Confirmă trecerea de la Geofence la Timed."
+        }
+      }
+    },
+    "set_hot_water_schedule": {
+      "name": "Setează programul de apă caldă",
+      "description": "Actualizează programul săptămânal de apă caldă folosind tranziții On și Off.",
+      "fields": {
+        "days": {
+          "name": "Zile și perioade",
+          "description": "O listă înlocuiește toate perioadele zilei respective. Pentru o perioadă mutată, source_time este ora locală inițială din aceeași zi. Pentru o perioadă nouă, source_time poate fi null."
+        },
+        "expected_revision": {
+          "name": "Revizie așteptată",
+          "description": "Revizia primită la ultima citire a programului."
         }
       }
     }

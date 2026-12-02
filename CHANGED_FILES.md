@@ -1,4 +1,11 @@
-# Resideo Native v0.3.7 changes since v0.3.6
+# Resideo Native v0.4.0 changes since v0.3.7
+
+- `www/schedule-picker.js`, `schedule-week.js`, `schedule-editor.js` and `schedule-entity.js` implement device discovery, the weekly editor, reviewed changes and dashboard entry points.
+- `frontend.py` serves the new modules and bundled logo. Existing cards using the v0.3.7 resource URL have a compatibility route.
+- The protocol and Home Assistant entity changes cover heating and DHW schedule validation, Geofencing, schedule status, room-priority polling and automatic heat/cool ranges.
+- The test suite, scheduler guide, package metadata and stable-release gate cover v0.4.0.
+
+## Historical v0.3.7 changes
 
 - Manifest: thermostat integration category and version bump.
 - Constants, frontend asset versions and package metadata: synchronize v0.3.7.

@@ -106,10 +106,17 @@ class ScheduleEntityMixin:
             result = await command
             self.coordinator.async_note_schedule(self.device_id, result)
             await self.coordinator.async_request_refresh()
-            if result.get("schedule_controls_supported"):
+            # Status toggles already carry their own locations readback. A
+            # debounced general refresh can still expose pre-command data.
+            if (
+                result.get("schedule_controls_supported")
+                and result.get("verification_scope") != "native_schedule_status"
+            ):
                 device = (self.coordinator.data or {}).get(self.device_id)
-                status = device.values.get("thermostatSetpointStatus") if device else None
-                following = (device.schedule_enabled and status == "NoHold") if self.coordinator.last_update_success and device and device.schedule_enabled is not None and status in ("NoHold", "PermanentHold", "TemporaryHold", "HoldUntil") else None
+                following = (
+                    device.schedule_following(result.get("schedule_type"))
+                    if device and self.coordinator.last_update_success else None
+                )
                 result = {**result, "schedule_following": following}
             return result
         except AuthenticationError as err:

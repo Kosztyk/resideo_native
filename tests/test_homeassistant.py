@@ -807,3 +807,18 @@ async def test_hvac_off_reports_only_explicit_fan_activity(hass, entry, client):
     entry.runtime_data.async_set_updated_data(client.devices)
     await hass.async_block_till_done()
     assert thermostat_state(hass).attributes["hvac_action"] == "off"
+
+
+@pytest.mark.parametrize("mode", ["AutoHeat", "AutoCool"])
+async def test_directional_auto_range_only_advertised_with_writable_auto(hass, entry, client, mode):
+    from homeassistant.components.climate import ClimateEntityFeature
+
+    device = client.devices["T6-test"]
+    device.thermostat.update(minCoolSetpoint=60.8, maxCoolSetpoint=95, deadband=2)
+    device.values.update(mode=mode, heatSetpoint=68, coolSetpoint=75.2)
+    for allowed, writable in ((["Heat", "Cool", "Off", "Auto"], True), (["Heat", "Cool", "Off"], False)):
+        device.thermostat["allowedModes"] = allowed
+        entry.runtime_data.async_set_updated_data(client.devices)
+        state = thermostat_state(hass)
+        assert state.state == "heat_cool"
+        assert bool(state.attributes["supported_features"] & ClimateEntityFeature.TARGET_TEMPERATURE_RANGE) is writable

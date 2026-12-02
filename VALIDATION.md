@@ -1,5 +1,19 @@
 # Resideo Native validation
 
+## v0.4.0 scheduler redesign
+
+The release workflow records the exact validated commit and hosted run in the release notes. The Python suite exercises Home Assistant services and protocol requests with recorded shapes and synthetic responses. Browser tests operate on the production frontend with a simulated entity registry and cloud service. The Android 6.21.2 comparison covers schedule routes, Geofencing setpoint aliases, the default heating time increment, Celsius display and the hot-water scheduling grid. Physical testing for earlier releases is identified separately below.
+
+An isolated Home Assistant Core 2026.11.3 installation also loaded and unloaded the release against simulated Resideo responses. It served all seven editor resource paths, recovered an offline thermostat and exercised fan Circulate, an automatic temperature range, Follow Me, a 60-minute hot-water boost and account options.
+
+| Workflow | Automated coverage |
+| --- | --- |
+| Choose a device | Desktop and 320 px layouts, account-scoped links, actual pinned card, disabled/unsupported devices and a registry reassignment while reviewing a write |
+| Heating and backups | Add, move, remove, copy, sparse week import, failed/stale writes and lossless 70 °F → 21 °C display → 70 °F copy/restore |
+| Geofencing and Sleep | Both mode conversions with confirmation, change Home/Away, keep partial-week Sleep, edit/remove overnight Sleep, pause/resume independently |
+| Hot water | Paired windows, empty days, Sunday rollover, midnight carry, out-of-order native events and the write payload after deleting a window |
+| Account and dialog controls | Options flow, sidebar preference, cancel, discard, keyboard access and pending write handling |
+
 ## v0.3.7 maintenance validation
 
 The thermostat category, CI dependencies and local test networking were updated without changing thermostat command logic. The exact hosted run and commit for v0.3.7 are recorded in the release notes by the release workflow after successful validation. Historical results below refer to their stated versions.
