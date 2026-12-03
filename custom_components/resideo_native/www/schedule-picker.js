@@ -18,14 +18,22 @@ function scheduleSupport(isWater, attrs, model, parentModel, hasEditor) {
   return null;
 }
 
-export async function discoverScheduleCards(hass, configEntry = "") {
+export async function scheduleRegistryRows(hass, configEntry = "") {
   const rows = await hass.connection.sendMessagePromise({type: "config/entity_registry/list"});
+  return rows.filter(row => row.platform === "resideo_native" && !row.disabled_by &&
+    (!configEntry || row.config_entry_id === configEntry));
+}
+
+export async function discoverScheduleCards(hass, configEntry = "") {
+  return scheduleCardsFromStates(hass, await scheduleRegistryRows(hass, configEntry));
+}
+
+export function scheduleCardsFromStates(hass, rows) {
   const states = hass.states || {};
   const devices = Array.isArray(hass.devices)
     ? Object.fromEntries(hass.devices.map(device => [device.id, device]))
     : (hass.devices || {});
-  const scoped = rows.filter(row => row.platform === "resideo_native" && !row.disabled_by &&
-    (!configEntry || row.config_entry_id === configEntry) && Object.hasOwn(states, row.entity_id));
+  const scoped = rows.filter(row => Object.hasOwn(states, row.entity_id));
   const editors = new Set(scoped
     .filter(row => row.device_id && row.entity_id.startsWith("sensor.") && states[row.entity_id]?.attributes?.resideo_schedule_editor === true)
     .map(row => row.config_entry_id + "/" + row.device_id));

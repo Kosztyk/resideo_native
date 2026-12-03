@@ -52,6 +52,9 @@ class Thermostat:
     raw: dict[str, Any]
     room_accessories: dict[str, RoomAccessory] = field(default_factory=dict)
     room_priority: RoomPriority | None = None
+    location_time_zones: tuple[str, ...] = ()
+    retained_modes: tuple[str, ...] = ()
+    observed_cooling: bool = False
 
     @property
     def supports_rooms(self) -> bool:
@@ -161,11 +164,40 @@ class Thermostat:
         return value if isinstance(value, str) else None
 
     @property
-    def allowed_modes(self) -> list[str]:
+    def declared_modes(self) -> tuple[str, ...]:
         modes = self.thermostat.get("allowedModes")
-        if isinstance(modes, list):
-            return [mode for mode in modes if isinstance(mode, str)]
+        if not isinstance(modes, list):
+            return ()
+        return tuple(mode for mode in modes if isinstance(mode, str) and mode)
+
+    @property
+    def effective_modes(self) -> tuple[str, ...]:
+        """Only capabilities reported for this device, independent of current mode."""
+        return self.declared_modes or self.retained_modes
+
+    @property
+    def allowed_modes(self) -> list[str]:
+        if modes := self.effective_modes:
+            # Preserve the current manual control on an incomplete poll, but
+            # never promote an automatic operating state to a writable Auto.
+            mode = self.mode
+            if not self.declared_modes and mode in ("Heat", "Cool") and mode not in modes:
+                return [*modes, mode]
+            return list(modes)
+        # Keep the legacy fallback only when there was no list at all.
+        if isinstance(self.thermostat.get("allowedModes"), list):
+            return []
         return [self.mode] if self.mode else []
+
+    @property
+    def heating_only(self) -> bool:
+        """A partial poll with cooling evidence cannot prove heat-only support."""
+        modes = self.allowed_modes
+        if "Heat" not in modes or "Cool" in modes:
+            return False
+        if self.declared_modes or not self.retained_modes:
+            return True
+        return not self.observed_cooling and not {"Auto", "AutoCool", "AutoHeat"}.intersection(modes)
 
     @property
     def in_auto_mode(self) -> bool:
@@ -300,6 +332,9 @@ def parse_locations(payload: Any) -> dict[str, Thermostat]:
         if not isinstance(devices, list):
             raise InvalidResponse("Resideo returned an invalid device list")
         location_id = location.get("locationID")
+        zone = location.get("timeZone")
+        if isinstance(zone, dict):
+            zone = zone.get("ianaTimeZone") or zone.get("ianaTimeZoneId") or zone.get("id")
         for raw in devices:
             if not isinstance(raw, dict) or str(raw.get("deviceClass", "")).lower() != "thermostat":
                 continue
@@ -312,6 +347,9 @@ def parse_locations(payload: Any) -> dict[str, Thermostat]:
                 raise InvalidResponse("Resideo returned invalid thermostat values")
             identifier = str(device_id)
             result[identifier] = Thermostat(
-                str(location_id), str(location.get("name", "")), identifier, raw
+                str(location_id), str(location.get("name", "")), identifier, raw,
+                location_time_zones=tuple(
+                    value for value in (location.get("ianaTimeZone"), zone) if isinstance(value, str) and value
+                ),
             )
     return result

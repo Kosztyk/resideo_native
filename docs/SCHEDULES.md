@@ -1,8 +1,10 @@
-# Schedule editor — Resideo Native 0.4.0
+# Schedule editor — Resideo Native 0.4.1
+
+After upgrading, hard-refresh the dashboard or reopen the companion app to load the updated editor. For thermostat operating hours, see [Heating and cooling runtime](RUNTIME.md).
 
 ## Choose a device
 
-Open **Resideo schedules** from the optional sidebar or go to `/resideo-schedules`. The cards show Resideo entities from this Home Assistant installation. A link containing `config_entry` limits the list to that account. The sidebar panel requires an HA administrator. A device's **Schedule editor** entity links directly to the thermostat, and a configured dashboard card opens its pinned entity. **Refresh device list** reads the registry again.
+Open **Resideo schedules** from the optional sidebar or go to `/resideo-schedules`. The cards show Resideo entities from this Home Assistant installation. A link containing `config_entry` limits the list to that account. The sidebar panel requires an HA administrator. A device's **Schedule editor** entity links directly to the thermostat, and a configured dashboard card opens its pinned entity. Availability and temperature update automatically for listed devices. Use **Refresh device list** after adding, removing or renaming a device in the registry.
 
 For each eligible thermostat or hot-water zone, open the card to load the cloud routine. Offline devices are marked. The editor displays returned read-only heating periods and makes editing available only for supported routine types. A recognized empty schedule can be created or populated from a compatible backup. A failed read is shown as an error.
 
@@ -16,9 +18,15 @@ Choose a day to inspect the timeline and period list in the thermostat's local t
 - **Review** shows the proposed changes. Confirming the final save sends one write to Resideo. The integration checks the revision from a fresh read and verifies the result with subsequent reads.
 - Returning with pending edits gives a choice to keep editing or discard and return. Reloading gets the stored schedule. Backups export the stored timed week. Import puts a compatible backup into the draft for review.
 
+If a device disappears during the final check **before anything is sent**, use
+**Refresh device list** when it returns. The editor checks the account, entity,
+device and current cloud revision. If they still match, review the retained
+draft and save it yourself. A changed revision requires a reload. The editor
+never sends your draft automatically.
+
 ## Geofencing, Sleep and schedule status
 
-From the thermostat page, open Geofencing setup to enter Home and Away temperatures. Add, edit or remove optional Sleep and set its start, end and overnight temperature. Saving Sleep in the form stages it for the profile review. A new Sleep profile applies daily. For a known existing Sleep trigger, edits preserve its active days. Phone location permissions and registration are managed in the Resideo app.
+From the thermostat page, open Geofencing setup to enter Home and Away temperatures. Add, edit or remove optional Sleep and set its start, end and overnight temperature. Saving Sleep in the form stages it for the profile review. A new Sleep profile applies daily. For a known existing Sleep trigger, edits preserve its active days. An unchanged Home, Away or Sleep temperature keeps the exact native value, even when the rounded Celsius display falls just outside a Fahrenheit limit. Phone location permissions and registration are managed in the Resideo app.
 
 To switch back to Timed, use the inactive week returned by Resideo, import your backup or enter the week. Review the values and explicitly confirm a mode change. Export a timed backup before switching if you want to keep a local copy. The cloud may omit an inactive routine.
 
@@ -34,7 +42,11 @@ On a supported thermostat, the **Heating schedule**, **Switch to Geofencing** an
 
 After PUT, make up to five GET observations, with waits of 1, 2, 4 and 8 seconds
 between retries. HTTP time is additional. **Only GET is retried.** Comparisons
-normalize time seconds, day/period ordering, metadata and float precision.
+allow equivalent time formats, reordered periods and normal temperature
+conversion precision. For heating, the integration also checks any fan, room
+priority and system switch settings sent with a Timed or Geofence period.
+A missing or changed setting can leave a write unconfirmed even if the visible
+temperatures match. Room selection order and extra cloud fields can differ.
 
 A confirmed result has `verification_status: verified`. If still different:
 
@@ -60,15 +72,26 @@ use returned or owner-entered Home/Away temperatures, review and explicitly
 confirm. Blank fields receive no guessed defaults. Returned sleep settings are editable with the shared create/edit/remove controls.
 Phone registration and location permissions stay in the official app.
 
-To return to Timed, use returned inactive periods if present, otherwise import
-the exported backup or enter your own routine. Supply all seven day lists;
-individual heating days can be empty while retaining both day groups. Review,
+To return to Timed, use returned inactive periods if present. You can also import
+the exported backup or enter your own routine. When converting from Geofencing,
+the editor preserves the native settings of restored periods, even after a time
+edit. New, copied and imported rows start fresh, including when their times
+match inactive periods. Copy skips destinations whose times and precise
+temperatures already match, so their native settings stay linked. Supply all seven day lists. Individual heating days
+can be empty while retaining both day groups. Review,
 confirm, save, then compare app/readback and all other devices. Check the native
 On/Off setting separately. Type changes do not explicitly send hold commands.
 
 Export excludes unsaved changes and account/device IDs. Backups still reveal
-household routines. Import validates kind, units and periods and changes only
-the draft; it never imports an old revision.
+household routines. Both heating and hot-water backups must name all seven days.
+Use an empty list such as `"Wednesday": []` only if that day should have no
+periods. A missing day stops the import and leaves the draft unchanged. This
+check applies to backup files. Ordinary edits can still update selected days.
+
+Import validates kind, units and periods and changes only
+the draft. It uses the current cloud revision. An older start time outside the
+device’s current minute increments can be imported if Resideo still returns
+that clock time on the same day. New or moved times must use a supported minute.
 
 Recognized no-schedule responses can open a blank first-time draft. Heating
 uses all seven day lists and the day-group minimum; a new DHW routine takes all seven day lists and needs an On/Off window. Days can be empty. A GET error/404/unknown shape is not an empty routine.
@@ -96,8 +119,12 @@ response_variable: current_schedule
 ```
 
 On/Off takes `enabled: true/false` and a fresh `expected_revision`.
-Mode takes Timed/Geofence, `confirm_change: true`, a fresh revision, and either
-all seven `days` lists or `geofence: {home_temperature: NUMBER, away_temperature: NUMBER}`.
+Mode takes Timed/Geofence, `confirm_change: true` and a fresh revision.
+Geofence accepts `geofence: {home_temperature: NUMBER, away_temperature: NUMBER}`.
+For Timed, omit `days` to restore the stored week, or supply all seven day lists.
+When converting from Geofence using either heating action, an explicit week
+replaces the inactive routine. Supply `source_time` on each row whose native
+settings you want to retain. A matching clock time alone does not restore them.
 Heating rows take `time` and `temperature` in the thermostat’s selected unit.
 The action returns the converted temperature at service precision. For example,
 a native 70 °F is returned as 21.111111 °C and displayed as 21 °C in the
@@ -112,7 +139,7 @@ When moving a period, include its original local start time in the optional
 (such as fan mode and room priority) to its new time. Set `source_time: null`
 for a newly inserted row, including when reusing a time freed by a move.
 The original time belongs to the same day, target device and loaded revision.
-It can be used once per day. Existing callers can omit it when matching is
+It can be used once per day. For an existing Timed schedule, callers can omit it when matching is
 unambiguous. Reads and exported backups omit this write-only field.
 
 For example, if the loaded Monday contains just a 06:30 and a 22:30 period,

@@ -10,7 +10,17 @@ This is an independent community integration for the legacy Resideo / Honeywell 
 
 > **Hardware-tested write controls:** The maintainer confirms successful thermostat operation using this Home Assistant integration on a physical **Honeywell Home Lyric T6 Pro** thermostat (internally reported as **Jasper** by Home Assistant), including HVAC mode, target temperature and hold/preset commands. The owner reports **firmware 6.0.1.50** from the physical thermostat; Home Assistant separately reports the internal model as `Jasper` and leaves `sw_version` blank. See the compatibility table for separately reported T6R and FlyCatcher hardware tests. See [VALIDATION.md](VALIDATION.md).
 
-**Quick links:** [Installation](#installation) · [Room sensors and priority](#wireless-room-sensors-and-room-priority) · [Schedule editor](#schedule-entities-and-editor) · [Validation](VALIDATION.md) · [Updating](#updating) · [Troubleshooting](#troubleshooting)
+**Quick links:** [Installation](#installation) · [Runtime and charts](docs/RUNTIME.md) · [Room sensors and priority](#wireless-room-sensors-and-room-priority) · [Schedule editor](#schedule-entities-and-editor) · [Validation](VALIDATION.md) · [Updating](#updating) · [Troubleshooting](#troubleshooting)
+
+## What's new in v0.4.1
+
+**Heating and cooling runtime per thermostat.** Open the thermostat in Home Assistant to see today, yesterday, this week, this month, last month, this year and the latest report date. Cooling appears on supported equipment. The values come from Resideo's cloud reports and normally refresh hourly. Supported sensors start enabled unless the account disables new entities. Existing manual disables are preserved.
+
+To compare with the app, select the same thermostat and previous calendar month, then check **Heating runtime last month**. The [runtime guide](docs/RUNTIME.md) explains missing readings, midnight updates and how to chart completed days with Recorder. [Deutsch – Heiz- und Kühllaufzeiten](docs/LAUFZEITEN.md) · [Issue #15](https://github.com/Kosztyk/resideo_native/issues/15)
+
+**Schedule restores and room readings.** The editor checks all seven days before importing a backup, preserves matching destination settings when copying days and verifies retained fan and room choices after saving. If a device goes offline before a save, refresh the device list and review the draft again. Ambiguous room readings are withheld when the integration cannot distinguish known groups.
+
+[Release notes](RELEASE_NOTES_0.4.1.md) · [Upgrade instructions](#updating) · [Scheduler guide](docs/SCHEDULES.md)
 
 ## What's new in v0.4.0
 
@@ -57,6 +67,7 @@ The integration is based on the protocol used by Resideo Smart Home Android **6.
 ## Features
 
 - One `climate` entity per supported thermostat.
+- [Cloud runtime reports and daily charts](docs/RUNTIME.md) for eligible thermostats, with German sensor names available.
 - Jasper fan controls (`auto`, `on`, `diffuse`) when the device advertises those modes; optional read-only fan-running status on devices that report it.
 - Jasper/T6R domestic hot water: reported on/off state, follow schedule, always on/off, and 30/60/90-minute boost controls when a nested `dhwZone` is present.
 - Bounded follow-up reads after hot-water commands, stopping when a fresh cloud response confirms the requested mode.
@@ -450,18 +461,21 @@ Sidebar-only changes apply immediately without an integration reload. With
 multiple accounts, one shared shortcut is visible while any account enables it.
 The setting applies to Home Assistant users; it is not a per-browser preference.
 
-One account poll serves all its thermostats. After a command, the integration requests a fresh server update rather than assuming that the command succeeded.
+One account poll serves all its thermostats for climate updates. Runtime reports have a separate hourly interval per thermostat. After a command, the integration requests a fresh server update rather than assuming that the command succeeded.
 
 ## Updating
 
+Back up Home Assistant and finish any unsaved schedule edits. If upgrading directly from 0.4.1b1, keep the time zone unchanged through the first complete report. See [runtime upgrade notes](docs/RUNTIME.md#missing-readings-and-upgrades).
+
 For manual installations, replace `/config/custom_components/resideo_native/` with the complete folder from the new release and restart Home Assistant. For HACS installations, use HACS to download the update and restart Home Assistant.
 
-The existing configured account is retained. Removing and re-adding the integration is not required for a routine update.
+Keep the existing account and entities. After restarting, hard-refresh the dashboard or reopen the companion app so the updated scheduler loads. Check the thermostat device for the new runtime sensors.
 
 ## Troubleshooting
 
 | Problem | What to check |
 | --- | --- |
+| Runtime is missing or delayed | Check entity enablement and the last successful cloud report. Today may be unknown after midnight. See [runtime diagnostics](docs/RUNTIME.md#missing-readings-and-upgrades). |
 | The official app works, but setup asks for browser sign-in | Continue with the browser method. An interactive step does not by itself mean that the password is incorrect. |
 | Callback rejected as incomplete or belonging to another attempt | Copy the complete native-app URL from the current setup's sign-in link, including `state` and `code`. |
 | Authorization rejected or expired | Use the new sign-in link displayed by setup and retrieve a fresh callback. Authorization codes cannot be reused. |

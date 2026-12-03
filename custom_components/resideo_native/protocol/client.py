@@ -21,6 +21,7 @@ from uuid import uuid4
 import aiohttp
 
 from .auth import TIMEOUT, USER_AGENT, ResideoAuth, retry_seconds
+from .capabilities import DeviceCapabilities
 from .device import Thermostat, number, parse_locations
 from .errors import (
     AuthenticationError,
@@ -31,15 +32,14 @@ from .errors import (
     RateLimited,
 )
 from .hot_water import DHW_BOOST_MINUTES
+from .priority_validation import priority_error_evidence
 from .rooms import (
     ROOM_PRIORITY_HOLDS,
-    discover_group_ids,
     parse_room_priority,
     parse_room_response,
 )
-from .priority_validation import priority_error_evidence
-from .schedules import ScheduleClientMixin
 from .schedule_modes import ScheduleModesMixin
+from .schedules import ScheduleClientMixin
 from .validation_error import schedule_validation_detail
 
 _LOGGER = logging.getLogger(__name__)
@@ -55,6 +55,7 @@ class NativeClient(ScheduleClientMixin, ScheduleModesMixin):
         self.account_id: str | None = None
         self.username: str | None = None
         self.devices: dict[str, Thermostat] = {}
+        self.capabilities = DeviceCapabilities()
         self._initialized = False
         self._session_lock = asyncio.Lock()
         self._command_lock = asyncio.Lock()
@@ -90,7 +91,7 @@ class NativeClient(ScheduleClientMixin, ScheduleModesMixin):
         The API is observed in Android 6.21.2. No pairing, priority, or
         configuration writes are made. Avoid logging cloud body or IDs.
         """
-        group_ids = discover_group_ids(device.raw)
+        group_ids, allow_priority_fallback = self.capabilities.room_groups(device)
 
         def add_rooms(payload: Any, group_id: int) -> None:
             device.room_accessories.update(parse_room_response(
@@ -105,7 +106,9 @@ class NativeClient(ScheduleClientMixin, ScheduleModesMixin):
 
         def apply_priority(payload: Any) -> None:
             device.room_priority = parse_room_priority(payload)
-            if not device.room_accessories:
+            # Priority has no reliable group identity. Assigning its readings
+            # to the first of several groups can overwrite another accessory.
+            if allow_priority_fallback and not device.room_accessories:
                 add_rooms(payload, group_ids[0])
 
         await self._poll_room_endpoint(device, "priority", apply_priority)

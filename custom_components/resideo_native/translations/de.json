@@ -1,0 +1,45 @@
+{
+  "entity": {
+    "sensor": {
+      "runtime_heating_today": {
+        "name": "Heizdauer heute"
+      },
+      "runtime_heating_yesterday": {
+        "name": "Heizdauer gestern"
+      },
+      "runtime_heating_week": {
+        "name": "Heizdauer diese Woche"
+      },
+      "runtime_heating_month": {
+        "name": "Heizdauer diesen Monat"
+      },
+      "runtime_heating_previous_month": {
+        "name": "Heizdauer im Vormonat"
+      },
+      "runtime_heating_year": {
+        "name": "Heizdauer dieses Jahr"
+      },
+      "runtime_cooling_today": {
+        "name": "Kühldauer heute"
+      },
+      "runtime_cooling_yesterday": {
+        "name": "Kühldauer gestern"
+      },
+      "runtime_cooling_week": {
+        "name": "Kühldauer diese Woche"
+      },
+      "runtime_cooling_month": {
+        "name": "Kühldauer diesen Monat"
+      },
+      "runtime_cooling_previous_month": {
+        "name": "Kühldauer im Vormonat"
+      },
+      "runtime_cooling_year": {
+        "name": "Kühldauer dieses Jahr"
+      },
+      "runtime_latest_report": {
+        "name": "Datum des letzten Laufzeitberichts"
+      }
+    }
+  }
+}

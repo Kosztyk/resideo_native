@@ -1,4 +1,4 @@
-"""Reported on/off state of nested domestic hot-water zones."""
+"""Thermostat schedule, room, hot-water and optional runtime sensors."""
 
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ from .room_entity import ResideoRoomEntity
 from .dhw_entity import ResideoHotWaterEntity
 from .const import DOMAIN
 from .schedule_entity import schedule_editor_url
+from .runtime_sensor import discover_runtime_sensors
 from .switch import supports_schedule
 
 
@@ -29,7 +30,7 @@ async def async_setup_entry(
 
     @callback
     def add_zones() -> None:
-        added = []
+        added = discover_runtime_sensors(coordinator)
         for device_id, device in (coordinator.data or {}).items():
             if device_id not in editors and supports_schedule(device):
                 editors.add(device_id)
@@ -67,6 +68,11 @@ class ResideoScheduleEditor(CoordinatorEntity, SensorEntity):
         self.device_id = device_id
         self._attr_unique_id = f"{device_id}_schedule_editor"
         self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, device_id)})
+
+    @property
+    def available(self) -> bool:
+        device = (self.coordinator.data or {}).get(self.device_id)
+        return bool(super().available and device and device.online and supports_schedule(device))
 
     @property
     def extra_state_attributes(self):

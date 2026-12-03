@@ -113,6 +113,45 @@
       },
       "schedule_editor": {
         "name": "Editor program"
+      },
+      "runtime_heating_today": {
+        "name": "Durată încălzire astăzi"
+      },
+      "runtime_heating_yesterday": {
+        "name": "Durată încălzire ieri"
+      },
+      "runtime_heating_week": {
+        "name": "Durată încălzire săptămâna aceasta"
+      },
+      "runtime_heating_month": {
+        "name": "Durată încălzire luna aceasta"
+      },
+      "runtime_heating_previous_month": {
+        "name": "Durată încălzire luna trecută"
+      },
+      "runtime_heating_year": {
+        "name": "Durată încălzire anul acesta"
+      },
+      "runtime_cooling_today": {
+        "name": "Durată răcire astăzi"
+      },
+      "runtime_cooling_yesterday": {
+        "name": "Durată răcire ieri"
+      },
+      "runtime_cooling_week": {
+        "name": "Durată răcire săptămâna aceasta"
+      },
+      "runtime_cooling_month": {
+        "name": "Durată răcire luna aceasta"
+      },
+      "runtime_cooling_previous_month": {
+        "name": "Durată răcire luna trecută"
+      },
+      "runtime_cooling_year": {
+        "name": "Durată răcire anul acesta"
+      },
+      "runtime_latest_report": {
+        "name": "Data ultimului raport de funcționare"
       }
     },
     "switch": {

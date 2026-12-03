@@ -205,3 +205,30 @@ test('time fields are hour/minute selects, not the native time picker that crash
  const empty=timeSelects('',1,'','Period 2 start time','disabled');
  assert.match(empty,/<option value="" selected>--<\/option>/);assert.match(empty,/ disabled>/);
 });
+
+test('Geofence permits only unchanged rounded boundaries on their original fields',()=>{
+ const sleep={start_time:'22:00',end_time:'06:00',temperature:7};
+ const profile={home_temperature:20,away_temperature:7,sleep};
+ const b={...controls(),temperature_limits:[7.222222,35],geofence_settings:profile};
+ const send=changes=>makeModeRequest('climate.upstairs',b,'Geofence',{},changes,true);
+ const edits={...profile,home_temperature:21,sleep:{...sleep,end_time:'07:00'}};
+ assert.deepEqual(send(edits).service_data.geofence,edits);
+ assert.throws(()=>send({...edits,home_temperature:7}),/Home/);
+ assert.throws(()=>send({...edits,away_temperature:6.5}),/Away/);
+ assert.throws(()=>send({...edits,sleep:{...sleep,temperature:6.5}}),/sleep temperature/);
+});
+
+test('an inactive clock survives backup import without row identity, while new and moved times stay on grid',()=>{
+ const days=normalizedDays({Monday:[{time:'06:07',temperature:19}],Sunday:week().Sunday});
+ const b={...controls(),days,schedule_type:'Geofence',requires_conversion:true,time_step_minutes:15};
+ for(const send of [draft=>makeModeRequest('climate.upstairs',b,'Timed',draft,null,true),
+                     draft=>makeSaveRequest('climate.upstairs',b,draft,true)]){
+   assert.deepEqual(send(days).service_data.days.Monday,days.Monday);
+   assert.throws(()=>send({...days,Monday:[{...days.Monday[0],source_time:null}]}),/15-minute/);
+   assert.throws(()=>send({...days,Tuesday:days.Monday}),/15-minute/);
+   assert.throws(()=>send({...days,Monday:[{...days.Monday[0],time:'06:08',source_time:'06:07'}]}),/15-minute/);
+   const retained=structuredClone(days);
+   retained.Monday[0].source_time='06:07';
+   assert.equal(send(retained).service_data.days.Monday[0].source_time,'06:07');
+ }
+});

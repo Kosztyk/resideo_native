@@ -1,5 +1,6 @@
 """Reviewer regressions: metadata and honest hardware-validation wording."""
 import json
+import re
 import unittest
 from pathlib import Path
 
@@ -17,7 +18,13 @@ class HACSWriteVerificationTests(unittest.TestCase):
     def test_stable_release_gate_and_versioned_notes(self):
         version = json.loads((COMP / "manifest.json").read_text())["version"]
         workflow = (ROOT / ".github/workflows/release.yml").read_text()
-        self.assertIn(f'[[ "$VERSION" != "{version}" ]]', workflow)
+        # A manual beta must never qualify for the stable publication job.
+        gate = re.search(r'\[\[ "\$VERSION" != "(\d+\.\d+\.\d+)" \]\]', workflow)
+        self.assertIsNotNone(gate)
+        if re.fullmatch(r"\d+\.\d+\.\d+", version):
+            self.assertEqual(gate.group(1), version)
+        else:
+            self.assertNotEqual(gate.group(1), version)
         self.assertIn("github.event.workflow_run.conclusion == 'success'", workflow)
         self.assertIn("github.event.workflow_run.event == 'push'", workflow)
         self.assertIn("github.event.workflow_run.head_branch == 'main'", workflow)

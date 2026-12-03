@@ -6,14 +6,15 @@ import asyncio
 import logging
 from collections.abc import Callable, Coroutine
 from datetime import timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .const import CONF_POLL_INTERVAL, DEFAULT_POLL_INTERVAL, NAME
+from .const import CONF_POLL_INTERVAL, DEFAULT_POLL_INTERVAL, DOMAIN, NAME
 from .protocol import (
     AuthenticationError,
     NativeClient,
@@ -21,6 +22,10 @@ from .protocol import (
     ResideoError,
     Thermostat,
 )
+from .protocol.capabilities import DeviceCapabilities
+
+if TYPE_CHECKING:
+    from .runtime_sensor import RuntimeMonitor
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -34,7 +39,23 @@ CommandConfirmation = Callable[[dict[str, Thermostat]], bool]
 class ResideoCoordinator(DataUpdateCoordinator[dict[str, Thermostat]]):
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry, client: NativeClient) -> None:
         self.client = client
+        self._capabilities = DeviceCapabilities(entry.data.get("device_capabilities"))
+        registered: dict[str, set[int]] = {}
+        for entity in er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id):
+            if entity.platform != DOMAIN or entity.domain not in {"sensor", "binary_sensor"}:
+                continue
+            # Room unique IDs contain the thermostat ID and group:accessory.
+            device_id, _, suffix = entity.unique_id.rpartition("_room_sensor_")
+            group, separator, _ = suffix.partition(":")
+            if device_id and separator and group.isdecimal() and len(group) <= 5:
+                registered.setdefault(device_id, set()).add(int(group))
+        for device_id, groups in registered.items():
+            self._capabilities.note_registered_groups(device_id, groups)
+        client.capabilities = self._capabilities
         self.schedule_modes: dict[str, str] = {}
+        self.shared_thermostats_skipped: set[str] = set()
+        self._owners: dict[str, str] = hass.data.setdefault(DOMAIN, {}).setdefault("device_owners", {})
+        self.runtime_reports: dict[str, RuntimeMonitor] = {}
         self.configured_options = dict(entry.options)
         self._read_back_tasks: dict[str, asyncio.Task[None]] = {}
         self._read_back_requests: dict[str, object] = {}
@@ -50,6 +71,52 @@ class ResideoCoordinator(DataUpdateCoordinator[dict[str, Thermostat]]):
             update_interval=timedelta(seconds=max(30, min(600, interval))),
         )
         entry.async_on_unload(self._async_cancel_read_backs)
+        entry.async_on_unload(self._release_devices)
+
+    @callback
+    def _release_devices(self) -> None:
+        for key, owner in list(self._owners.items()):
+            if owner == self.config_entry.entry_id:
+                del self._owners[key]
+
+    @callback
+    def _owned_devices(self, devices: dict[str, Thermostat]) -> dict[str, Thermostat]:
+        """Keep one account per physical thermostat across all platforms.
+
+        The climate registry preserves ownership across reloads and restarts.
+        Claim new devices synchronously, before concurrent account setups can
+        register the same IDs. Never reroute commands on an owner's outage.
+        """
+        registry = er.async_get(self.hass)
+        entry_id = self.config_entry.entry_id
+        owned = {}
+        for key, device in devices.items():
+            entity_id = registry.async_get_entity_id("climate", DOMAIN, key)
+            entity = registry.async_get(entity_id) if entity_id else None
+            owner = entity.config_entry_id if entity else None
+            if (
+                owner and owner != entry_id
+                and self.hass.config_entries.async_get_entry(owner) is not None
+            ):
+                continue
+            if self._owners.setdefault(key, entry_id) == entry_id:
+                owned[key] = device
+        skipped = devices.keys() - owned.keys()
+        if skipped - self.shared_thermostats_skipped:
+            _LOGGER.warning(
+                "Skipped %d shared thermostat(s) already managed by another Resideo "
+                "account. Keep the owning account loaded to use their entities",
+                len(skipped),
+            )
+        if acquired := self.shared_thermostats_skipped & owned.keys():
+            _LOGGER.warning(
+                "This Resideo account now manages %d previously shared thermostat(s) "
+                "after their previous registration was removed. Check the entities "
+                "and any automations using them",
+                len(acquired),
+            )
+        self.shared_thermostats_skipped = skipped
+        return owned if skipped else devices
 
     @callback
     def async_note_schedule(self, device_id, result):
@@ -62,6 +129,24 @@ class ResideoCoordinator(DataUpdateCoordinator[dict[str, Thermostat]]):
         if previous != self.schedule_modes.get(device_id):
             self.async_update_listeners()
 
+    @callback
+    def _apply_capabilities(self, devices: dict[str, Thermostat]) -> None:
+        for device in devices.values():
+            self._capabilities.apply_modes(device)
+        snapshot = self._capabilities.snapshot()
+        entry = self.config_entry
+        if snapshot != entry.data.get("device_capabilities", {}):
+            # Merge against the current data so concurrent refresh-token and
+            # report backoff updates survive. This does not change options.
+            self.hass.config_entries.async_update_entry(
+                entry, data={**entry.data, "device_capabilities": snapshot}
+            )
+
+    @callback
+    def async_set_updated_data(self, data: dict[str, Thermostat]) -> None:
+        self._apply_capabilities(data)
+        super().async_set_updated_data(data)
+
     async def _async_update_data(self) -> dict[str, Thermostat]:
         self._refresh_generation += 1
         generation = self._refresh_generation
@@ -71,8 +156,9 @@ class ResideoCoordinator(DataUpdateCoordinator[dict[str, Thermostat]]):
             raise ConfigEntryAuthFailed(str(err)) from err
         except ResideoError as err:
             raise UpdateFailed(str(err)) from err
+        self._apply_capabilities(data)
         self._successful_refresh_generation = generation
-        return data
+        return self._owned_devices(data)
 
     async def async_command(
         self,

@@ -113,6 +113,45 @@
       },
       "schedule_editor": {
         "name": "Schedule editor"
+      },
+      "runtime_heating_today": {
+        "name": "Heating runtime today"
+      },
+      "runtime_heating_yesterday": {
+        "name": "Heating runtime yesterday"
+      },
+      "runtime_heating_week": {
+        "name": "Heating runtime this week"
+      },
+      "runtime_heating_month": {
+        "name": "Heating runtime this month"
+      },
+      "runtime_heating_previous_month": {
+        "name": "Heating runtime last month"
+      },
+      "runtime_heating_year": {
+        "name": "Heating runtime this year"
+      },
+      "runtime_cooling_today": {
+        "name": "Cooling runtime today"
+      },
+      "runtime_cooling_yesterday": {
+        "name": "Cooling runtime yesterday"
+      },
+      "runtime_cooling_week": {
+        "name": "Cooling runtime this week"
+      },
+      "runtime_cooling_month": {
+        "name": "Cooling runtime this month"
+      },
+      "runtime_cooling_previous_month": {
+        "name": "Cooling runtime last month"
+      },
+      "runtime_cooling_year": {
+        "name": "Cooling runtime this year"
+      },
+      "runtime_latest_report": {
+        "name": "Latest runtime report date"
       }
     },
     "switch": {

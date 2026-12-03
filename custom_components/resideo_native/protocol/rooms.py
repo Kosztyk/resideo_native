@@ -6,8 +6,9 @@ classes and the legacy priority endpoint. No API write operation is defined.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any
 
 from .device_types import safe_number
 from .errors import InvalidResponse
@@ -76,7 +77,7 @@ def _rssi(value: Any) -> int | None:
 
 
 def discover_group_ids(raw: dict[str, Any]) -> tuple[int, ...]:
-    """Use explicit group identifiers when provided, otherwise the app's group 0.
+    """Return explicitly reported group IDs, leaving the app fallback to the caller.
 
     Do not scan arbitrary group IDs or make requests against unrelated devices.
     """
@@ -98,7 +99,7 @@ def discover_group_ids(raw: dict[str, Any]) -> tuple[int, ...]:
                 val = group.get("groupId", group.get("groupID", group.get("id")))
                 if type(val) is int and 0 <= val <= 65535:
                     ids.add(val)
-    return tuple(sorted(ids)) if ids else (0,)
+    return tuple(sorted(ids))
 
 
 def parse_room_response(
@@ -121,6 +122,7 @@ def parse_room_response(
     if not isinstance(rooms, list):
         raise InvalidResponse("FlyCatcher room response has no rooms list")
     result: dict[str, RoomAccessory] = {}
+    ambiguous: set[str] = set()
     for room in rooms:
         if not isinstance(room, dict):
             continue
@@ -161,6 +163,12 @@ def parse_room_response(
             status = _value_str(values.get("status")) or _value_str(attrs.get("status"))
             rssi = _rssi(values.get("rssiAverage", attrs.get("rssiAverage")))
             key = f"{group_id}:{accessory_id}"
+            # A repeated identifier cannot safely be assigned to either room.
+            # Keep other unambiguous accessories, including on the first poll.
+            if key in result or key in ambiguous:
+                result.pop(key, None)
+                ambiguous.add(key)
+                continue
             result[key] = RoomAccessory(
                 key=key, accessory_id=accessory_id, group_id=group_id,
                 room_id=room_id, room_name=room_name,

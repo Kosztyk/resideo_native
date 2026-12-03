@@ -195,11 +195,7 @@ class ResideoThermostat(ScheduleEntityMixin, CoordinatorEntity[ResideoCoordinato
             previous = self.device.values.get("heatCoolMode")
             if previous == "Cool":
                 return "cool"
-            if (
-                previous == "Heat"
-                or "Heat" in self.device.allowed_modes
-                and "Cool" not in self.device.allowed_modes
-            ):
+            if previous == "Heat" or self.device.heating_only:
                 return "heat"
         return None
 

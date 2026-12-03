@@ -9,7 +9,7 @@ import re
 from urllib.parse import quote
 
 from .errors import CommandError, InvalidResponse
-from .schedule_rules import DAYS, geofence_profile, heat_value, update_heat, validate_heating_week
+from .schedule_rules import DAYS, geofence_profile, heat_value, retained_settings_match, update_heat, validate_heating_week
 from .schedule_readback import verification_result, verify_readback
 
 
@@ -230,13 +230,14 @@ def _hot_water_errors(days):
 
 def merge_days(raw, changes, device, hot_water):
     """Validate a partial week and preserve untouched native days/period metadata."""
+    converting = not hot_water and raw.get("scheduleType") == "Geofence"
     existing = {d["day"]: deepcopy(d) for d in schedule_days(raw)}
     if not isinstance(changes, dict) or not changes or set(changes) - set(DAYS):
         raise CommandError("days must map Monday through Sunday to period lists")
     creating = not any(d["periods"] for d in existing.values()) and (
         hot_water or raw.get("scheduleType") != "Timed"
     )
-    if creating and set(changes) != set(DAYS):
+    if (creating or converting) and set(changes) != set(DAYS):
         raise CommandError("Creating a schedule requires all seven days")
     # An explicit empty list clears this day of an existing routine. Keep the
     # day in the PUT so removal is distinguished from an untouched/omitted day.
@@ -253,14 +254,28 @@ def merge_days(raw, changes, device, hot_water):
         for p in periods:
             if not isinstance(p, dict) or set(p) - {"source_time"} != keys:
                 raise CommandError(f"Each period requires {sorted(keys)} and optional source_time")
-        sources = _source_periods(old, periods, device, hot_water)
+        # A portable backup has no row identity. It may reuse a legacy clock
+        # on this day without inheriting settings from the inactive row.
+        inactive_times = [row.get("startTime") for row in old] if converting else []
+        identities = periods
+        if converting:
+            # Inactive times can coincide with an unrelated replacement week.
+            # Only an explicitly retained row may bring its native settings.
+            identities = [{"source_time": None, **p} for p in periods]
+            if not any(p["source_time"] is not None for p in identities):
+                old = []
+                original = {"day": name, "periods": []}
+        sources = _source_periods(old, identities, device, hot_water)
         new = []
         previous = ""
-        for p, source in zip(periods, sources):
+        for p, source in zip(periods, sources, strict=True):
             start = time_value(p["time"])
             original_time = time_value(source["startTime"]) if source else None
             step = 10 if hot_water else device.schedule_time_step
-            if step and start != original_time and (int(start[:2]) * 60 + int(start[3:5])) % step:
+            same_clock = "source_time" not in p and (
+                start in inactive_times or start[:5] in inactive_times
+            )
+            if step and start != original_time and not same_clock and (int(start[:2]) * 60 + int(start[3:5])) % step:
                 raise CommandError(f"{name}: times must use {step}-minute increments")
             if start <= previous:
                 raise CommandError("Periods must have unique increasing times")
@@ -317,9 +332,7 @@ class ScheduleClientMixin:
             raise CommandError(
                 "Schedule support is limited to legacy Jasper thermostats"
             )
-        if not hot_water and (
-            "Heat" not in device.allowed_modes or "Cool" in device.allowed_modes
-        ):
+        if not hot_water and not device.heating_only:
             raise CommandError("Heating schedules require a heating-only Jasper thermostat")
         return device
 
@@ -398,32 +411,12 @@ class ScheduleClientMixin:
                         )
                 elif not hot_water and raw.get("scheduleType") not in ("Timed", "None"):
                     raise CommandError("Partner/unknown schedules cannot be replaced")
-                # A conversion is a new full-week timed routine, not a merge with
-                # any inactive/stale timed data retained alongside geofencing.
-                source = {"timedSchedule": {"days": []}} if converting else raw
-                days = merge_days(source, days, device, hot_water)
                 if hot_water:
+                    days = merge_days(raw, days, device, True)
                     body = {"timedSchedule": {"days": days}}
                     path = self._path(device, "dhw/schedule", "v3/")
                 else:
-                    subtype = raw.get("scheduleSubType")
-                    if subtype not in ("EMEA", "None", None):
-                        raise CommandError("Only EMEA heating schedules are supported")
-                    # GET and PUT schemas differ. Resideo rejects these fields
-                    # anywhere in an EMEA write, including untouched days.
-                    for day in days:
-                        # Preserve the returned EMEA period list, including an
-                        # untouched empty day. Only edited days are validated by
-                        # merge_days; first creation still needs all seven days.
-                        for period in day["periods"]:
-                            period.pop("periodType", None)
-                            period.pop("isCancelled", None)
-                    body = {
-                        "scheduleType": "Timed",
-                        "scheduleSubType": "EMEA",
-                        "deviceIDs": [device.device_id],
-                        "timedSchedule": {"days": days},
-                    }
+                    body = timed_body(raw, days, device)
                     path = f"api/v3/locations/{quote(device.location_id, safe='')}/ThermostatSchedule"
             except CommandError as err:
                 raise CommandError(f"{err}; no write was sent") from err
@@ -433,7 +426,10 @@ class ScheduleClientMixin:
     async def _verify_written_schedule(self, device, body, hot_water, raw_matcher=None):
         wanted = present(body, device, hot_water)
 
+        expected_rows = {day["day"]: day["periods"] for day in schedule_days(body)}
+
         def differences(result):
+            observed_rows = {day["day"]: day["periods"] for day in schedule_days(result)}
             actual = present(result, device, hot_water)
             def comparable(items):
                 return sorted([
@@ -444,6 +440,12 @@ class ScheduleClientMixin:
             for d in DAYS:
                 try:
                     equal = comparable(actual["days"].get(d, [])) == comparable(wanted["days"].get(d, []))
+                    if equal and not hot_water:
+                        by_time = {time_value(p.get("startTime")): p for p in observed_rows.get(d, [])}
+                        equal = all(
+                            retained_settings_match(p, by_time.get(time_value(p.get("startTime"))))
+                            for p in expected_rows.get(d, [])
+                        )
                 except (CommandError, TypeError, ValueError):
                     equal = False
                 if not equal:

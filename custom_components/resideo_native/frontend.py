@@ -15,8 +15,16 @@ EDITOR_VERSION = VERSION
 VERSIONED_STATIC_URL = f"/resideo_native/schedule-editor-{EDITOR_VERSION}.js"
 PANEL_ELEMENT = f"resideo-schedule-panel-{EDITOR_VERSION.replace('.', '-')}"
 ENTITY_MODULE_URL = f"/resideo_native/schedule-entity-{EDITOR_VERSION}.js"
-# Dashboards configured with the previous release can keep their resource URL.
-PREVIOUS_EDITOR_URL = "/resideo_native/schedule-editor-0.3.7.js"
+# Keep dashboard resource URLs working across the stable and beta releases.
+BETA4_EDITOR_URL = "/resideo_native/schedule-editor-0.4.1b4.js"
+BETA4_ENTITY_URL = "/resideo_native/schedule-entity-0.4.1b4.js"
+BETA3_EDITOR_URL = "/resideo_native/schedule-editor-0.4.1b3.js"
+BETA3_ENTITY_URL = "/resideo_native/schedule-entity-0.4.1b3.js"
+BETA2_EDITOR_URL = "/resideo_native/schedule-editor-0.4.1b2.js"
+BETA2_ENTITY_URL = "/resideo_native/schedule-entity-0.4.1b2.js"
+BETA_EDITOR_URL = "/resideo_native/schedule-editor-0.4.1b1.js"
+PREVIOUS_EDITOR_URL = "/resideo_native/schedule-editor-0.4.0.js"
+LEGACY_EDITOR_URL = "/resideo_native/schedule-editor-0.3.7.js"
 PICKER_URL = "/resideo_native/schedule-picker.js"
 WEEK_URL = "/resideo_native/schedule-week.js"
 LOGO_URL = "/resideo_native/schedule-logo.png"
@@ -64,7 +72,15 @@ async def async_setup_editor(hass: HomeAssistant, entry_id: str, *, show_in_side
             assets = {
                 STATIC_URL: editor,
                 VERSIONED_STATIC_URL: editor,
+                BETA4_EDITOR_URL: editor,
+                BETA4_ENTITY_URL: component / "www" / "schedule-entity.js",
+                BETA3_EDITOR_URL: editor,
+                BETA3_ENTITY_URL: component / "www" / "schedule-entity.js",
+                BETA2_EDITOR_URL: editor,
+                BETA2_ENTITY_URL: component / "www" / "schedule-entity.js",
+                BETA_EDITOR_URL: editor,
                 PREVIOUS_EDITOR_URL: editor,
+                LEGACY_EDITOR_URL: editor,
                 ENTITY_MODULE_URL: component / "www" / "schedule-entity.js",
                 PICKER_URL: component / "www" / "schedule-picker.js",
                 WEEK_URL: component / "www" / "schedule-week.js",

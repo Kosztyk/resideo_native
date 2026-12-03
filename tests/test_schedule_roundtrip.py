@@ -147,3 +147,24 @@ async def test_copy_and_json_restore_exact_temperature_across_days(client, raw):
     result = await client.set_schedule("T6R-parent", {"Wednesday": replacement}, result["revision"])
     assert result["verification_status"] == "verified"
     assert sent[-1]["timedSchedule"]["days"][2]["periods"][0]["heatSetPoint"] == 69.8
+
+
+def test_geofence_rounded_boundary_keeps_original_only_for_the_same_field(client):
+    device = client.devices["T6R-parent"]
+    device.thermostat["minHeatSetpoint"] = 45
+    raw = {"geoFenceSchedule": {
+        "homePeriod": {"heatSetPoint": 68},
+        "awayPeriod": {"heatSetPoint": 45},
+        "sleepMode": {"heatSetPoint": 45, "triggers": [
+            {"days": ["Monday"], "startTime": "22:00", "endTime": "06:00"}
+        ]},
+    }}
+    shown = geofence_profile(raw, device)
+    assert shown["away_temperature"] == shown["sleep"]["temperature"] == 7
+    assert device.temperature_limits("heat")[0] > 7
+    changes = {"home_temperature": 21, "away_temperature": 7,
+               "sleep": {**shown["sleep"], "end_time": "07:00"}}
+    payload = geofence_settings(raw, device, changes)
+    assert payload["awayPeriod"]["heatSetPoint"] == payload["sleepMode"]["heatSetPoint"] == 45
+    with pytest.raises(CommandError, match="outside"):
+        geofence_settings(raw, device, {**changes, "home_temperature": 7})

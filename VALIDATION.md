@@ -1,5 +1,88 @@
 # Resideo Native validation
 
+## v0.4.1 stable
+
+This release promotes the tested beta 4 code. The stable editor uses its own versioned assets and still serves beta 4 dashboard URLs. The validation workflow checks packaging, Python, the editor, HACS and Hassfest before publication. See [GitHub Actions](https://github.com/Kosztyk/resideo_native/actions/workflows/validate.yml) for the results by commit.
+
+During beta 4 testing on Home Assistant Core 2026.12.0, a Jasper heating thermostat reported both heating and idle states. Cloud runtime requests succeeded. The November total matched the sum of 30 recorded days. The weekly, monthly and yearly reset timestamps remained stable across local midnight. Today's value can stay unknown until the next report arrives.
+
+The maintainer's installation did not expose cooling, fan, room sensors or hot water during that check. Those paths have automated coverage. Earlier hardware reports are recorded below. No new physical command test is claimed for the stable build.
+
+## v0.4.1b4 manual beta
+
+The baseline is the original beta 3 source archive. Only version metadata, frontend resource registration and editor import validation changed in the installed component. The beta 3 climate, cloud protocol, room and runtime code is unchanged.
+
+| Offline check | Result |
+| --- | --- |
+| Home Assistant Core 2026.10.2 test suite | 468 tests and 85 subtests passed. The same 12 loopback warnings occurred on beta 3. |
+| JavaScript | 73 passed. The new tests omit each weekday in turn for heating and hot water, check draft preservation and accept explicit empty days. |
+| Chromium and Linux WebKit | 63 checks per engine passed. The editor rejected a missing Sunday without sending a write, then accepted the intact backup. |
+| Compatibility | Earlier dashboard URLs including beta 3 were served in the Home Assistant tests. Legacy same-day times, Geofencing, Sleep, copy, recovery and account isolation remain covered. |
+| Packaging | Local repository metadata, packaging tests, compilation and lint passed. Both archives contain identical integration files. |
+
+The missing-day tests failed on betas 1, 2 and 3. The tests use simulated cloud responses. No beta 4 hardware check or hosted GitHub validation was performed. See the [upgrade guide](RELEASE_NOTES_0.4.1b4.md).
+
+## v0.4.1b3 manual beta
+
+The starting point was the original beta 2 source archive. Tests used synthetic Resideo responses. No beta 3 command was sent to live equipment. The local checks below do not establish physical device compatibility or a hosted HACS or Hassfest result.
+
+| Check | Result |
+| --- | --- |
+| Pinned Home Assistant Core 2026.10.2 | 468 tests and 85 subtests passed. The same 12 IPv6 loopback warnings occurred on the earlier builds. |
+| JavaScript | 69 tests passed, including 25 combinations of interrupted saves, recovery and changed devices or schedules. |
+| Scheduler | 62 checks passed in Chromium and another 62 in Linux WebKit. These are desktop browser engines with mobile layouts included. |
+| Upgrade and restart | All 24 isolated Core 2026.11.2 boots passed across upgrades from stable 0.4.0, beta 1 and beta 2. SQLite history, renamed entities and manual disable preferences survived. The 385-hour app example used simulated reports. |
+| Repository | Local HACS layout, version metadata, packaging, review evidence, compilation, fatal lint and whitespace checks passed. |
+
+### What failed before the fixes
+
+- The editor and protocol rejected an existing 07:07 start on a 15-minute grid during conversion. Tests now distinguish that exact same-day time from a new invalid start. The backup cannot silently inherit unrelated settings from a dormant routine.
+- An identical copy could drop the destination's fan and room settings. Tests inspect outgoing data and include an unordered destination alongside a changed day. When readback drops a requested setting, a matching time and temperature no longer suffice for confirmation.
+- After a blocked save the draft could remain locked. Recovery checks ownership and the cloud revision. Tests cover Timed, Geofencing with Sleep, restoring a routine, hot water and enabling a schedule. Uncertain delivery cannot trigger an automatic replay.
+- When two groups reused accessory 12, an unscoped reading could be assigned to the wrong room. Tests cover missing group declarations, a failed group read, a cold upgrade with registered room IDs and duplicate identifiers. Priority selection remains separate from temperature attribution.
+- Missing mode information could remove cooling after reload. Tests cover partial responses, explicit equipment changes, replacement devices, late discovery of cooling and disabled entities.
+- Moving Tokyo → Los Angeles → Tokyo duplicated two completed dates in Recorder. Tests check row count, corrected values at original timestamps, extreme offsets and preservation of ambiguous legacy rows.
+- On upgrade a 480-hour year could fall to 80 hours with only two months present. Beta 3 withholds that report. Other tests remove a previously observed part of a split month, restore complete data and accept genuine corrections including zero.
+- Recorder tests compile cumulative statistics across New Year and a reversed calendar. In a separate upgrade case a 400-hour reading becomes 480 after a time-zone change. The existing sum of 37 becomes 117. A genuine new year still resets normally.
+- Reloading during a simulated 24-hour runtime limit could issue another request. Tests check persistence, expiry and isolation of thermostat reports.
+- An extra upgrade check found a delay when cooling subscribed first during startup. The first chart import now checks all supported modes against registry enablement and Recorder inclusion, even while heating entities are restoring. The regression test requires both points in the first report.
+
+### Earlier behavior
+
+Earlier suites overlap the new suite. The compatibility runs used the tagged v0.4.0 source and the original beta archives. Older expectations were adjusted in separate test copies only where the intended result changed, including compatibility URLs, release metadata, enablement defaults, incomplete annual reports and acceptance of unchanged legacy times. The original archives remain intact.
+
+| Prior version | Original Python tests passing unchanged | With updated expectations | JavaScript | Browser checks per engine |
+| --- | --- | --- | --- | --- |
+| Stable 0.4.0 | 318 of 320 | 320 of 320 | 42 unchanged | 57 unchanged |
+| Beta 1 | 375 of 382 | 382 of 382 | 42 unchanged | 57 unchanged |
+| Beta 2 | 413 of 415 | 415 of 415 | 43 unchanged, 44 with the legacy-time expectation fixed | 59 unchanged |
+
+The beta 1 opt-in tests use Home Assistant’s account preference to reproduce the former default. The retry test uses a complete annual fixture so it can exercise expiry. The backup test still rejects a newly introduced off-grid time. Each older Python suite also ran 85 subtests.
+
+The suite also exercises holds, HVAC actions, fan commands, All Rooms, Follow Me, hot water, Sleep, pause and resume, account ownership, the device picker, backup, discard and mobile time controls. See the [upgrade guide](RELEASE_NOTES_0.4.1b3.md) for limitations.
+
+## v0.4.1b2 manual beta
+
+The comparison baseline was the exact v0.4.1b1 source archive. Local tests exercised synthetic Resideo responses, including missing and delayed reports. The earlier beta retrieved daily and annual cloud reports on the maintainer's Home Assistant 2026.12.0 installation. The issue reporter confirmed that the app shows runtime under the selected thermostat. Their November screenshot is a comparison target. The reporter has yet to verify beta 2 against that thermostat.
+
+| Check | Local result |
+| --- | --- |
+| Python on the pinned Core 2026.10.2 test environment | 415 tests and 85 subtests passed. The same 12 loopback warnings appeared on beta 1. |
+| JavaScript | 44 unit tests passed |
+| Scheduler | 59 scenarios each in Chromium and WebKit, including conversion review and live card availability |
+| Repository checks | Local HACS packaging, metadata, compilation and fatal lint checks passed |
+| Headless Core 2026.11.2 | Account setup, report parsing, reload and unload with Recorder enabled and disabled |
+| Upgrade from beta 1 | A persisted registry retained entity IDs, a renamed entity and an explicit user disable. Default-disabled runtime entries became active. |
+| Daily statistics | SQLite stored reported zeros, inserted late days and updated an existing day without duplication. The simulated November data totalled 385 h, separate from December. |
+
+Other regressions cover multiple accounts, duplicate device names, shared hardware ownership, ambiguous room groups, startup outages, rate limits, coverage loss, signed corrections and time-zone changes. No commands were sent to physical equipment for this beta. See [installation and comparison](RELEASE_NOTES_0.4.1b2.md).
+
+## v0.4.1b1 manual runtime beta
+
+The offline tests use simulated reports based on the Android 6.21.2 app. They cover explicit zeros, missing readings, calendar boundaries, partial totals, duplicate dates and report failures. Home Assistant tests cover enabling and disabling entities, shared requests, changes to the thermostat time zone and unloading the integration. Thermostat control remained available when the simulated reporting service denied access.
+
+Live cloud access and agreement with the app still need confirmation. See the [beta test instructions](RELEASE_NOTES_0.4.1b1.md) for the values to compare.
+
 ## v0.4.0 scheduler redesign
 
 The release workflow records the exact validated commit and hosted run in the release notes. The Python suite exercises Home Assistant services and protocol requests with recorded shapes and synthetic responses. Browser tests operate on the production frontend with a simulated entity registry and cloud service. The Android 6.21.2 comparison covers schedule routes, Geofencing setpoint aliases, the default heating time increment, Celsius display and the hot-water scheduling grid. Physical testing for earlier releases is identified separately below.

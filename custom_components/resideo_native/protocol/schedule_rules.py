@@ -14,6 +14,45 @@ WEEK_COVERAGE_ERROR = (
 )
 
 
+def _same_rooms(expected, actual):
+    """Compare room selections without depending on the cloud's list order."""
+    if not isinstance(actual, list) or len(expected) != len(actual):
+        return False
+    remaining = list(actual)
+    for room in expected:
+        for index, candidate in enumerate(remaining):
+            if _contains_settings(room, candidate):
+                remaining.pop(index)
+                break
+        else:
+            return False
+    return True
+
+
+def _contains_settings(expected, actual):
+    """Require every transmitted option, allowing additional cloud fields."""
+    if not isinstance(expected, dict):
+        return isinstance(expected, bool) == isinstance(actual, bool) and expected == actual
+    if not isinstance(actual, dict):
+        return False
+    for key, value in expected.items():
+        compare = _same_rooms if key == "selectedRooms" and isinstance(value, list) else _contains_settings
+        if key not in actual or not compare(value, actual[key]):
+            return False
+    return True
+
+
+def retained_settings_match(expected, actual):
+    """Verify native options sent for this period without requiring cloud defaults."""
+    if not isinstance(expected, dict):
+        return True
+    settings = {
+        key: expected[key] for key in ("fanSwitch", "priority", "schedSysSwitch")
+        if key in expected
+    }
+    return not settings or _contains_settings(settings, actual)
+
+
 def validate_heating_week(days):
     if not any(days.get(d) for d in DAYS[:5]) or not any(days.get(d) for d in DAYS[5:]):
         raise CommandError(WEEK_COVERAGE_ERROR)

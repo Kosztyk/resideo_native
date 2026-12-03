@@ -386,7 +386,12 @@ function copyDay(editor, button) {
         return originals.some(p => timeText(p.time)===timeText(values.time)) ? values : {...values,source_time:null};
       });
     }
-    const problem = editor.hot ? hotWaterWeekError(next,maximum(editor),grid(editor),editor._baseline.days) : selected.map(input=>heatingDayError(editor,next[input.value],input.value)).find(Boolean);
+    // Untouched native days may arrive out of order. Only validate newly
+    // copied heating rows. Hot-water transitions still span the entire week.
+    const changed = selected.map(input=>input.value).filter(day=>next[day]!==week[day]);
+    const problem = editor.hot
+      ? hotWaterWeekError(next,maximum(editor),grid(editor),editor._baseline.days)
+      : changed.map(day=>heatingDayError(editor,next[day],day)).find(Boolean);
     return problem || next;
   });
   if (!form) return;

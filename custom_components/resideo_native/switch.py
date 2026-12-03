@@ -1,6 +1,7 @@
 """Native heating schedule On/Off switches, independent of thermostat holds."""
 
 from datetime import timedelta
+import logging
 
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.components import persistent_notification
@@ -15,11 +16,12 @@ from .protocol import AuthenticationError, ResideoError
 from .schedule_entity import schedule_editor_url
 
 SCAN_INTERVAL = timedelta(seconds=60)
+_LOGGER = logging.getLogger(__name__)
 
 
 def supports_schedule(device):
     return (str(device.raw.get("deviceType") or device.model).casefold() == "jasper"
-            and "Heat" in device.allowed_modes and "Cool" not in device.allowed_modes)
+            and device.heating_only)
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
@@ -183,8 +185,10 @@ class ResideoGeofencingSwitch(CoordinatorEntity, SwitchEntity):
             result = await self.coordinator.client.get_schedule(self.device_id)
             self.coordinator.async_note_schedule(self.device_id, result)
         except ResideoError as err:
+            # HA skips registration entirely if update_before_add raises.
+            # Keep an unavailable switch so the next normal poll can recover.
             self.coordinator.async_note_schedule(self.device_id, {})
-            raise HomeAssistantError(str(err)) from err
+            _LOGGER.debug("Geofencing schedule read unavailable (%s)", type(err).__name__)
 
     async def _request_setup(self, mode):
         # An automation has no browser in which to collect temperatures/periods.

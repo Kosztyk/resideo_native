@@ -4,6 +4,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
 from .const import VERSION
+from .runtime_sensor import runtime_diagnostics
 
 
 async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigEntry):
@@ -12,6 +13,7 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigE
         "integration_version": VERSION,
         "protocol_source": "Resideo Android 6.21.1 / 6.21.2",
         "last_update_success": coordinator.last_update_success,
+        "shared_thermostats_skipped": len(coordinator.shared_thermostats_skipped),
         "thermostats": [
             {
                 "model": device.model,
@@ -21,6 +23,7 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigE
                 "allowed_modes": device.allowed_modes,
                 "mode": device.mode,
                 "operation_status": device.operation,
+                "runtime": runtime_diagnostics(coordinator, device),
                 "fan": {
                     "allowed_modes": device.allowed_fan_modes,
                     "mode": device.fan_mode,

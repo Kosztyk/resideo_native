@@ -1,14 +1,18 @@
-# Resideo Native 0.4.0
+# Resideo Native 0.4.1
 
-Install the current published stable version through HACS or back up and replace the complete `/config/custom_components/resideo_native/`
-folder from the [release ZIP](https://github.com/Kosztyk/resideo_native/releases). Restart Home Assistant and keep the existing account
-configuration.
+For a first installation, follow the [setup guide](README.md#installation). To update, back up Home Assistant and use HACS or replace the complete `/config/custom_components/resideo_native/` folder from the installation ZIP. Restart Home Assistant and hard-refresh the dashboard. Keep your existing account and entities.
+
+## Heating and cooling runtime
+
+Open a thermostat under **Settings → Devices & services → Resideo Native**. Compare **Heating runtime last month** with the same thermostat and month in the app. Reports normally refresh hourly. Check disabled entities if a sensor is missing after upgrading. See the [runtime and chart guide](docs/RUNTIME.md), [German instructions](docs/LAUFZEITEN.md) and [release notes](RELEASE_NOTES_0.4.1.md).
+
+## Wireless room sensors
 
 On a supported T9/T10-family (FlyCatcher) thermostat, find **Room priority** on
 the thermostat’s device page. Look for paired room sensors under the integration’s
 devices. Missing accessory readings may appear as **Unknown** until the sensor
 reports them. See the [room sensor guide](docs/ROOM_SENSORS.md),
-[release notes](RELEASE_NOTES_0.4.0.md) and [validation evidence](VALIDATION.md).
+[release notes](RELEASE_NOTES_0.4.1.md) and [validation evidence](VALIDATION.md).
 
 ## Jasper fan control
 

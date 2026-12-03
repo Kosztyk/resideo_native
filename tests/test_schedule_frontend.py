@@ -10,7 +10,15 @@ from custom_components.resideo_native.frontend import (
     PICKER_URL,
     WEEK_URL,
     LOGO_URL,
+    BETA_EDITOR_URL,
+    BETA4_EDITOR_URL,
+    BETA4_ENTITY_URL,
+    BETA3_EDITOR_URL,
+    BETA3_ENTITY_URL,
+    BETA2_EDITOR_URL,
+    BETA2_ENTITY_URL,
     PREVIOUS_EDITOR_URL,
+    LEGACY_EDITOR_URL,
     ENTITY_MODULE_URL,
     PANEL_ELEMENT,
     STATIC_URL,
@@ -44,7 +52,7 @@ async def test_shared_panel_and_static_path_lifecycle(hass):
     hass.http.async_register_static_paths.assert_awaited_once()
     configs = hass.http.async_register_static_paths.call_args.args[0]
     assert {config.url_path for config in configs} == {
-        STATIC_URL, VERSIONED_STATIC_URL, PREVIOUS_EDITOR_URL, ENTITY_MODULE_URL,
+        STATIC_URL, VERSIONED_STATIC_URL, BETA4_EDITOR_URL, BETA3_EDITOR_URL, BETA2_EDITOR_URL, BETA_EDITOR_URL, PREVIOUS_EDITOR_URL, LEGACY_EDITOR_URL, ENTITY_MODULE_URL, BETA4_ENTITY_URL, BETA3_ENTITY_URL, BETA2_ENTITY_URL,
         PICKER_URL, WEEK_URL, LOGO_URL,
     }
     for config in configs:
@@ -98,16 +106,17 @@ async def test_editor_module_served_by_home_assistant_http(hass, hass_client):
     hass.data.setdefault(frontend.DATA_EXTRA_MODULE_URL, frontend.UrlManager(lambda *args: None, []))
     await async_setup_editor(hass, 'entry-a')
     client = await hass_client()
-    for path in (STATIC_URL, VERSIONED_STATIC_URL, PREVIOUS_EDITOR_URL):
+    for path in (STATIC_URL, VERSIONED_STATIC_URL, BETA4_EDITOR_URL, BETA3_EDITOR_URL, BETA2_EDITOR_URL, BETA_EDITOR_URL, PREVIOUS_EDITOR_URL, LEGACY_EDITOR_URL):
         response = await client.get(path)
         assert response.status == 200
         text = await response.text()
         assert 'resideo-schedule-panel' in text
         assert 'resideo-schedule-card' in text
         assert 'confirm_conversion' in text
-    response = await client.get(ENTITY_MODULE_URL)
-    assert response.status == 200
-    assert 'hass-more-info' in await response.text()
+    for path in (ENTITY_MODULE_URL, BETA4_ENTITY_URL, BETA3_ENTITY_URL, BETA2_ENTITY_URL):
+        response = await client.get(path)
+        assert response.status == 200
+        assert 'hass-more-info' in await response.text()
     for path, symbol in ((PICKER_URL, "discoverScheduleCards"), (WEEK_URL, "renderWeek")):
         response = await client.get(path + "?v=test")
         assert response.status == 200

@@ -224,3 +224,15 @@ async def test_invalid_sleep_never_sends_put(client, raw, sleep):
     with pytest.raises(CommandError,match='no write was sent'):
         await client.set_schedule_mode('T6R-parent','Geofence',revision(raw),confirm_change=True,geofence={'home_temperature':20,'away_temperature':16,'sleep':sleep})
     assert client._request.await_count==1
+
+
+@pytest.mark.parametrize("field", ["homePeriod", "awayPeriod", "sleepMode"])
+async def test_geofence_retained_options_must_survive_readback(client, raw, sleep_wire, field):
+    raw.update(scheduleType="Geofence", geoFenceSchedule=deepcopy(sleep_wire["geoFenceSchedule"]))
+    raw["geoFenceSchedule"][field].update(fanSwitch="Auto", priority={"selectedRooms": [4]})
+    client._request.side_effect = [raw, None, *([sleep_wire] * 5)]
+    result = await client.set_schedule_mode(
+        "T6R-parent", "Geofence", revision(raw), confirm_change=True, geofence=sleep_changes()
+    )
+    assert result["status"] == "readback_unconfirmed"
+    assert sum(c.args[0] == "PUT" for c in client._request.call_args_list) == 1

@@ -150,6 +150,20 @@ try {
  assert.equal(await card(page,'climate.unrelated').count(),0);
  assert.equal(await page.evaluate(()=>window.__test.calls.length),0);
  pass('picker discovers eligible devices in the selected account without fetching schedules');
+ const pickerState=async (state,temp)=>page.evaluate(({element,id,state,temp})=>{
+   const editor=document.querySelector(element),h=window.__hass,old=h.states[id];
+   editor.hass={...h,states:{...h.states,[id]:{...old,state,attributes:{...old.attributes,current_temperature:temp}}}};
+ },{element,id:upstairs,state,temp});
+ await pickerState('unavailable',null);
+ assert.ok(await card(page,upstairs).isDisabled());
+ await pickerState('heat',21.5);
+ assert.ok(await card(page,upstairs).isEnabled());
+ assert.equal(await card(page,upstairs).locator('.digits').innerText(),'21.5°');
+ await pickerState('heat',22);
+ assert.equal(await card(page,upstairs).locator('.digits').innerText(),'22°');
+ await page.evaluate(element=>document.querySelector(element).hass=window.__hass,element);
+ assert.equal(await page.evaluate(()=>window.__test.calls.length),0);
+ pass('picker follows offline, recovery and temperature updates without a schedule request');
  await page.getByText('Show entity IDs',{exact:true}).click();
  assert.ok(await card(page,upstairs).getByText(upstairs,{exact:true}).isVisible());
  await page.getByText('Show entity IDs',{exact:true}).click();
@@ -265,11 +279,19 @@ try {
  await control(page,'timed').waitFor();
  await control(page,'backup').click();
  const beforeImport=(await writeCalls(page)).length;
+ const incompleteBackup=structuredClone(backup);
+ delete incompleteBackup.days.Sunday;
+ await page.locator('#file').setInputFiles({name:'incomplete.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(incompleteBackup))});
+ await page.getByText('Backup must include all seven days. Use an empty list for a day without periods.',{exact:true}).waitFor({state:'visible'});
+ assert.equal((await writeCalls(page)).length,beforeImport);
+ assert.ok(await act(page,'import').isVisible());
+ pass('missing Sunday is rejected without writing and the backup importer remains available');
  await page.locator('#file').setInputFiles({name:'backup.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(backup))});
  await page.getByText('Backup imported into draft only.',{exact:false}).waitFor();
  assert.equal((await writeCalls(page)).length,beforeImport);
  await act(page,'review').click();
  assert.equal(await page.locator('.reviewday').count(),7);
+ assert.match(await page.locator('[data-retained-settings]').innerText(),/will not carry over fan or room priority/);
  await page.locator('#confirm-conversion').check();await save(page);
  assert.deepEqual((await routine(page,upstairs)).days,backup.days);
  pass('imported backup restores through explicit full-week conversion');
@@ -552,7 +574,10 @@ try {
  pass('reassigning the same HA entity ID while reviewing a draft never writes to the replacement device');
  await pinnedPage.close();
 
- const copyPage=await newPage('config_entry=account-a&entity='+upstairs);
+ const copyPage=await newPage('config_entry=account-a');
+ await card(copyPage,upstairs).waitFor();
+ await copyPage.evaluate(id=>window.__test.stores[id].days.Saturday.reverse(),upstairs);
+ await card(copyPage,upstairs).click();
  await ready(copyPage);
  await week(copyPage,'copy').click();
  const copyForm=dialog(copyPage);
@@ -562,7 +587,7 @@ try {
  await copyForm.locator('[data-apply]').click();
  await act(copyPage,'review').click();await save(copyPage);
  assert.deepEqual(Object.keys((await lastWrite(copyPage)).service_data.days),['Tuesday']);
- pass('copy presets and individual target selection issue deltas for changed days only');
+ pass('copy skips an identical unordered target while updating changed days');
  await copyPage.close();
 
  const emptyWater=await newPage('config_entry=account-a&entity='+dhw);
@@ -582,6 +607,115 @@ try {
  assert.deepEqual(splitWeek.Tuesday,[]);
  pass('blank DHW creation accepts one native overnight window and five empty days');
  await emptyWater.close();
+
+ for(const scenario of ['unchanged','changed','reassigned during read','read failed']){
+   const recovery=await newPage('config_entry=account-a&entity='+upstairs);
+   await ready(recovery);await editTemperature(recovery,24);
+   await act(recovery,'review').click();
+   await recovery.evaluate(id=>{window.__hass.states[id].state='unavailable';},upstairs);
+   await act(recovery,'save').click();
+   await act(recovery,'entities').waitFor();
+   assert.equal((await writeCalls(recovery)).length,0);
+   await recovery.evaluate(({id,scenario})=>{
+     window.__hass.states[id].state='heat';
+     if(scenario==='changed')window.__test.stores[id].revision='updated-elsewhere';
+     const connection=window.__hass.connection,send=connection.sendMessagePromise;
+     connection.sendMessagePromise=async req=>{
+       const result=await send(req);
+       if(req.service==='get_heating_schedule'){
+         connection.sendMessagePromise=send;
+         if(scenario==='reassigned during read')window.__test.registry.find(row=>row.entity_id===id).unique_id='replacement';
+         if(scenario==='read failed')throw new Error('Temporary read failure');
+       }
+       return result;
+     };
+   },{id:upstairs,scenario});
+   await act(recovery,'entities').click();
+   if(scenario==='reassigned during read'){
+     await recovery.getByText(/Could not confirm the device/).waitFor();
+     assert.equal(await act(recovery,'review').count(),0);
+   }else if(scenario==='changed'){
+     await recovery.getByText(/cloud schedule changed or is no longer editable/).waitFor();
+     assert.ok(await act(recovery,'review').isDisabled());
+   }else{
+     if(scenario==='read failed'){
+       await recovery.getByText(/Temporary read failure/).waitFor();
+       await act(recovery,'entities').click();
+     }
+     await recovery.getByText(/Device and cloud revision confirmed/).waitFor();
+     assert.equal((await writeCalls(recovery)).length,0);
+     assert.equal(await act(recovery,'save').count(),0);
+     await act(recovery,'review').click();await save(recovery);
+     const data=(await lastWrite(recovery)).service_data;
+     assert.equal(data.expected_revision,'r0');assert.equal(data.days.Monday[0].temperature,24);
+   }
+   assert.equal((await writeCalls(recovery)).length,['unchanged','read failed'].includes(scenario)?1:0);
+   await recovery.close();
+ }
+ pass('unsent drafts require matching ownership and revision, survive temporary read failure and never save automatically');
+
+ const legacy=await newPage('config_entry=account-a');
+ await card(legacy,upstairs).waitFor();
+ await legacy.evaluate(id=>{const rows=window.__test.stores[id].days.Monday;rows[0].time='07:07:00';rows.reverse();},upstairs);
+ await card(legacy,upstairs).click();await control(legacy,'backup').click();
+ const legacyDownload=legacy.waitForEvent('download');await act(legacy,'export').click();
+ const legacyFile=fs.readFileSync(await (await legacyDownload).path());
+ await goBack(legacy);
+ await legacy.evaluate(id=>Object.assign(window.__test.stores[id],{
+   revision:'after-switch',schedule_type:'Geofence',requires_conversion:true,requires_full_week:true,
+   geofence_settings:{home_temperature:20,away_temperature:16}
+ }),upstairs);
+ await act(legacy,'load').click();await control(legacy,'timed').waitFor();await control(legacy,'backup').click();
+ await legacy.locator('#file').setInputFiles({name:'backup.json',mimeType:'application/json',buffer:legacyFile});
+ await act(legacy,'review').click();
+ assert.match(await legacy.locator('[data-retained-settings]').innerText(),/will not carry over/);
+ assert.equal((await writeCalls(legacy)).length,0);
+ await legacy.locator('#confirm-conversion').check();await save(legacy);
+ assert.deepEqual((await lastWrite(legacy)).service_data.days.Monday[0],{time:'07:07',temperature:19});
+ await legacy.close();
+ pass('exported legacy clocks survive Geofence backup import and explicit review without claiming native settings');
+
+ const restore=await newPage('config_entry=account-a');
+ await card(restore,upstairs).waitFor();
+ await restore.evaluate(id=>Object.assign(window.__test.stores[id],{
+   schedule_type:'Geofence',requires_conversion:true,requires_full_week:true,
+   geofence_settings:{home_temperature:20,away_temperature:16,has_sleep:false}
+ }),upstairs);
+ await restore.evaluate(id=>{
+   const days=window.__test.stores[id].days;
+   days.Monday[0].temperature=21.111111;
+   days.Wednesday[0].temperature=21.111111;days.Wednesday.reverse();
+   days.Thursday[0].temperature=21;
+ },upstairs);
+ await card(restore,upstairs).click();
+ await control(restore,'timed').click();
+ await restore.locator('[data-copy=Wednesday]').check();await act(restore,'copy').click();
+ assert.equal(await restore.locator(element).evaluate(el=>el.hasPopupEdits),false);
+ await restore.locator('[data-copy=Thursday]').check();await act(restore,'copy').click();
+ assert.equal(await restore.locator(element).evaluate(el=>el.hasPopupEdits),true);
+ await setTime(restore.locator('.period-row').first().locator('.time-pick'),'08:15');
+ await act(restore,'review').click();
+ assert.match(await restore.locator('[data-retained-settings]').innerText(),/Monday 08:15, 22:00/);
+ await restore.locator('#confirm-conversion').check();
+ await restore.evaluate(id=>{window.__hass.states[id].state='unavailable';},upstairs);
+ await act(restore,'save').click();await act(restore,'entities').waitFor();
+ await restore.evaluate(id=>{window.__hass.states[id].state='heat';},upstairs);
+ await act(restore,'entities').click();await act(restore,'review').click();
+ assert.ok(await act(restore,'save').isDisabled());
+ assert.equal((await writeCalls(restore)).length,0);
+ await restore.locator('#confirm-conversion').check();
+ await save(restore);
+ const restoredWeek=(await lastWrite(restore)).service_data.days;
+ assert.equal(restoredWeek.Wednesday[0].source_time,'07:15');
+ assert.equal(restoredWeek.Wednesday[1].source_time,'22:00');
+ assert.deepEqual(restoredWeek.Thursday[0],{time:'07:15',temperature:21.111111});
+ pass('Timed conversion keeps identical destination settings and copies precise temperatures to changed days');
+ const restored=restoredWeek.Monday;
+ assert.equal(restored[0].time,'08:15');
+ assert.equal(restored[0].source_time,'07:15');
+ assert.equal(restored[1].source_time,'22:00');
+ await restore.close();
+ pass('restoring an inactive week links moved and unchanged rows to their stored settings');
 
  const offGrid=await newPage('config_entry=account-a&entity='+upstairs);
  await ready(offGrid);

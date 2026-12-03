@@ -1,5 +1,41 @@
 # Changelog
 
+## 0.4.1 — 4 December 2026
+
+- Add per-thermostat heating and supported cooling runtime from Resideo Cloud ([#15](https://github.com/Kosztyk/resideo_native/issues/15)). View today, yesterday, this week, this month, last month, this year and the latest report date.
+- Add daily Recorder statistics and coverage diagnostics. Protect annual totals from incomplete reports and preserve identifiable dates across time-zone changes.
+- Preserve supported equipment modes and runtime retry deadlines across reloads. Avoid ambiguous room readings and conflicting control of shared devices.
+- Reject incomplete schedule backups, preserve unchanged legacy times and day settings, verify retained fan and room settings, and recover unsent edits after reconnecting.
+- Promote beta 4 with stable versioned assets and compatibility routes. See [release notes](RELEASE_NOTES_0.4.1.md) and [German instructions](docs/LAUFZEITEN.md).
+
+## 0.4.1b4 — Check schedule backups before import
+
+- Require all seven weekday keys in heating and hot-water backups before filling or sorting periods. Keep the current draft on rejection. Explicit empty lists remain valid subject to schedule rules.
+- Keep beta 3 dashboard URLs working and test missing weekdays, empty days and normal restore.
+- See the [manual upgrade guide](RELEASE_NOTES_0.4.1b4.md).
+
+## 0.4.1b3 — Manual regression beta
+
+- Restore compatible legacy times, retain settings on unchanged day copies, verify fan and room priority, and recover from interrupted editing.
+- Keep room readings separate when group information disappears. Remember advertised equipment modes and runtime request cooldowns across reloads.
+- Protect annual totals from partial reports and daily statistics from duplicate imports after a time-zone change.
+- See the [upgrade notes and limitations](RELEASE_NOTES_0.4.1b3.md).
+
+## 0.4.1b2 — Runtime corrections and scheduler recovery
+
+- Enable supported runtime sensors by default, retain explicit user choices and add last month's readings. Include German runtime labels and a [German comparison guide](docs/LAUFZEITEN.md).
+- Protect totals when reports lose coverage, preserve calendar resets across time-zone changes, expire stale readings during rate limits and retain known heat/cool capabilities when a response omits them.
+- Reconcile delayed daily observations in separate per-device Recorder statistics for charting. Preserve existing sensor histories.
+- Keep one owning account per shared thermostat. Avoid assigning ambiguous room readings to another group when group requests fail.
+- Recover the Geofencing switch after startup errors, follow availability in the picker and editor, preserve unchanged Fahrenheit boundaries and distinguish restoring an inactive routine from replacing it.
+- Keep earlier dashboard URLs working. See the [manual beta guide](RELEASE_NOTES_0.4.1b2.md).
+
+## 0.4.1b1 — Optional runtime reports
+
+- Add dated Resideo cloud heating and cooling runtime sensors for supported thermostats. Enable individual periods on the device.
+- Keep report polling separate from thermostat commands and show report availability in diagnostics.
+- Preserve the v0.4.0 dashboard resource URL. [Manual beta guide](RELEASE_NOTES_0.4.1b1.md)
+
 ## 0.4.0 — Redesign the scheduler
 
 - Select an installed Resideo thermostat or hot-water zone, then view and edit its week. Geofencing and Sleep, native schedule Pause/Resume, backups and account settings share the device page.

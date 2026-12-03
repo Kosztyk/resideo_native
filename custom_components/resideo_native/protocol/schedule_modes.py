@@ -4,8 +4,8 @@ from urllib.parse import quote
 
 from .device import parse_locations
 from .errors import CommandError, ResideoError
-from .schedule_rules import DAYS, geofence_profile, geofence_settings, sleep_readback_matches
-from .schedules import present, revision, timed_body
+from .schedule_rules import DAYS, geofence_profile, geofence_settings, retained_settings_match, sleep_readback_matches
+from .schedules import present, revision, time_value, timed_body
 from .schedule_readback import verification_result, verify_readback
 
 
@@ -35,7 +35,14 @@ class ScheduleModesMixin:
                         stored = present(raw, device, False)["days"]
                         if not any(stored.values()):
                             raise CommandError("No stored timed periods returned; enter your routine or import a backup")
-                        days = {d: stored.get(d, []) for d in DAYS}
+                        # Omitting days explicitly restores the stored routine.
+                        days = {
+                            d: [
+                                {**p, "source_time": p["time"]}
+                                for p in sorted(stored.get(d, []), key=lambda row: time_value(row["time"]))
+                            ]
+                            for d in DAYS
+                        }
                     if not isinstance(days, dict) or set(days) != set(DAYS):
                         raise CommandError("Switching to Timed requires all seven day lists; empty days are allowed")
                     body = timed_body(raw, days, device)
@@ -54,7 +61,11 @@ class ScheduleModesMixin:
                 return (
                     result.get("scheduleType") == "Geofence"
                     and geofence_profile(body, device, display=False) == geofence_profile(result, device, display=False)
-                    and sleep_readback_matches(body["geoFenceSchedule"], result.get("geoFenceSchedule"), device)
+                    and sleep_readback_matches(settings, result.get("geoFenceSchedule"), device)
+                    and all(
+                        retained_settings_match(settings.get(key), result["geoFenceSchedule"].get(key))
+                        for key in ("homePeriod", "awayPeriod", "sleepMode")
+                    )
                 )
             return await self._verify_written_schedule(device, body, False, matches)
 

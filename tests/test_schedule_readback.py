@@ -97,3 +97,40 @@ async def test_semantic_readback_ignores_metadata_order_and_seconds_format(clien
     result = await client.set_schedule("T6R-parent", {"Sunday": [{"time": "06:30", "temperature": 19.5}, {"time": "22:30", "temperature": 16}]}, revision(raw))
     assert result["verification_status"] == "verified"
     assert result["verification_attempts"] == 1
+
+
+@pytest.mark.parametrize("action", ["mode", "schedule"])
+@pytest.mark.parametrize("change", ["missing_fan", "different_room", "missing_system", "delayed"])
+async def test_readback_checks_retained_native_settings_by_day_and_clock(client, raw, action, change):
+    first = raw["timedSchedule"]["days"][0]["periods"][0]
+    first.update(fanSwitch={"position": "Auto"}, priority={"selectedRooms": [4, 5]}, schedSysSwitch="Heat")
+    saved = deepcopy(raw)
+    observed = saved["timedSchedule"]["days"][0]["periods"][0]
+    observed["startTime"] = "07:00"
+    observed["priority"].update(selectedRooms=[5, 4], extra="cloud default")
+    saved["timedSchedule"]["days"][0]["periods"].reverse()
+    correct = deepcopy(saved)
+    if change == "missing_fan":
+        observed.pop("fanSwitch")
+    elif change == "missing_system":
+        observed.pop("schedSysSwitch")
+    else:
+        observed["priority"]["selectedRooms"] = [4, 6]
+    reads = [saved, correct] if change == "delayed" else [saved] * 5
+    client._request.side_effect = [raw, None, *reads]
+    days = {d: [{"time": "07:00" if d == "Monday" else "06:30", "temperature": 19, "source_time": "06:30"},
+                {"time": "22:30", "temperature": 16, "source_time": "22:30"}] for d in DAYS}
+    if action == "mode":
+        raw.update(scheduleType="Geofence", geoFenceSchedule={})
+        result = await client.set_schedule_mode(
+            "T6R-parent", "Timed", revision(raw), confirm_change=True, days=days
+        )
+    else:
+        result = await client.set_schedule("T6R-parent", {"Monday": days["Monday"]}, revision(raw))
+    assert sum(c.args[0] == "PUT" for c in client._request.call_args_list) == 1
+    if change == "delayed":
+        assert result["verification_status"] == "verified"
+        assert result["verification_attempts"] == 2
+    else:
+        assert result["status"] == "readback_unconfirmed"
+        assert result["mismatched_days"] == ["Monday"]
