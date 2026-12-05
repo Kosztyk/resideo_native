@@ -1,5 +1,6 @@
 """Resideo Native packaging tests: no network, accounts, or HA runtime."""
 
+import ast
 import importlib.util
 import json
 import runpy
@@ -19,6 +20,25 @@ spec.loader.exec_module(checker)
 class PackagingTests(unittest.TestCase):
     def test_repository_structure(self):
         self.assertEqual(checker.inspect_repository(ROOT), [])
+
+    def test_config_entry_only_schema(self):
+        """Keep Hassfest's setup schema requirement covered without importing HA."""
+        tree = ast.parse((COMPONENT / "__init__.py").read_text())
+        schema = next(
+            (
+                node.value for node in tree.body
+                if isinstance(node, ast.Assign)
+                and any(
+                    isinstance(target, ast.Name) and target.id == "CONFIG_SCHEMA"
+                    for target in node.targets
+                )
+            ),
+            None,
+        )
+        self.assertIsNotNone(schema)
+        self.assertEqual(
+            ast.unparse(schema), "cv.config_entry_only_config_schema(DOMAIN)"
+        )
 
     def test_release_and_manifest(self):
         data = json.loads((COMPONENT / "manifest.json").read_text())
