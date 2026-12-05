@@ -2,10 +2,6 @@
 
 Keep several versions of a routine in Home Assistant and apply one when the weather or your plans change. Resideo still runs a single routine for the target. Saving a profile leaves that routine alone. **Applying a profile can replace the whole active routine**, including days you did not recently edit.
 
-## Issue #18 — Ability to automate the schedule
-
-**Implemented in v0.5.0.** [Issue #18](https://github.com/Kosztyk/resideo_native/issues/18) requests the ability to automatically change a heating schedule according to outdoor temperature, helping users optimize heat pump efficiency.
-
 The new implementation directly addresses this request through:
 
 - Named heating and hot-water schedule profiles.
