@@ -205,6 +205,33 @@ unconfirmed. See [the evidence matrix](docs/TESTING_2026-10-27.md).
 
 ## Schedule profiles and Home Assistant automations
 
+### Issue #18 — Ability to automate the schedule
+
+**Implemented in v0.5.0.** [Issue #18](https://github.com/Kosztyk/resideo_native/issues/18) requests the ability to automatically change a heating schedule according to outdoor temperature, helping users optimize heat pump efficiency.
+
+The new implementation directly addresses this request through:
+
+- Named heating and hot-water schedule profiles.
+- Creating, editing, duplicating, renaming and deleting profiles.
+- Native Home Assistant automation action.
+- A schedule profile selector entity.
+- Cloud readback verification and duplicate-write prevention.
+- Weather-based automation examples in the documentation.
+
+The requested functionality is available through:
+
+```yaml
+action: resideo_native.apply_schedule_profile
+target:
+  entity_id: climate.hall_thermostat
+data:
+  profile: Cold weather
+```
+
+Save a profile named **Cold weather** for the selected thermostat first, and replace the example entity ID with your actual climate entity. Applying a profile keeps the current schedule type; a manual hold or pause may still override the programmed routine. Actual efficiency depends on the chosen schedule and heating system.
+
+See the [complete profile guide](docs/PROFILES.md#weather-example-in-the-visual-editor) for outdoor-temperature triggers and a complete automation.
+
 ### Create and manage schedule profiles
 
 Open **Resideo schedules** from the sidebar (enable the optional shortcut if needed), or open the thermostat's **Schedule editor** entity. Select a supported thermostat or hot-water zone. Save the original routine using **Save as profile** before making changes.
@@ -228,15 +255,7 @@ The selector reports a matching profile name, **Custom** for an unmatched routin
 3. Add the **Apply schedule profile** action under Resideo Native. Target exactly one Resideo climate or water heater entity and enter the saved profile name.
 4. Save the automation. Test the action on a suitable routine before relying on unattended changes. Use separate actions for multiple devices.
 
-The equivalent action in YAML is:
-
-```yaml
-action: resideo_native.apply_schedule_profile
-target:
-  entity_id: climate.hall_thermostat
-data:
-  profile: Cold weather
-```
+The equivalent YAML action is shown in the [Issue #18 example](#issue-18--ability-to-automate-the-schedule) above.
 
 Replace the example entity ID with your actual thermostat. The action fetches the latest cloud routine, validates the profile and target, skips an identical write, applies a compatible routine and verifies the result. It does not silently convert between Timed and Geofencing. Applying a profile can replace the **whole active routine**, including stored fan or room settings. Check the official app before retrying an unconfirmed write.
 

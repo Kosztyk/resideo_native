@@ -2,6 +2,33 @@
 
 Keep several versions of a routine in Home Assistant and apply one when the weather or your plans change. Resideo still runs a single routine for the target. Saving a profile leaves that routine alone. **Applying a profile can replace the whole active routine**, including days you did not recently edit.
 
+## Issue #18 — Ability to automate the schedule
+
+**Implemented in v0.5.0.** [Issue #18](https://github.com/Kosztyk/resideo_native/issues/18) requests the ability to automatically change a heating schedule according to outdoor temperature, helping users optimize heat pump efficiency.
+
+The new implementation directly addresses this request through:
+
+- Named heating and hot-water schedule profiles.
+- Creating, editing, duplicating, renaming and deleting profiles.
+- Native Home Assistant automation action.
+- A schedule profile selector entity.
+- Cloud readback verification and duplicate-write prevention.
+- Weather-based automation examples in the documentation.
+
+The requested functionality is available through:
+
+```yaml
+action: resideo_native.apply_schedule_profile
+target:
+  entity_id: climate.hall_thermostat
+data:
+  profile: Cold weather
+```
+
+Save a profile named **Cold weather** for the selected thermostat first, and replace the example entity ID with your actual climate entity. Applying a profile keeps the current schedule type; a manual hold or pause may still override the programmed routine. Actual efficiency depends on the chosen schedule and heating system.
+
+The [weather automation example](#weather-example-in-the-visual-editor) below shows how to select between cold- and mild-weather schedules automatically.
+
 ## Make two heating profiles
 
 1. Open **Resideo schedules** and select the thermostat. Start with the schedule you want to return to later.
@@ -33,13 +60,7 @@ Two names can represent identical schedules, for example just after duplication.
 
 Choose **Apply schedule profile** in the visual action picker. Target one specific Resideo climate or water heater entity and enter a saved name for that target. For several devices, add one action per target. Each action checks the current schedule independently. Earlier devices can already have changed if a later action fails.
 
-```yaml
-action: resideo_native.apply_schedule_profile
-target:
-  entity_id: climate.hall_thermostat
-data:
-  profile: Cold weather
-```
+Use the heating example in the [Issue #18 section](#issue-18--ability-to-automate-the-schedule) above.
 
 For hot water, save the profile on the hot-water card first and target the corresponding water heater.
 
