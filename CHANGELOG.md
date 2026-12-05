@@ -1,5 +1,77 @@
 # Changelog
 
+## 0.5.0 — Named schedules, automation and FlyCatcher fan control
+
+- Promote v0.5.0b8 without functional changes; synchronize versions and documentation.
+- Add compatible T9 fan support, grouped days, local named schedule profiles and automation actions since v0.4.1.
+- Retain account, schedule and runtime integrity safeguards; document Recorder startup latency and hardware validation scope.
+- Publish only after successful hosted validation of the exact main commit. See [release notes](RELEASE_NOTES_0.5.0.md).
+
+## 0.5.0b8 — Recorder recovery corrective beta
+
+- Retain ownership of running Recorder commit and read jobs across account reloads.
+- Dispatch independent sensor reads with a global concurrency cap; retry actual failures quickly.
+- Protect all cumulative reset periods consistently. See [release notes](RELEASE_NOTES_0.5.0b8.md).
+
+## 0.5.0b7 — Recorder recovery corrective beta
+
+- Batch local reset reads, cap recovery retry delay at 30 seconds and expose pending recovery diagnostics. Preserve existing coverage and calendar safeguards. See [release notes](RELEASE_NOTES_0.5.0b7.md).
+
+## 0.5.0b6 — Manual hardening candidate
+
+- Defer restored runtime total Recorder lookups without publishing unreconciled totals.
+- Expire stale profile matches and reuse recent observed schedules.
+- Isolate profile operations by target while retaining atomic storage and native command serialization.
+- Synchronize native schedule switch writes and add redacted setup/request diagnostics.
+- Clarify manual installation versus HACS version tracking. See [release notes](RELEASE_NOTES_0.5.0b6.md).
+
+## 0.5.0b5 — Named schedule profiles, manual beta
+
+- Store named routines per thermostat or hot-water zone, including supported Geofencing routines. Manage local copies in the scheduler.
+- Apply a profile from the editor, a Home Assistant select or `resideo_native.apply_schedule_profile`. Check current device and mode, skip matching writes and verify changes.
+- Detect external schedule changes and display **Custom** for an unmatched routine.
+- See the [upgrade notes](RELEASE_NOTES_0.5.0b5.md) and [weather automation example](docs/PROFILES.md).
+
+## 0.5.0b4 — Manual corrective beta
+
+- Invalidate retired clients and check the latest device evidence before issuing or confirming commands.
+- Bind schedule revisions to their targets, support hot-water ID aliases and tolerate reordered modes.
+- Recheck T9 fan settings after renewal. Clarify legacy Sleep edits and verify dropped period settings.
+- Reconcile runtime coverage with Recorder and separate replacement meters.
+- Retain beta 3 dashboard links. See the [upgrade notes](RELEASE_NOTES_0.5.0b4.md).
+
+## 0.5.0b3 — Manual beta
+
+- Preserve unambiguous copied native temperatures, verify explicit device identity and handle the final empty hot-water schedule.
+- Protect heating-only commands, room attribution, runtime recovery and account credentials across partial updates.
+- Separate chart processing from sensor refresh, honor setup waiting periods, limit cloud error details and clarify interrupted saves and duplicate-time exports.
+- Keep earlier dashboard links. See the [beta guide](RELEASE_NOTES_0.5.0b3.md).
+
+## 0.5.0b2 — Grouped schedule corrections, manual beta
+
+- Keep explicit day selections within the current device session. Regroup matching edited setpoints while retaining original precision when needed.
+- Warn about inherited settings across midnight. Allow repairs to legacy water sequences and distinguish original rows with duplicate clocks.
+- Ignore obsolete backup reads and check that the outgoing request still matches the review. Verify the returned schedule format, native values and transmitted settings.
+- Retain beta 1 dashboard links. See the [test and installation guide](RELEASE_NOTES_0.5.0b2.md).
+
+## 0.5.0b1 — Grouped schedules, manual beta
+
+- Edit matching heating and hot-water days together, select exceptions and switch to individual days. Matching routines regroup automatically.
+- Check retained settings when comparing days. Review affected days and changes at midnight before saving. Validate overnight windows across the repeating week.
+- Keep v0.4.2b2 dashboard URLs available. See the [beta guide](RELEASE_NOTES_0.5.0b1.md).
+
+## 0.4.2b2 — Manual regression beta
+
+- Skip redundant FlyCatcher fan writes and check delayed reversals.
+- Preserve temperature encoding, multi-group evidence and cooling restrictions across incomplete polls.
+- Explain retained and removed period settings before restoring a Timed backup.
+- Protect weekly and monthly recovery, separate daily resets across date-line changes and retain account retry deadlines.
+- See the [upgrade guide](RELEASE_NOTES_0.4.2b2.md).
+
+## 0.4.2b1 — Manual T9 fan beta
+
+- Add conditional FlyCatcher fan commands with schedule-dependent holds. Keep Jasper commands unchanged and serve existing v0.4.1 dashboard URLs. See the [test guide](RELEASE_NOTES_0.4.2b1.md).
+
 ## 0.4.1 — 4 December 2026
 
 - Add per-thermostat heating and supported cooling runtime from Resideo Cloud ([#15](https://github.com/Kosztyk/resideo_native/issues/15)). View today, yesterday, this week, this month, last month, this year and the latest report date.

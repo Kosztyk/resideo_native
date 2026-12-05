@@ -13,7 +13,9 @@ from custom_components.resideo_native.protocol import (
     CommandError,
     NativeClient,
 )
+from custom_components.resideo_native.protocol.capabilities import DeviceCapabilities
 from custom_components.resideo_native.protocol.device import parse_locations
+from custom_components.resideo_native.protocol.schedules import revision
 from custom_components.resideo_native.switch import supports_schedule
 
 client = fixtures.client
@@ -323,3 +325,233 @@ def test_first_poll_without_cached_permissions_keeps_legacy_fallback():
     assert device.allowed_modes == ["Auto"]
     raw["thermostat"]["allowedModes"] = []
     assert device.allowed_modes == []
+
+
+async def test_missing_family_preserves_wire_units_and_write_after_reload():
+    api = NativeClient(None, None)
+    api._initialized = True
+    payload = locations()
+    raw = payload[0]["devices"][1]
+    raw.update(deviceInternalID=777)
+    api._request = AsyncMock(return_value=deepcopy(payload))
+    await api.update()
+
+    # A beta 1 snapshot has hashed family fields, but no explicit wire flag.
+    old_snapshot = api.capabilities.snapshot()
+    next(iter(old_snapshot.values())).pop("fahrenheit_wire")
+    api.capabilities = DeviceCapabilities(old_snapshot)
+    del raw["deviceType"], raw["deviceModel"]
+    api._request.return_value = deepcopy(payload)
+    current = (await api.update())["T6-test"]
+    assert current.current_temperature == 21
+    assert current.setpoint("heat") == 22
+    assert current.temperature_limits("heat") == (5, 35)
+    await api.set_temperature("T6-test", heat=23)
+    assert api._request.await_args.args[2]["thermostatSetpoint"] == 73.4
+    assert "deviceType" not in current.raw
+    assert not current.can_control_fan
+
+    # A replacement may use another scale. Neither a missing family nor
+    # generic placeholder labels justify publishing these Celsius values.
+    raw.update(deviceInternalID=888, deviceType="Thermostat", deviceModel="Unknown")
+    api._request.return_value = deepcopy(payload)
+    replacement = (await api.update())["T6-test"]
+    assert replacement.wire_unit is None
+    assert replacement.current_temperature is None
+    assert replacement.setpoint("heat") is None
+    assert replacement.temperature_limits("heat") == (None, None)
+    api._request.reset_mock()
+    with pytest.raises(CommandError):
+        await api.set_temperature("T6-test", heat=70)
+    api._request.assert_not_awaited()
+
+    raw.update(deviceType="HoneyBadger")
+    raw["thermostat"]["indoorTemperature"] = 20
+    api._request.return_value = deepcopy(payload)
+    assert (await api.update())["T6-test"].current_temperature == 20
+
+
+@pytest.mark.parametrize("placeholder", ["Thermostat", " UNKNOWN ", "LCC", None])
+async def test_partial_family_never_assigns_unscoped_priority_to_another_group(
+    placeholder,
+):
+    api = NativeClient(None, None)
+    rooms = _rooms()
+    known = _fly([0, 1])
+    api._request = AsyncMock(side_effect=[[rooms[0]], [rooms[1]], _priority(rooms)])
+    await api._update_flycatcher_rooms(known)
+    assert known.room_accessories["0:12"].temperature == 20
+
+    api.capabilities = DeviceCapabilities(api.capabilities.snapshot())
+    partial = _fly()
+    partial.raw["deviceType"] = placeholder
+
+    async def respond(method, path):
+        if path.endswith("group/1/rooms"):
+            return [rooms[1]]
+        if path.endswith("/priority"):
+            return _priority([rooms[1]])
+        raise CannotConnect("room group unavailable")
+
+    api._request.side_effect = respond
+    await api._update_flycatcher_rooms(partial)
+    assert "0:12" not in partial.room_accessories
+    assert partial.room_accessories["1:12"].room_id == "1"
+
+    # Even a specific new display label cannot prove group identity.
+    partial = _fly()
+    partial.raw["deviceModel"] = "T10"
+    await api._update_flycatcher_rooms(partial)
+    assert "0:12" not in partial.room_accessories
+
+
+@pytest.mark.parametrize("observed", ["Cool", "Auto", "AutoHeat", "AutoCool"])
+async def test_cooling_without_initial_declaration_blocks_schedule_after_reload(
+    observed,
+):
+    api = NativeClient(None, None)
+    api._initialized = True
+    payload = locations()
+    raw = payload[0]["devices"][1]
+    raw["thermostat"].pop("allowedModes")
+    values = raw["thermostat"]["changeableValues"]
+    values["mode"] = observed
+    api._request = AsyncMock(return_value=deepcopy(payload))
+    await api.update()
+    api.capabilities = DeviceCapabilities(api.capabilities.snapshot())
+    values["mode"] = "Heat"
+    api._request.return_value = deepcopy(payload)
+    device = (await api.update())["T6-test"]
+    assert device.allowed_modes == ["Heat"]
+    assert not supports_schedule(device)
+    api._request.reset_mock()
+    with pytest.raises(CommandError, match="heating-only"):
+        await api.set_schedule("T6-test", {}, "irrelevant")
+    api._request.assert_not_awaited()
+
+    raw["thermostat"]["allowedModes"] = ["Heat", "Off"]
+    api._request.return_value = deepcopy(payload)
+    assert supports_schedule((await api.update())["T6-test"])
+
+
+async def test_schedule_status_readback_uses_known_wire_units_on_partial_response():
+    api = NativeClient(None, None)
+    api._initialized = True
+    payload = locations()
+    api._request = AsyncMock(return_value=payload)
+    await api.update()
+    partial = deepcopy(payload)
+    raw = partial[0]["devices"][1]
+    del raw["deviceType"], raw["deviceModel"]
+    raw["scheduleStatus"] = "Resume"
+    schedule = {
+        "scheduleType": "Timed",
+        "scheduleSubType": "EMEA",
+        "timedSchedule": {
+            "days": [
+                {
+                    "day": "Monday",
+                    "periods": [{"startTime": "07:00:00", "heatSetPoint": 68}],
+                }
+            ]
+        },
+    }
+    api._request.side_effect = [schedule, None, partial, schedule]
+    result = await api.set_schedule_enabled("T6-test", True, revision(schedule, api.devices["T6-test"]))
+    assert result["verification_status"] == "verified"
+    assert result["schedule_content_refreshed"]
+    assert result["days"]["Monday"][0]["temperature"] == 20
+    assert result["temperature_limits"] == [5, 35]
+
+
+def test_upgrade_restores_registry_veto_after_generic_family_erased_groups():
+    partial = _fly()
+    partial.raw["deviceType"] = "Thermostat"
+    old = DeviceCapabilities()
+    old.apply_modes(partial)
+    restored = DeviceCapabilities(old.snapshot())
+    restored.note_registered_groups(partial.device_id, {0, 1})
+    assert restored.room_groups(partial) == ((0,), False)
+
+
+def test_marketing_name_without_family_does_not_prove_native_celsius():
+    cache = DeviceCapabilities()
+    device = parse_locations(locations())["T6-test"]
+    cache.apply_modes(device)
+    device.raw.update(deviceType="Thermostat", deviceModel="T6 Pro")
+    cache.apply_modes(device)
+    assert device.current_temperature is None
+    with pytest.raises(CommandError):
+        device.temperature_to_wire(70)
+    device.raw["deviceType"] = "Jasper"
+    cache.apply_modes(device)
+    assert device.current_temperature == 21
+    assert device.temperature_to_wire(20) == 68
+
+
+@pytest.mark.parametrize("internal", [777, None])
+def test_legacy_snapshot_model_change_needs_matching_physical_id(internal):
+    cache = DeviceCapabilities()
+    device = parse_locations(locations())["T6-test"]
+    device.raw["deviceInternalID"] = 777
+    cache.apply_modes(device)
+    legacy = cache.snapshot()
+    next(iter(legacy.values())).pop("fahrenheit_wire")
+    cache = DeviceCapabilities(legacy)
+    device.raw.update(
+        deviceType="Thermostat", deviceModel="T6H700RW4011", deviceInternalID=internal
+    )
+    for _ in range(2):
+        cache.apply_modes(device)
+        if internal is None:
+            assert device.current_temperature is None
+            with pytest.raises(CommandError):
+                device.temperature_to_wire(70)
+        else:
+            assert device.current_temperature == 21
+            assert device.temperature_to_wire(20) == 68
+        cache = DeviceCapabilities(cache.snapshot())
+
+    # The original ID returning after an omission resolves the ambiguity.
+    device.raw["deviceInternalID"] = 777
+    cache.apply_modes(device)
+    assert device.current_temperature == 21
+    assert device.temperature_to_wire(20) == 68
+
+    # A replacement with the same labels must not inherit the prior scale.
+    device.raw["deviceInternalID"] = 888
+    cache.apply_modes(device)
+    assert device.current_temperature is None
+    device.raw.update(deviceType="HoneyBadger", deviceModel="HoneyBadger")
+    device.thermostat["indoorTemperature"] = 19
+    cache.apply_modes(device)
+    assert device.current_temperature == 19
+
+
+def test_new_internal_id_cannot_prove_old_encoding_after_label_change():
+    cache = DeviceCapabilities()
+    device = parse_locations(locations())["T6-test"]
+    cache.apply_modes(device)
+    device.raw.update(
+        deviceType="Thermostat",
+        deviceModel="Unrecognized product code",
+        deviceInternalID=777,
+    )
+    for _ in range(2):
+        cache.apply_modes(device)
+        assert device.wire_unit is None
+        with pytest.raises(CommandError):
+            device.temperature_to_wire(70)
+        cache = DeviceCapabilities(cache.snapshot())
+    device.raw["deviceType"] = "Jasper"
+    cache.apply_modes(device)
+    assert device.current_temperature == 21
+
+
+def test_registered_multiple_groups_veto_even_when_snapshot_kept_one_group():
+    partial = _fly([1])
+    old = DeviceCapabilities()
+    old.apply_modes(partial)
+    restored = DeviceCapabilities(old.snapshot())
+    restored.note_registered_groups(partial.device_id, {0, 1})
+    assert restored.room_groups(partial) == ((1,), False)

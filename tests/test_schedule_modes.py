@@ -1,15 +1,18 @@
 """Mode/hold commands: traced bodies, validation and confirmed readback only."""
 
-from copy import deepcopy
 import json
+from copy import deepcopy
 from pathlib import Path
 
 import pytest
-
-from custom_components.resideo_native.protocol.errors import CommandError, CannotConnect
-from custom_components.resideo_native.protocol.schedules import DAYS, revision
+import test_schedules as fixtures
 from dhw_fixtures import dhw_locations
-from test_schedules import client, raw
+
+from custom_components.resideo_native.protocol.errors import CannotConnect, CommandError
+from custom_components.resideo_native.protocol.schedules import DAYS, revision
+
+client = fixtures.client
+raw = fixtures.raw
 
 
 def profile():
@@ -20,7 +23,7 @@ def profile():
 async def test_geofence_body_uses_one_parent_and_user_display_temperatures(client, raw):
     result = {"scheduleType": "Geofence", "geoFenceSchedule": profile()}
     client._request.side_effect = [raw, None, result]
-    response = await client.set_schedule_mode("T6R-parent", "Geofence", revision(raw),
+    response = await client.set_schedule_mode("T6R-parent", "Geofence", revision(raw, client.devices["T6R-parent"]),
         confirm_change=True, geofence={"home_temperature": 20, "away_temperature": 16})
     method, path, body = client._request.call_args_list[1].args
     assert method == "PUT" and path == "api/v3/locations/123/ThermostatSchedule"
@@ -36,7 +39,7 @@ async def test_geofence_preserves_returned_sleep_and_original_response(client, r
     before = deepcopy(raw)
     saved = {"scheduleType": "Geofence", "geoFenceSchedule": deepcopy(raw["geoFenceSchedule"])}
     client._request.side_effect = [raw, None, saved]
-    await client.set_schedule_mode("T6R-parent", "Geofence", revision(raw), confirm_change=True)
+    await client.set_schedule_mode("T6R-parent", "Geofence", revision(raw, client.devices["T6R-parent"]), confirm_change=True)
     assert client._request.call_args_list[1].args[2]["geoFenceSchedule"]["sleepMode"] == sleep
     assert raw == before
 
@@ -52,7 +55,7 @@ async def test_timed_mode_accepts_only_two_active_days_but_keeps_seven_lists(cli
         if method == "PUT": sent = body; return None
         return source if sent is None else sent
     client._request.side_effect = request
-    response = await client.set_schedule_mode("T6R-parent", "Timed", revision(source), confirm_change=True, days=days)
+    response = await client.set_schedule_mode("T6R-parent", "Timed", revision(source, client.devices["T6R-parent"]), confirm_change=True, days=days)
     assert sent["scheduleSubType"] == "EMEA" and sent["deviceIDs"] == ["T6R-parent"]
     assert len(sent["timedSchedule"]["days"]) == 7
     assert sum(bool(d["periods"]) for d in sent["timedSchedule"]["days"]) == 2
@@ -74,7 +77,7 @@ async def test_timed_mode_accepts_only_two_active_days_but_keeps_seven_lists(cli
 async def test_invalid_mode_commands_never_put(client, raw, mode, kwargs):
     client._request.return_value = raw
     with pytest.raises(CommandError, match="no write was sent"):
-        await client.set_schedule_mode("T6R-parent", mode, revision(raw), **kwargs)
+        await client.set_schedule_mode("T6R-parent", mode, revision(raw, client.devices["T6R-parent"]), **kwargs)
     assert client._request.await_count == 1
 
 
@@ -92,7 +95,7 @@ async def test_native_schedule_switch_uses_status_endpoint_not_hold(client, raw,
     parent["scheduleStatus"] = "Resume" if enabled else "Pause"
     before = deepcopy(raw)
     client._request.side_effect = [raw, None, locations, raw]
-    result = await client.set_schedule_enabled("T6R-parent", enabled, revision(raw))
+    result = await client.set_schedule_enabled("T6R-parent", enabled, revision(raw, client.devices["T6R-parent"]))
     assert client._request.call_args_list[1].args == ("PUT", "api/v2/locations/123/Schedule/Status", {"a": 123, "DeviceIds": ["T6R-parent"], "ScheduleStatus": "Resume" if enabled else "Pause"})
     assert result["schedule_enabled"] is enabled
     assert result["verification_status"] == "verified"
@@ -102,20 +105,20 @@ async def test_native_schedule_switch_uses_status_endpoint_not_hold(client, raw,
 
 async def test_native_switch_mismatch_is_unconfirmed_and_never_replays(client, raw):
     client._request.side_effect = [raw, None, *[dhw_locations() for _ in range(5)]]
-    result = await client.set_schedule_enabled("T6R-parent", False, revision(raw))
+    result = await client.set_schedule_enabled("T6R-parent", False, revision(raw, client.devices["T6R-parent"]))
     assert result["status"] == "readback_unconfirmed"
     assert result["schedule_enabled"] is None
     assert sum(c.args[0] == "PUT" for c in client._request.call_args_list) == 1
     client._request.reset_mock()
     client._request.side_effect = [raw, CannotConnect("unknown delivery")]
     with pytest.raises(CannotConnect):
-        await client.set_schedule_enabled("T6R-parent", False, revision(raw))
+        await client.set_schedule_enabled("T6R-parent", False, revision(raw, client.devices["T6R-parent"]))
     assert client._request.await_count == 2
 
 
 async def test_wrong_mode_readback_does_not_report_success(client, raw):
     client._request.side_effect = [raw, None, *[raw for _ in range(5)]]
-    result = await client.set_schedule_mode("T6R-parent", "Geofence", revision(raw), confirm_change=True, geofence={"home_temperature": 20, "away_temperature": 16})
+    result = await client.set_schedule_mode("T6R-parent", "Geofence", revision(raw, client.devices["T6R-parent"]), confirm_change=True, geofence={"home_temperature": 20, "away_temperature": 16})
     assert result["status"] == "readback_unconfirmed"
     assert result["schedule_type"] == "Timed"
     assert client._request.await_count == 7
@@ -129,7 +132,7 @@ async def test_following_invalid_requests_do_not_put(client, raw, change):
     if change == "bad_subtype": source["scheduleSubType"] = "NA"
     client._request.return_value = source
     with pytest.raises(CommandError, match="no write was sent"):
-        await client.set_schedule_enabled("T6R-parent", enabled, "old" if change == "stale" else revision(source))
+        await client.set_schedule_enabled("T6R-parent", enabled, "old" if change == "stale" else revision(source, client.devices["T6R-parent"]))
     assert client._request.await_count == 1
 
 
@@ -149,7 +152,7 @@ def sleep_changes():
 async def test_create_sleep_uses_final_native_trigger_body(client, raw, sleep_wire):
     before = deepcopy(raw)
     client._request.side_effect = [raw, None, sleep_wire]
-    response = await client.set_schedule_mode("T6R-parent", "Geofence", revision(raw),
+    response = await client.set_schedule_mode("T6R-parent", "Geofence", revision(raw, client.devices["T6R-parent"]),
         confirm_change=True, geofence=sleep_changes())
     assert client._request.call_args_list[1].args == (
         "PUT", "api/v3/locations/123/ThermostatSchedule", sleep_wire)
@@ -165,7 +168,7 @@ async def test_sleep_readback_allows_day_order_and_time_format(client, raw, slee
     trigger["days"].reverse()
     trigger.update(startTime="22:00", endTime="09:00")
     client._request.side_effect = [raw, None, saved]
-    response = await client.set_schedule_mode("T6R-parent", "Geofence", revision(raw),
+    response = await client.set_schedule_mode("T6R-parent", "Geofence", revision(raw, client.devices["T6R-parent"]),
         confirm_change=True, geofence=sleep_changes())
     assert response["verification_status"] == "verified"
 
@@ -180,7 +183,7 @@ async def test_sleep_readback_checks_days_times_and_temperature_without_replay(c
     if changed == "temperature": sleep["heatSetPoint"] = 68
     if changed == "start_time": trigger["startTime"] = "21:00:00"
     client._request.side_effect = [raw, None, *[saved for _ in range(5)]]
-    response = await client.set_schedule_mode("T6R-parent", "Geofence", revision(raw),
+    response = await client.set_schedule_mode("T6R-parent", "Geofence", revision(raw, client.devices["T6R-parent"]),
         confirm_change=True, geofence=sleep_changes())
     assert response["verification_status"] == "unconfirmed"
     assert sum(c.args[0] == "PUT" for c in client._request.call_args_list) == 1
@@ -197,7 +200,7 @@ async def test_edit_sleep_replaces_old_times_with_final_wire_shape(client, raw, 
     expected = deepcopy(sleep_wire)
     expected["geoFenceSchedule"]["sleepMode"]["fanSwitch"] = "Auto"
     client._request.side_effect = [raw, None, expected]
-    response = await client.set_schedule_mode("T6R-parent", "Geofence", revision(raw),
+    response = await client.set_schedule_mode("T6R-parent", "Geofence", revision(raw, client.devices["T6R-parent"]),
         confirm_change=True, geofence=sleep_changes())
     assert client._request.call_args_list[1].args[2] == expected
     assert response["verification_status"] == "verified"
@@ -207,7 +210,7 @@ async def test_remove_sleep_is_explicit_and_keeps_home_away(client, raw):
     raw['geoFenceSchedule']={**profile(),'sleepMode':{'startTime':'22:00:00','endTime':'06:00:00','heatSetPoint':61.7}}
     saved={'scheduleType':'Geofence','geoFenceSchedule':profile()}
     client._request.side_effect=[raw,None,saved]
-    await client.set_schedule_mode('T6R-parent','Geofence',revision(raw),confirm_change=True,geofence={'home_temperature':20,'away_temperature':16,'sleep':None})
+    await client.set_schedule_mode('T6R-parent','Geofence',revision(raw, client.devices['T6R-parent']),confirm_change=True,geofence={'home_temperature':20,'away_temperature':16,'sleep':None})
     assert client._request.call_args_list[1].args[2]['geoFenceSchedule']==profile()
 
 
@@ -222,7 +225,7 @@ async def test_remove_sleep_is_explicit_and_keeps_home_away(client, raw):
 async def test_invalid_sleep_never_sends_put(client, raw, sleep):
     client._request.return_value=raw
     with pytest.raises(CommandError,match='no write was sent'):
-        await client.set_schedule_mode('T6R-parent','Geofence',revision(raw),confirm_change=True,geofence={'home_temperature':20,'away_temperature':16,'sleep':sleep})
+        await client.set_schedule_mode('T6R-parent','Geofence',revision(raw, client.devices['T6R-parent']),confirm_change=True,geofence={'home_temperature':20,'away_temperature':16,'sleep':sleep})
     assert client._request.await_count==1
 
 
@@ -232,7 +235,35 @@ async def test_geofence_retained_options_must_survive_readback(client, raw, slee
     raw["geoFenceSchedule"][field].update(fanSwitch="Auto", priority={"selectedRooms": [4]})
     client._request.side_effect = [raw, None, *([sleep_wire] * 5)]
     result = await client.set_schedule_mode(
-        "T6R-parent", "Geofence", revision(raw), confirm_change=True, geofence=sleep_changes()
+        "T6R-parent", "Geofence", revision(raw, client.devices["T6R-parent"]), confirm_change=True, geofence=sleep_changes()
     )
     assert result["status"] == "readback_unconfirmed"
     assert sum(c.args[0] == "PUT" for c in client._request.call_args_list) == 1
+
+
+@pytest.mark.parametrize("operation", ["periods", "mode", "enabled"])
+async def test_new_cooling_evidence_during_schedule_read_blocks_write(client, raw, operation):
+    """A matching schedule revision alone cannot authorize a heating-only write."""
+    key = "T6R-parent"
+
+    async def refresh_during_get(method, path):
+        assert method == "GET"
+        latest = deepcopy(client.devices[key])
+        latest.thermostat["allowedModes"] = ["Off", "Heat", "Cool"]
+        client.devices[key] = latest
+        return raw
+
+    client._request.side_effect = refresh_during_get
+    with pytest.raises(CommandError, match="heating-only.*no write was sent"):
+        if operation == "periods":
+            await client.set_schedule(
+                key, {"Monday": [{"time": "08:00", "temperature": 20}]}, revision(raw, client.devices[key])
+            )
+        elif operation == "mode":
+            await client.set_schedule_mode(
+                key, "Geofence", revision(raw, client.devices[key]), confirm_change=True,
+                geofence={"home_temperature": 20, "away_temperature": 16},
+            )
+        else:
+            await client.set_schedule_enabled(key, False, revision(raw, client.devices[key]))
+    assert client._request.await_count == 1

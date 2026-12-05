@@ -2,21 +2,27 @@
 
 from __future__ import annotations
 
-from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
+from typing import ClassVar
+
+from homeassistant.components.sensor import (
+    SensorDeviceClass,
+    SensorEntity,
+    SensorStateClass,
+)
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import PERCENTAGE, UnitOfTemperature
-from homeassistant.helpers.entity import EntityCategory
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.entity import EntityCategory
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .coordinator import ResideoCoordinator
-from .room_entity import ResideoRoomEntity
-from .dhw_entity import ResideoHotWaterEntity
 from .const import DOMAIN
-from .schedule_entity import schedule_editor_url
+from .coordinator import ResideoCoordinator
+from .dhw_entity import ResideoHotWaterEntity
+from .room_entity import ResideoRoomEntity
 from .runtime_sensor import discover_runtime_sensors
+from .schedule_entity import schedule_editor_url
 from .switch import supports_schedule
 
 
@@ -84,11 +90,11 @@ class ResideoHotWaterState(ResideoHotWaterEntity, SensorEntity):
 
     _attr_translation_key = "hot_water_state"
     _attr_device_class = SensorDeviceClass.ENUM
-    _attr_options = ["on", "off"]
     _attr_icon = "mdi:water-boiler"
 
     def __init__(self, coordinator: ResideoCoordinator, device_id: str) -> None:
         super().__init__(coordinator, device_id)
+        self._attr_options = ["on", "off"]
         self._attr_unique_id = f"{device_id}_dhw_state"
 
     @property
@@ -99,7 +105,7 @@ class ResideoHotWaterState(ResideoHotWaterEntity, SensorEntity):
 class ResideoRoomSensor(ResideoRoomEntity, SensorEntity):
     """One measurement (or diagnostic value) per wireless room accessory."""
 
-    _FIELDS = {
+    _FIELDS: ClassVar = {
         "temperature": ("Temperature", SensorDeviceClass.TEMPERATURE, "mdi:thermometer"),
         "humidity": ("Humidity", SensorDeviceClass.HUMIDITY, "mdi:water-percent"),
         "battery_status": ("Battery status", None, "mdi:battery-heart-variant"),

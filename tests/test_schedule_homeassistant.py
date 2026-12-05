@@ -176,3 +176,58 @@ async def test_real_heating_service_moves_native_metadata_and_inserts_new_period
     assert evening["priority"] == {"selectedRooms": [3]}
     assert all("source_time" not in period for period in (morning, moved, evening))
     assert "source_time" not in result[entity]["days"]["Monday"][1]
+
+
+@pytest.mark.usefixtures("entry", "client")
+async def test_copy_temperature_hint_through_real_service(hass, request):
+    """Keep the source temperature and destination fan through the HA action."""
+    from homeassistant.helpers import entity_registry as er
+
+    from custom_components.resideo_native.protocol.client import NativeClient
+
+    account = request.getfixturevalue("client")
+    native = NativeClient(None, None)
+    native.devices = account.devices
+    account.get_schedule = native.get_schedule
+    account.set_schedule = native.set_schedule
+    entity = er.async_get(hass).async_get_entity_id("climate", "resideo_native", "T6R-parent")
+    wire = {
+        "scheduleType": "Timed",
+        "scheduleSubType": "EMEA",
+        "timedSchedule": {"days": [
+            {"day": "Monday", "periods": [
+                {"startTime": "07:00:00", "heatSetPoint": 69, "priority": {"selectedRooms": [7]}}
+            ]},
+            {"day": "Saturday", "periods": [
+                {"startTime": "07:00:00", "heatSetPoint": 69.000001, "fanSwitch": "Auto"}
+            ]},
+        ]},
+    }
+    puts = []
+
+    async def transport(method, path, body=None):
+        if method == "PUT":
+            puts.append(body)
+        return puts[-1] if puts else wire
+
+    native._request = AsyncMock(side_effect=transport)
+    current = await hass.services.async_call(
+        "resideo_native", "get_heating_schedule", {"entity_id": entity}, blocking=True, return_response=True
+    )
+    base = current[entity]
+    assert base["days"]["Monday"] == base["days"]["Saturday"]
+    assert base["precision_keys"]["Monday"] != base["precision_keys"]["Saturday"]
+    result = await hass.services.async_call(
+        "resideo_native", "set_heating_schedule",
+        {"entity_id": entity, "expected_revision": base["revision"], "days": {"Saturday": [
+            {**base["days"]["Monday"][0], "temperature_source": {"day": "Monday", "index": 0}}
+        ]}}, blocking=True, return_response=True,
+    )
+    assert result[entity]["verification_status"] == "verified"
+    assert len(puts) == 1
+    target = puts[0]["timedSchedule"]["days"][1]["periods"][0]
+    assert target["heatSetPoint"] == 69
+    assert target["fanSwitch"] == "Auto"
+    assert "priority" not in target
+    assert "temperature_source" not in target
+    assert "temperature_source" not in result[entity]["days"]["Saturday"][0]

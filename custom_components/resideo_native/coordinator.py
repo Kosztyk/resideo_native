@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections import defaultdict
 from collections.abc import Callable, Coroutine
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -17,6 +18,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from .const import CONF_POLL_INTERVAL, DEFAULT_POLL_INTERVAL, DOMAIN, NAME
 from .protocol import (
     AuthenticationError,
+    CommandError,
     NativeClient,
     RateLimited,
     ResideoError,
@@ -37,8 +39,14 @@ CommandConfirmation = Callable[[dict[str, Thermostat]], bool]
 
 
 class ResideoCoordinator(DataUpdateCoordinator[dict[str, Thermostat]]):
-    def __init__(self, hass: HomeAssistant, entry: ConfigEntry, client: NativeClient) -> None:
+    def __init__(
+        self, hass: HomeAssistant, entry: ConfigEntry, client: NativeClient,
+        current_credentials: Callable[[], bool],
+    ) -> None:
         self.client = client
+        self._current_credentials = current_credentials
+        client.check_active = self._check_client
+        client.persist_capabilities = self._persist_capabilities
         self._capabilities = DeviceCapabilities(entry.data.get("device_capabilities"))
         registered: dict[str, set[int]] = {}
         for entity in er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id):
@@ -52,6 +60,9 @@ class ResideoCoordinator(DataUpdateCoordinator[dict[str, Thermostat]]):
         for device_id, groups in registered.items():
             self._capabilities.note_registered_groups(device_id, groups)
         client.capabilities = self._capabilities
+        self.profiles = None
+        self.setup_durations_ms: dict[str, float] = {}
+        self.schedule_locks = defaultdict(asyncio.Lock)
         self.schedule_modes: dict[str, str] = {}
         self.shared_thermostats_skipped: set[str] = set()
         self._owners: dict[str, str] = hass.data.setdefault(DOMAIN, {}).setdefault("device_owners", {})
@@ -73,8 +84,41 @@ class ResideoCoordinator(DataUpdateCoordinator[dict[str, Thermostat]]):
         entry.async_on_unload(self._async_cancel_read_backs)
         entry.async_on_unload(self._release_devices)
 
+    @property
+    def active(self) -> bool:
+        """Only the current entry incarnation can issue commands or publish data."""
+        entry = self.config_entry
+        return (
+            not self._read_back_closed
+            and entry.state is not ConfigEntryState.UNLOAD_IN_PROGRESS
+            and getattr(entry, "runtime_data", None) is self
+            and self.hass.config_entries.async_get_entry(entry.entry_id) is entry
+            and self._current_credentials()
+        )
+
+    @callback
+    def _check_client(self) -> None:
+        if not self.active:
+            raise CommandError(
+                "The Resideo connection changed. Check the app and reload before retrying."
+            )
+
+    @callback
+    def ensure_active(self) -> None:
+        try:
+            self._check_client()
+        except CommandError as err:
+            raise HomeAssistantError(str(err)) from err
+
+    @callback
+    def request_reauth(self) -> None:
+        self.ensure_active()
+        self.config_entry.async_start_reauth(self.hass)
+
     @callback
     def _release_devices(self) -> None:
+        if getattr(self.config_entry, "runtime_data", self) is not self:
+            return
         for key, owner in list(self._owners.items()):
             if owner == self.config_entry.entry_id:
                 del self._owners[key]
@@ -119,7 +163,17 @@ class ResideoCoordinator(DataUpdateCoordinator[dict[str, Thermostat]]):
         return owned if skipped else devices
 
     @callback
+    def async_update_listeners(self) -> None:
+        # HA may notify listeners after an obsolete refresh ends in an error.
+        if self.active:
+            if self.profiles is not None:
+                self.profiles.invalidate_changed_devices()
+            super().async_update_listeners()
+
+    @callback
     def async_note_schedule(self, device_id, result):
+        if not self.active:
+            return
         mode = result.get("schedule_type")
         previous = self.schedule_modes.get(device_id)
         if mode in ("Timed", "Geofence", "None"):
@@ -133,6 +187,12 @@ class ResideoCoordinator(DataUpdateCoordinator[dict[str, Thermostat]]):
     def _apply_capabilities(self, devices: dict[str, Thermostat]) -> None:
         for device in devices.values():
             self._capabilities.apply_modes(device)
+        self._persist_capabilities()
+
+    @callback
+    def _persist_capabilities(self) -> None:
+        if not self.active:
+            return
         snapshot = self._capabilities.snapshot()
         entry = self.config_entry
         if snapshot != entry.data.get("device_capabilities", {}):
@@ -144,6 +204,8 @@ class ResideoCoordinator(DataUpdateCoordinator[dict[str, Thermostat]]):
 
     @callback
     def async_set_updated_data(self, data: dict[str, Thermostat]) -> None:
+        if not self.active:
+            return
         self._apply_capabilities(data)
         super().async_set_updated_data(data)
 
@@ -153,10 +215,17 @@ class ResideoCoordinator(DataUpdateCoordinator[dict[str, Thermostat]]):
         try:
             data = await self.client.update()
         except AuthenticationError as err:
+            if not self.active:
+                raise UpdateFailed("Resideo connection changed") from err
             raise ConfigEntryAuthFailed(str(err)) from err
         except ResideoError as err:
             raise UpdateFailed(str(err)) from err
-        self._apply_capabilities(data)
+        if not self.active:
+            raise UpdateFailed("Resideo connection changed")
+        # Native discovery already staged all devices before optional room reads.
+        # Replaying the old snapshot here can erase newer capability evidence.
+        if not isinstance(self.client, NativeClient) or not self.client.location_generation:
+            self._apply_capabilities(data)
         self._successful_refresh_generation = generation
         return self._owned_devices(data)
 
@@ -176,11 +245,11 @@ class ResideoCoordinator(DataUpdateCoordinator[dict[str, Thermostat]]):
         try:
             await command
         except AuthenticationError as err:
-            if self.config_entry:
-                self.config_entry.async_start_reauth(self.hass)
+            self.request_reauth()
             raise HomeAssistantError("Sign in to Resideo again") from err
         except ResideoError as err:
             raise HomeAssistantError(str(err)) from err
+        self.ensure_active()
         marker = None
         minimum_generation = self._refresh_generation + 1
         if confirmed is not None:
@@ -193,6 +262,7 @@ class ResideoCoordinator(DataUpdateCoordinator[dict[str, Thermostat]]):
         try:
             # Read back from the server instead of inventing an optimistic state.
             await self.async_request_refresh()
+            self.ensure_active()
             if confirmed is None:
                 return
             if (

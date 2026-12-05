@@ -16,6 +16,20 @@ VERSIONED_STATIC_URL = f"/resideo_native/schedule-editor-{EDITOR_VERSION}.js"
 PANEL_ELEMENT = f"resideo-schedule-panel-{EDITOR_VERSION.replace('.', '-')}"
 ENTITY_MODULE_URL = f"/resideo_native/schedule-entity-{EDITOR_VERSION}.js"
 # Keep dashboard resource URLs working across the stable and beta releases.
+BETA_050B4_EDITOR_URL = "/resideo_native/schedule-editor-0.5.0b4.js"
+BETA_050B3_EDITOR_URL = "/resideo_native/schedule-editor-0.5.0b3.js"
+BETA_050B2_EDITOR_URL = "/resideo_native/schedule-editor-0.5.0b2.js"
+BETA_050B1_EDITOR_URL = "/resideo_native/schedule-editor-0.5.0b1.js"
+BETA_042B2_EDITOR_URL = "/resideo_native/schedule-editor-0.4.2b2.js"
+BETA_042_EDITOR_URL = "/resideo_native/schedule-editor-0.4.2b1.js"
+BETA_050B4_ENTITY_URL = "/resideo_native/schedule-entity-0.5.0b4.js"
+BETA_050B3_ENTITY_URL = "/resideo_native/schedule-entity-0.5.0b3.js"
+BETA_050B2_ENTITY_URL = "/resideo_native/schedule-entity-0.5.0b2.js"
+BETA_050B1_ENTITY_URL = "/resideo_native/schedule-entity-0.5.0b1.js"
+BETA_042B2_ENTITY_URL = "/resideo_native/schedule-entity-0.4.2b2.js"
+BETA_042_ENTITY_URL = "/resideo_native/schedule-entity-0.4.2b1.js"
+STABLE_041_EDITOR_URL = "/resideo_native/schedule-editor-0.4.1.js"
+STABLE_041_ENTITY_URL = "/resideo_native/schedule-entity-0.4.1.js"
 BETA4_EDITOR_URL = "/resideo_native/schedule-editor-0.4.1b4.js"
 BETA4_ENTITY_URL = "/resideo_native/schedule-entity-0.4.1b4.js"
 BETA3_EDITOR_URL = "/resideo_native/schedule-editor-0.4.1b3.js"
@@ -72,6 +86,20 @@ async def async_setup_editor(hass: HomeAssistant, entry_id: str, *, show_in_side
             assets = {
                 STATIC_URL: editor,
                 VERSIONED_STATIC_URL: editor,
+                BETA_050B4_EDITOR_URL: editor,
+                BETA_050B3_EDITOR_URL: editor,
+                BETA_050B2_EDITOR_URL: editor,
+                BETA_050B1_EDITOR_URL: editor,
+                BETA_042B2_EDITOR_URL: editor,
+                BETA_042_EDITOR_URL: editor,
+                BETA_050B4_ENTITY_URL: component / "www" / "schedule-entity.js",
+                BETA_050B3_ENTITY_URL: component / "www" / "schedule-entity.js",
+                BETA_050B2_ENTITY_URL: component / "www" / "schedule-entity.js",
+                BETA_050B1_ENTITY_URL: component / "www" / "schedule-entity.js",
+                BETA_042B2_ENTITY_URL: component / "www" / "schedule-entity.js",
+                BETA_042_ENTITY_URL: component / "www" / "schedule-entity.js",
+                STABLE_041_EDITOR_URL: editor,
+                STABLE_041_ENTITY_URL: component / "www" / "schedule-entity.js",
                 BETA4_EDITOR_URL: editor,
                 BETA4_ENTITY_URL: component / "www" / "schedule-entity.js",
                 BETA3_EDITOR_URL: editor,

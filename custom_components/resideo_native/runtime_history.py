@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from hashlib import sha256
@@ -23,6 +24,7 @@ _LOGGER = logging.getLogger(__name__)
 # The app requests two monthly reports, each containing at most 31 dates.
 _WINDOW = timedelta(days=62)
 _DAY = timedelta(days=1)
+_READ_TIMEOUT = 30
 
 
 def _stored_points(
@@ -158,16 +160,17 @@ class RuntimeHistory:
 
             instance = recorder.get_instance(self.hass)
             # Include beta 2 points either side of the report-date window.
-            existing = await instance.async_add_executor_job(
-                statistics_during_period,
-                self.hass,
-                datetime.combine(first - _DAY, time.min, UTC),
-                datetime.combine(today + _DAY, time.min, UTC),
-                set(targets),
-                "hour",
-                {DurationConverter.UNIT_CLASS: UnitOfTime.HOURS},
-                {"mean"},
-            )
+            async with asyncio.timeout(_READ_TIMEOUT):
+                existing = await instance.async_add_executor_job(
+                    statistics_during_period,
+                    self.hass,
+                    datetime.combine(first - _DAY, time.min, UTC),
+                    datetime.combine(today + _DAY, time.min, UTC),
+                    set(targets),
+                    "hour",
+                    {DurationConverter.UNIT_CLASS: UnitOfTime.HOURS},
+                    {"mean"},
+                )
             for series, (mode, completed) in targets.items():
                 # A sensor or Recorder may have been disabled during the read.
                 if self.statistic_id(mode) != series:

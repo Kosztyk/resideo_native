@@ -39,7 +39,7 @@ def priority_error_evidence(response_text: str | None) -> tuple[str, str, str]:
         return ("empty", "unknown", "none")
     try:
         parsed: Any = json.loads(response_text[:16384])
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, RecursionError):
         return ("non_json", "unknown", "none")
     if not isinstance(parsed, dict):
         return ("json_other", "unknown", "none")

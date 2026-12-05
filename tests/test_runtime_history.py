@@ -1,5 +1,6 @@
 """Exercise late-report correction through the real HA Recorder queue."""
 
+import asyncio
 from datetime import UTC, date, datetime, timedelta
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
@@ -15,6 +16,7 @@ from pytest_homeassistant_custom_component.components.recorder.common import (
 from test_runtime_homeassistant import (
     advance,
     discover,
+    enable,
     entity_id,
     page,
     reading,
@@ -310,10 +312,12 @@ async def test_runtime_monitor_publishes_chart_id_and_reconciles_late_daily_poin
     sensor = entity_id(hass, "heating_yesterday")
     state = hass.states.get(sensor)
     series = state.attributes["history_statistic_id"]
+    await _finish_history(entry)
     first = await recorded(hass, recorder_mock, [series], "day")
     assert [point["mean"] for point in first[series]] == [1.5]
     fetch.return_value = page(reading("2026-03-27", 0), reading("2026-03-28", 2))
     await advance(hass, entry, clock, 60)
+    await _finish_history(entry)
     corrected = await recorded(hass, recorder_mock, [series], "day")
     assert [point["mean"] for point in corrected[series]] == [0, 2]
     assert hass.states.get(sensor).attributes["history_statistic_id"] == series
@@ -384,6 +388,109 @@ async def test_first_cooling_poll_imports_registered_heat_while_listeners_restor
     heat = monitor.history.statistic_id("heating")
     cool = monitor.history.statistic_id("cooling")
     assert heat and cool
+    await _finish_history(entry)
     rows = await recorded(hass, recorder_mock, [heat, cool])
     assert [point["mean"] for point in rows[cool]] == [0]
     assert [point["mean"] for point in rows[heat]] == [2.75]
+
+
+async def _finish_history(entry):
+    monitor = entry.runtime_data.runtime_reports["T6-test"]
+    if monitor._history_task:
+        await monitor._history_task
+
+
+async def test_slow_chart_does_not_delay_publication_annual_page_or_next_refresh(
+    recorder_mock, enable_custom_integrations, hass, entry, client, clock, fetch
+):
+    await discover(hass, entry, client)
+    fetch.return_value = page(reading("2026-03-28", 2))
+    started, release = asyncio.Event(), asyncio.Event()
+    real = type(recorder_mock).async_add_executor_job
+    reads = 0
+
+    async def delay_chart(self, fn, *args, **kwargs):
+        nonlocal reads
+        if fn is statistics.statistics_during_period:
+            reads += 1
+            started.set()
+            await release.wait()
+        return await real(self, fn, *args, **kwargs)
+
+    with patch.object(type(recorder_mock), "async_add_executor_job", delay_chart):
+        try:
+            await enable(hass, entry, "heating_yesterday", "heating_year")
+            await asyncio.wait_for(started.wait(), 3)
+            monitor = entry.runtime_data.runtime_reports["T6-test"]
+            assert (
+                float(hass.states.get(entity_id(hass, "heating_yesterday")).state) == 2
+            )
+            assert monitor._timer
+            assert [call.args[-1] for call in fetch.await_args_list] == [
+                "month",
+                "year",
+            ]
+            for hours in (3, 4):
+                fetch.return_value = page(reading("2026-03-28", hours))
+                await advance(hass, entry, clock, 60)
+            assert reads == 1
+            assert fetch.await_count == 6
+        finally:
+            release.set()
+        await _finish_history(entry)
+        assert reads == 2
+    series = monitor.history.statistic_id("heating")
+    rows = await recorded(hass, recorder_mock, [series], "day")
+    assert [row["mean"] for row in rows[series]] == [4]
+
+
+async def test_unload_cancels_pending_history(
+    enable_custom_integrations, hass, entry, client, clock, fetch
+):
+    await discover(hass, entry, client)
+    started = asyncio.Event()
+
+    async def blocked(*args):
+        started.set()
+        await asyncio.Event().wait()
+
+    with patch.object(RuntimeHistory, "async_sync", blocked):
+        await enable(hass, entry, "heating_today")
+        await asyncio.wait_for(started.wait(), 3)
+        monitor = entry.runtime_data.runtime_reports["T6-test"]
+        task = monitor._history_task
+        await advance(hass, entry, clock, 60)
+        assert monitor._pending_history
+        assert await hass.config_entries.async_unload(entry.entry_id)
+        assert task.cancelled()
+        assert monitor._pending_history is None
+        assert monitor._history_task is None
+        assert not clock.timers
+
+
+async def test_chart_timeout_is_bounded_and_retries_next_report(
+    recorder_mock, hass, history, caplog
+):
+    series = history.statistic_id("heating")
+    args = (
+        RuntimePage({"heating": {date(2026, 3, 1): 2}}),
+        date(2026, 3, 2),
+        UTC,
+        {"heating"},
+        "Office",
+    )
+    with (
+        patch("custom_components.resideo_native.runtime_history._READ_TIMEOUT", 0),
+        patch.object(
+            type(recorder_mock),
+            "async_add_executor_job",
+            return_value=asyncio.get_running_loop().create_future(),
+        ),
+        patch.object(statistics, "async_add_external_statistics") as enqueue,
+    ):
+        await asyncio.wait_for(history.async_sync(*args), 3)
+        enqueue.assert_not_called()
+    assert "TimeoutError" in caplog.text
+    await history.async_sync(*args)
+    rows = await recorded(hass, recorder_mock, [series])
+    assert [row["mean"] for row in rows[series]] == [2]

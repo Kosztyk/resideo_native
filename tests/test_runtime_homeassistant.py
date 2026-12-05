@@ -89,6 +89,12 @@ async def settle(hass, entry):
     for monitor in entry.runtime_data.runtime_reports.values():
         if monitor._task:
             await monitor._task
+        # Restored totals recover Recorder history in background now. Tests
+        # that require stable readings explicitly wait for these local tasks.
+        for listener in tuple(monitor.listeners.values()):
+            task = listener.__self__._lookup_task
+            if task:
+                await task
     await hass.async_block_till_done()
 
 

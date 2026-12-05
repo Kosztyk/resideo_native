@@ -137,3 +137,57 @@ set_hot_water_schedule:
       required: true
       selector:
         object:
+
+apply_schedule_profile:
+  target:
+    entity:
+      integration: resideo_native
+      domain:
+        - climate
+        - water_heater
+  fields:
+    profile:
+      required: true
+      example: Cold weather
+      selector:
+        text:
+
+manage_schedule_profile:
+  target:
+    entity:
+      integration: resideo_native
+      domain:
+        - climate
+        - water_heater
+  fields:
+    operation:
+      required: true
+      selector:
+        select:
+          options:
+            - create
+            - get
+            - update
+            - duplicate
+            - rename
+            - delete
+            - apply
+          mode: dropdown
+    profile:
+      selector:
+        text:
+    new_name:
+      selector:
+        text:
+    version:
+      selector:
+        text:
+    expected_revision:
+      selector:
+        text:
+    days:
+      selector:
+        object:
+    geofence:
+      selector:
+        object:

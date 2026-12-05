@@ -10,7 +10,19 @@ This is an independent community integration for the legacy Resideo / Honeywell 
 
 > **Hardware-tested write controls:** The maintainer confirms successful thermostat operation using this Home Assistant integration on a physical **Honeywell Home Lyric T6 Pro** thermostat (internally reported as **Jasper** by Home Assistant), including HVAC mode, target temperature and hold/preset commands. The owner reports **firmware 6.0.1.50** from the physical thermostat; Home Assistant separately reports the internal model as `Jasper` and leaves `sw_version` blank. See the compatibility table for separately reported T6R and FlyCatcher hardware tests. See [VALIDATION.md](VALIDATION.md).
 
-**Quick links:** [Installation](#installation) · [Runtime and charts](docs/RUNTIME.md) · [Room sensors and priority](#wireless-room-sensors-and-room-priority) · [Schedule editor](#schedule-entities-and-editor) · [Validation](VALIDATION.md) · [Updating](#updating) · [Troubleshooting](#troubleshooting)
+**Quick links:** [Installation](#installation) · [Runtime and charts](docs/RUNTIME.md) · [Room sensors and priority](#wireless-room-sensors-and-room-priority) · [Schedule profiles and automations](#schedule-profiles-and-home-assistant-automations) · [Schedule editor](#schedule-entities-and-editor) · [Validation](VALIDATION.md) · [Updating](#updating) · [Troubleshooting](#troubleshooting)
+
+## What's new in v0.5.0
+
+This release brings the complete v0.4.2 and v0.5.0 beta development series into one stable-version package, based on the v0.5.0b8 implementation. Publication is gated on successful GitHub Actions validation of the exact main commit.
+
+- **T9 / compatible FlyCatcher fan control:** Auto, On and Circulate (`diffuse`) when advertised by the device. Identical commands are skipped; a different fan mode can change the thermostat hold. The T9 reporter confirmed fan synchronization with the official app and physical thermostat in v0.4.2b1 ([issue #16](https://github.com/Kosztyk/resideo_native/issues/16)). T10 and other FlyCatcher firmware variants have not been independently hardware-verified. Read the [fan hold table](docs/FAN_CONTROL.md).
+- **Grouped schedule days:** edit identical heating days or hot-water windows together, make individual exceptions, review affected days and preserve native temperature precision and known period settings. [Issue #17](https://github.com/Kosztyk/resideo_native/issues/17) · [Scheduler guide](docs/SCHEDULES.md#grouped-days).
+- **Named schedule profiles and automation actions:** store, edit, duplicate, rename, delete and apply separate routines per thermostat or hot-water zone. Profiles are kept locally; the observed cloud schedule determines the profile selector state.
+- **Reliability and data integrity:** target-bound schedule revisions, safer reads and authentication renewal, protection against overlapping writes, per-target profile locks, and bounded profile-match freshness. Missing or ambiguous room and temperature data are not guessed.
+- **Runtime recovery and diagnostics:** independent local Recorder reads, shared commit synchronization, reload-safe ownership of outstanding jobs, consistent historical reset protection, and sanitized diagnostics. The maintainer's beta 8 installation recovered all four cumulative totals with preserved reset timestamps; Recorder startup could still delay them for about 44 seconds after the cloud report arrived. This is a known limitation, not a promise of immediate recovery.
+
+[Release notes](RELEASE_NOTES_0.5.0.md) · [Profiles and automations](docs/PROFILES.md) · [Fan controls](docs/FAN_CONTROL.md) · [Validation](VALIDATION.md)
 
 ## What's new in v0.4.1
 
@@ -38,7 +50,7 @@ See the [v0.3.7 release notes](RELEASE_NOTES_0.3.7.md) and [validation evidence]
 ## What's new in v0.3.6
 
 - [Issue #13](https://github.com/Kosztyk/resideo_native/issues/13): native Jasper/T5/T6 fan modes via `climate.set_fan_mode`, using `auto`, `on` and `diffuse` (Circulate), limited to the modes explicitly advertised by the device.
-- The dedicated mobile fan endpoint sends only `mode`, without rewriting HVAC mode, setpoints, hold, schedule or fan speed. The issue #13 reporter confirmed on three Jasper heat/cool thermostats with Home Assistant 2026.11.0 that Permanent Hold, Heat mode and setpoints were preserved when changing fan modes in v0.3.6b1. Changes were confirmed in about 10–20 seconds without warnings.
+- On Jasper the dedicated mobile fan endpoint sends only `mode`, without rewriting HVAC mode, setpoints, hold, schedule or fan speed. The issue #13 reporter confirmed on three Jasper heat/cool thermostats with Home Assistant 2026.11.0 that Permanent Hold, Heat mode and setpoints were preserved when changing fan modes in v0.3.6b1. Changes were confirmed in about 10–20 seconds without warnings.
 - Cloud-reported `fanRunning` provides an optional read-only **Fan running** binary sensor and fan-only HVAC action when equipment is idle or configured HVAC is Off (with explicit positive fan telemetry). Missing status stays unknown; demand flags are not treated as motor activity.
 
 v0.3.6 is a [published production release](https://github.com/Kosztyk/resideo_native/releases/tag/v0.3.6). The beta reporter did not receive fan-running telemetry; the optional sensor was absent. Cooling operation, temporary hold, following schedule and the new Off-mode behavior have not been hardware-verified. See [release notes](RELEASE_NOTES_0.3.6.md) and [fan protocol and test plan](docs/FAN_CONTROL.md).
@@ -57,7 +69,7 @@ See the [v0.3.5 release notes](RELEASE_NOTES_0.3.5.md).
 | Honeywell Home Lyric T6 Pro (internally `Jasper`), firmware `6.0.1.50` | Maintainer reports successful physical operation of mode, setpoint and hold commands | 
 | Honeywell Home Lyric T6R `T6H700RW4011` (internally `Jasper`), firmware `6.0.1.50`, UK/EMEA | Requester confirms heating/DHW schedule reads, edits, deletion/restoration, DHW boost and real HVAC Off on HA OS 2026.10.4; see [testing evidence](docs/TESTING_2026-10-27.md) |
 | Other European Lyric T6 / T6R variants on the legacy Resideo Smart Home backend | Discovered/supported by code; device/firmware write behavior requires separate verification |
-| Honeywell Home T9/T10 family reported by the legacy cloud as `FlyCatcher` | Wireless Smart Room Sensor entities and room priority when reported by the cloud. One installation was tested in [issue #9](https://github.com/Kosztyk/resideo_native/issues/9). See [model scope](docs/ROOM_SENSORS.md#supported-devices). |
+| Honeywell Home T9/T10 family reported by the legacy cloud as `FlyCatcher` | Wireless Smart Room Sensor entities and room priority when reported by the cloud. Room support was tested in [issue #9](https://github.com/Kosztyk/resideo_native/issues/9). T9 fan control was confirmed in [issue #16](https://github.com/Kosztyk/resideo_native/issues/16) on v0.4.2b1; T10 fan writes remain unverified. See [model scope](docs/ROOM_SENSORS.md#supported-devices) and [fan behavior](docs/FAN_CONTROL.md). |
 | Other thermostats using the same legacy API | May work; not individually verified |
 | First Alert / Auth0 / Titan-only accounts or devices | Not supported |
 | Total Connect Comfort or Total Connect security systems | Not supported |
@@ -68,7 +80,7 @@ The integration is based on the protocol used by Resideo Smart Home Android **6.
 
 - One `climate` entity per supported thermostat.
 - [Cloud runtime reports and daily charts](docs/RUNTIME.md) for eligible thermostats, with German sensor names available.
-- Jasper fan controls (`auto`, `on`, `diffuse`) when the device advertises those modes; optional read-only fan-running status on devices that report it.
+- Jasper and compatible FlyCatcher fan controls (`auto`, `on`, `diffuse`) when the device advertises those modes; optional read-only fan-running status on devices that report it.
 - Jasper/T6R domestic hot water: reported on/off state, follow schedule, always on/off, and 30/60/90-minute boost controls when a nested `dhwZone` is present.
 - Bounded follow-up reads after hot-water commands, stopping when a fresh cloud response confirms the requested mode.
 - Current temperature, target temperature, and device-reported temperature limits.
@@ -163,6 +175,7 @@ Open **Settings → Devices & services → Resideo Native → your thermostat**.
 | **Switch to Geofencing** (`switch`) | Right/On opens Geofencing setup; left/Off opens timed setup |
 | **Add scheduler to sidebar** (`switch`) | Optional shared shortcut, Off by default; saved per account |
 | **Schedule editor** (`sensor`) | Opens the full schedule page for this thermostat |
+| **Heating schedule profile** or **Hot water schedule profile** (`select`) | Appears after the first saved profile for the target. Choosing a saved name immediately applies the routine. See the [profile guide](docs/PROFILES.md). |
 
 The picker reads the Resideo entities in the Home Assistant registry. An account-scoped link limits discovery to that config entry. Eligible heating devices and hot-water zones open their own schedules. A recognized read-only heating schedule shows its reported periods.
 
@@ -189,6 +202,55 @@ The requester verified heating/DHW schedule actions on 0.3.1 and the maintainer
 reports successful Geofencing use. The requester's visual-editor/popup and
 Geofencing/sleep paths were not tested; specific live sleep acceptance remains
 unconfirmed. See [the evidence matrix](docs/TESTING_2026-10-27.md).
+
+## Schedule profiles and Home Assistant automations
+
+### Create and manage schedule profiles
+
+Open **Resideo schedules** from the sidebar (enable the optional shortcut if needed), or open the thermostat's **Schedule editor** entity. Select a supported thermostat or hot-water zone. Save the original routine using **Save as profile** before making changes.
+
+| Example profile | Intended use |
+| --- | --- |
+| Normal | Your usual schedule and a known return point |
+| Cold weather | A different routine for low outdoor temperatures |
+| Mild weather | A different routine for warmer conditions |
+| Holiday | A separately saved absence routine |
+| Weekend | An alternative compatible weekly routine |
+
+Use **Duplicate**, **Edit**, **Rename** and **Delete** to manage local copies. Saving or editing a profile does not program the thermostat. Select **Review & apply** in the scheduler to review a proposed cloud change before confirming. The **Heating schedule profile** or **Hot water schedule profile** select entity appears after saving the first profile for its target; selecting a name there applies the routine immediately.
+
+The selector reports a matching profile name, **Custom** for an unmatched routine, or **Unknown** if the match cannot be verified. An observation older than 180 seconds is not treated as a confirmed match. A match describes the stored routine, not whether a manual hold or pause is active.
+
+### Apply a profile using the visual automation editor
+
+1. Save the named profiles in the scheduler first.
+2. Go to **Settings → Automations & scenes**, create an automation and select a trigger (time, outdoor temperature, presence or a helper).
+3. Add the **Apply schedule profile** action under Resideo Native. Target exactly one Resideo climate or water heater entity and enter the saved profile name.
+4. Save the automation. Test the action on a suitable routine before relying on unattended changes. Use separate actions for multiple devices.
+
+The equivalent action in YAML is:
+
+```yaml
+action: resideo_native.apply_schedule_profile
+target:
+  entity_id: climate.hall_thermostat
+data:
+  profile: Cold weather
+```
+
+Replace the example entity ID with your actual thermostat. The action fetches the latest cloud routine, validates the profile and target, skips an identical write, applies a compatible routine and verifies the result. It does not silently convert between Timed and Geofencing. Applying a profile can replace the **whole active routine**, including stored fan or room settings. Check the official app before retrying an unconfirmed write.
+
+### Example: weather-based profile switching
+
+| Outdoor temperature trigger (°C) | Duration | Apply profile |
+| --- | --- | --- |
+| Below 2°C | 30 continuous minutes | Cold weather |
+| Above 7°C | 30 continuous minutes | Mild weather |
+| 2–7°C inclusive | — | Keep current routine |
+
+Use a gap between thresholds and a duration to avoid repeated changes. These are illustrative thresholds, not a heating recommendation. Add a holiday or manual-override condition if needed. Numeric-state triggers fire on entering a range; they do not automatically apply a profile when an automation is enabled inside that range. See the [complete YAML and visual editor example](docs/PROFILES.md#weather-example-in-the-visual-editor), including restart behavior and a hot-water action example.
+
+**Keep your configuration entry:** profiles are stored locally in Home Assistant and survive ordinary reloads and upgrades. Removing the integration entry deletes them. Include the Home Assistant configuration and storage in backups. A portable timed schedule JSON backup is not a backup of the entire profile collection.
 
 ## Domestic hot water (Jasper / T6R)
 
@@ -485,7 +547,7 @@ Keep the existing account and entities. After restarting, hard-refresh the dashb
 | Paired wireless room sensors are missing | Confirm the thermostat uses the FlyCatcher family on the legacy account and the sensor is visible in the Resideo app. Check [entity availability and reporting](docs/ROOM_SENSORS.md#troubleshooting). |
 | Room Priority returns to the scheduled rooms | Check the active hold and the selected rooms in the Resideo app. See [room priority readback](docs/ROOM_SENSORS.md#troubleshooting). |
 | Thermostat is unavailable | Check the device in the official app, its connection, and Resideo service availability. |
-| Requests are rate limited | Wait for the server's retry period rather than repeatedly attempting sign-in. |
+| Requests are rate limited | Wait for the server's retry period. Reloading an existing account preserves API and authentication deadlines. |
 | A command times out | Check the thermostat or official app before repeating it; a timed-out write may already have reached the device. |
 
 For an issue report, include the integration version, Home Assistant version, thermostat model, country code, and the error text. Use **Download diagnostics** from the integration's menu when available. The diagnostic report deliberately omits account details, tokens, device/location names, addresses, MAC addresses, and device IDs.
@@ -493,7 +555,7 @@ For an issue report, include the integration version, Home Assistant version, th
 ## Current limitations
 
 - Cloud polling; SignalR push updates are not implemented.
-- No vacation creation, phone geofence setup, hot-water temperature controls, fan speed controls, fan `FollowSchedule` writes, or installer settings. Fan mode writes are limited to explicitly identified Jasper devices with reported capabilities; other model families have no fan-mode writes.
+- No vacation creation, phone geofence setup, hot-water temperature controls, fan speed controls, fan `FollowSchedule` writes, or installer settings. Fan mode writes are limited to explicitly identified Jasper and compatible FlyCatcher devices with reported capabilities; other model families have no fan-mode writes.
 - No automatic browser callback helper or extension is included in the current release.
 - Check the [validation evidence](VALIDATION.md) for the firmware and hardware configurations covered by device testing.
 - Resideo service or authentication changes can require integration updates.

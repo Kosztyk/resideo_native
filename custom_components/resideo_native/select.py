@@ -1,4 +1,4 @@
-"""Explicit room-priority controls for FlyCatcher/T9/T10 thermostats."""
+"""Room priority and per-target schedule profile controls."""
 
 from __future__ import annotations
 
@@ -32,6 +32,7 @@ async def async_setup_entry(
 ) -> None:
     coordinator: ResideoCoordinator = entry.runtime_data
     seen: set[str] = set()
+    profile_targets: set[tuple[str, bool]] = set()
 
     @callback
     def add_selectors() -> None:
@@ -40,6 +41,15 @@ async def async_setup_entry(
             if device.supports_rooms and device.room_priority and device_id not in seen:
                 seen.add(device_id)
                 added.append(ResideoRoomPriority(coordinator, device_id))
+            if coordinator.profiles is None:
+                continue
+            for hot_water in (False, True):
+                key = (device_id, hot_water)
+                if key in profile_targets or (hot_water and not device.hot_water):
+                    continue
+                if coordinator.profiles.options(*key):
+                    profile_targets.add(key)
+                    added.append(ResideoScheduleProfile(coordinator, *key))
         if added:
             async_add_entities(added)
 
@@ -99,14 +109,16 @@ class ResideoRoomPriority(CoordinatorEntity[ResideoCoordinator], SelectEntity):
 
     @property
     def options(self) -> list[str]:
-        choices = list(self._choices())
+        available = self._choices()
+        choices = list(available)
         priority = self.device.room_priority if self.device else None
         if priority and priority.priority_type == "WholeHouse":
             choices.append(self._APP_WHOLE_HOUSE)
-        if priority and priority.priority_type == "PickARoom":
-            if not any(mode == "PickARoom" and set(ids) == set(priority.selected_rooms)
-                       for mode, ids in self._choices().values()):
-                choices.append("Multiple rooms (use Resideo app to edit)")
+        if priority and priority.priority_type == "PickARoom" and not any(
+            mode == "PickARoom" and set(ids) == set(priority.selected_rooms)
+            for mode, ids in available.values()
+        ):
+            choices.append("Multiple rooms (use Resideo app to edit)")
         return choices
 
     @property
@@ -178,3 +190,49 @@ class ResideoRoomPriority(CoordinatorEntity[ResideoCoordinator], SelectEntity):
                 if rid in priority.selected_rooms
             ],
         } if priority else {}
+
+
+class ResideoScheduleProfile(CoordinatorEntity[ResideoCoordinator], SelectEntity):
+    """Report cloud matches and apply saved profiles through the verified path."""
+
+    _attr_has_entity_name = True
+    _attr_icon = "mdi:calendar-clock"
+
+    def __init__(self, coordinator, device_id: str, hot_water: bool) -> None:
+        super().__init__(coordinator)
+        self._target = (device_id, hot_water)
+        kind = "hot_water" if hot_water else "heating"
+        self._attr_translation_key = f"{kind}_schedule_profile"
+        self._attr_unique_id = f"{device_id}_{kind}_schedule_profile"
+        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, device_id)})
+
+    @property
+    def available(self) -> bool:
+        device_id, hot_water = self._target
+        device = (self.coordinator.data or {}).get(device_id)
+        target = device.hot_water if hot_water and device else device
+        return bool(
+            super().available
+            and target
+            and target.online
+            and self.coordinator.profiles.options(*self._target)
+        )
+
+    @property
+    def current_option(self) -> str | None:
+        return self.coordinator.profiles.current(*self._target)
+
+    @property
+    def options(self) -> list[str]:
+        names = self.coordinator.profiles.options(*self._target)
+        return [*names, "Custom"] if self.current_option == "Custom" else list(names)
+
+    async def async_select_option(self, option: str) -> None:
+        if not self.available:
+            raise HomeAssistantError("Schedule profiles are unavailable for this device")
+        if option == "Custom" and self.current_option == "Custom":
+            return
+        if option not in self.coordinator.profiles.options(*self._target):
+            raise HomeAssistantError("Choose a saved schedule profile")
+        # Even the displayed match can be stale after a change in the app.
+        await self.coordinator.profiles.apply(*self._target, option)

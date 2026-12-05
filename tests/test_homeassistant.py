@@ -719,6 +719,74 @@ async def _call_fan(hass, entity_id, mode):
     )
 
 
+async def test_flycatcher_fan_controls_follow_cloud_capabilities_per_thermostat(
+    hass, entry, client,
+):
+    from homeassistant.components.climate import ClimateEntityFeature
+    from homeassistant.helpers import entity_registry as er
+
+    coordinator = entry.runtime_data
+    jasper = thermostat_state(hass)
+    payload = locations()
+    raw = payload[0]["devices"][1]
+    raw.update(
+        deviceID="T9-test", name="T9", deviceType="FlyCatcher", deviceModel="FlyCatcher",
+        scheduleStatus="Resume", scheduleType={"scheduleType": "Timed"},
+        settings={"fan": {
+            "allowedModes": ["On", "Auto", "Circulate"],
+            "changeableValues": {"mode": "Auto"},
+        }},
+    )
+    raw["thermostat"]["changeableValues"]["thermostatSetpointStatus"] = "PermanentHold"
+    client.devices.update(parse_locations(payload))
+    coordinator.async_set_updated_data(client.devices)
+    await hass.async_block_till_done()
+    entity_id = er.async_get(hass).async_get_entity_id("climate", "resideo_native", "T9-test")
+    state = hass.states.get(entity_id)
+    assert state.attributes["supported_features"] & ClimateEntityFeature.FAN_MODE
+    assert state.attributes["fan_modes"] == ["on", "auto", "diffuse"]
+    assert state.attributes["fan_mode"] == "auto"
+    assert not hass.states.get(jasper.entity_id).attributes["supported_features"] & ClimateEntityFeature.FAN_MODE
+    diagnostics = await async_get_config_entry_diagnostics(hass, entry)
+    t9 = next(t for t in diagnostics["thermostats"] if t["model"] == "FlyCatcher")
+    assert t9["fan"]["control_supported"] is True
+
+    fan = client.devices["T9-test"].fan_settings
+
+    def refresh():
+        fan["changeableValues"]["mode"] = "Circulate"
+        return client.devices
+
+    client.update.side_effect = refresh
+    await _call_fan(hass, entity_id, "diffuse")
+    await hass.async_block_till_done()
+    client.set_fan_mode.assert_awaited_once_with("T9-test", "Circulate")
+    assert hass.states.get(entity_id).attributes["fan_mode"] == "diffuse"
+    assert hass.states.get(entity_id).attributes["preset_mode"] == "permanent_hold"
+
+    # An unknown Off token must never become On or switch off HVAC.
+    fan["allowedModes"] = ["Auto", "Off", "FollowSchedule"]
+    fan["changeableValues"]["mode"] = "Off"
+    coordinator.async_set_updated_data(client.devices)
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).attributes["fan_modes"] == ["auto"]
+    assert hass.states.get(entity_id).attributes.get("fan_mode") is None
+    diagnostics = await async_get_config_entry_diagnostics(hass, entry)
+    t9 = next(t for t in diagnostics["thermostats"] if t["model"] == "FlyCatcher")
+    assert t9["fan"]["mode"] == "Off"
+    assert t9["fan"]["allowed_modes"] == ["Auto"]
+    for mode in ("off", "on"):
+        with pytest.raises(HomeAssistantError):
+            await _call_fan(hass, entity_id, mode)
+    client.set_fan_mode.assert_awaited_once()
+    client.set_mode.assert_not_awaited()
+
+    fan.pop("allowedModes")
+    coordinator.async_set_updated_data(client.devices)
+    await hass.async_block_till_done()
+    assert not hass.states.get(entity_id).attributes["supported_features"] & ClimateEntityFeature.FAN_MODE
+
+
 async def test_fan_delayed_readback_confirms_without_repeating_write(hass, entry, client):
     await _enable_fan(hass, entry, client)
     device = client.devices["T6-test"]

@@ -1,10 +1,10 @@
 """Native heating schedule On/Off switches, independent of thermostat holds."""
 
-from datetime import timedelta
 import logging
+from datetime import timedelta
 
-from homeassistant.components.switch import SwitchEntity
 from homeassistant.components import persistent_notification
+from homeassistant.components.switch import SwitchEntity
 from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import DeviceInfo
@@ -66,7 +66,8 @@ class ResideoScheduleSwitch(CoordinatorEntity, SwitchEntity):
 
     @property
     def available(self):
-        return bool(super().available and self.device and self.device.online)
+        device = self.device
+        return bool(super().available and device and device.online and supports_schedule(device))
 
     @property
     def is_on(self):
@@ -77,19 +78,36 @@ class ResideoScheduleSwitch(CoordinatorEntity, SwitchEntity):
         return {"last_command_verification": self._verification}
 
     async def _set_enabled(self, enabled):
+        c = self.coordinator
+        key = self.device_id, False
+        async with c.schedule_locks[key]:
+            c.ensure_active()
+            try:
+                await self._set_enabled_locked(enabled)
+            except BaseException:
+                if c.profiles is not None and c.active:
+                    c.profiles.observe(*key, {})
+                raise
+
+    async def _set_enabled_locked(self, enabled):
         client = self.coordinator.client
         try:
             baseline = await client.get_schedule(self.device_id)
+            self.coordinator.ensure_active()
             if not baseline.get("revision") or baseline.get("write_supported") is False:
                 raise HomeAssistantError("Load a supported heating routine before changing its schedule switch")
             result = await client.set_schedule_enabled(self.device_id, enabled, baseline["revision"])
+            self.coordinator.ensure_active()
+            if self.coordinator.profiles is not None:
+                self.coordinator.profiles.observe(self.device_id, False, result)
             self._verification = result.get("verification_status")
             await self.coordinator.async_request_refresh()
+            self.coordinator.ensure_active()
             self.async_write_ha_state()
             if result.get("status") == "readback_unconfirmed":
                 raise HomeAssistantError(result["message"])
         except AuthenticationError as err:
-            self.coordinator.config_entry.async_start_reauth(self.hass)
+            self.coordinator.request_reauth()
             raise HomeAssistantError("Sign in to Resideo again") from err
         except ResideoError as err:
             raise HomeAssistantError(str(err)) from err
@@ -170,7 +188,10 @@ class ResideoGeofencingSwitch(CoordinatorEntity, SwitchEntity):
     @property
     def available(self):
         device = (self.coordinator.data or {}).get(self.device_id)
-        return bool(super().available and device and device.online and self.is_on is not None)
+        return bool(
+            super().available and device and device.online
+            and supports_schedule(device) and self.is_on is not None
+        )
 
     @property
     def extra_state_attributes(self):
@@ -181,14 +202,17 @@ class ResideoGeofencingSwitch(CoordinatorEntity, SwitchEntity):
         }
 
     async def async_update(self):
-        try:
-            result = await self.coordinator.client.get_schedule(self.device_id)
-            self.coordinator.async_note_schedule(self.device_id, result)
-        except ResideoError as err:
-            # HA skips registration entirely if update_before_add raises.
-            # Keep an unavailable switch so the next normal poll can recover.
-            self.coordinator.async_note_schedule(self.device_id, {})
-            _LOGGER.debug("Geofencing schedule read unavailable (%s)", type(err).__name__)
+        c = self.coordinator
+        async with c.schedule_locks[self.device_id, False]:
+            try:
+                result = await c.client.get_schedule(self.device_id)
+            except ResideoError as err:
+                # Keep an unavailable switch so the next normal poll can recover.
+                result = {}
+                _LOGGER.debug("Geofencing schedule read unavailable (%s)", type(err).__name__)
+            c.async_note_schedule(self.device_id, result)
+            if c.profiles is not None and c.active:
+                c.profiles.observe(self.device_id, False, result)
 
     async def _request_setup(self, mode):
         # An automation has no browser in which to collect temperatures/periods.

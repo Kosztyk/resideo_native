@@ -40,6 +40,53 @@
       "runtime_latest_report": {
         "name": "Datum des letzten Laufzeitberichts"
       }
+    },
+    "select": {
+      "heating_schedule_profile": {
+        "name": "Heizprofil"
+      },
+      "hot_water_schedule_profile": {
+        "name": "Warmwasserprofil"
+      }
+    }
+  },
+  "services": {
+    "apply_schedule_profile": {
+      "name": "Zeitplanprofil anwenden",
+      "description": "Wähle genau eine Thermostat- oder Warmwasser-Entität. Die Integration prüft den Cloud-Zeitplan, überspringt identische Pläne und überprüft Änderungen. Der Zeitplantyp bleibt erhalten.",
+      "fields": {
+        "profile": {
+          "name": "Profilname",
+          "description": "Gib den Namen ein, den du für diese Entität im Resideo-Zeitplaner gespeichert hast."
+        }
+      }
+    },
+    "manage_schedule_profile": {
+      "name": "Zeitplanprofil verwalten",
+      "description": "Verwaltet ein Profil für eine Thermostat- oder Warmwasser-Entität. Der Zeitplaner übermittelt die erforderlichen Versionen automatisch. Verwende für Automatisierungen „Zeitplanprofil anwenden“.",
+      "fields": {
+        "operation": {
+          "name": "Vorgang"
+        },
+        "profile": {
+          "name": "Profilname"
+        },
+        "new_name": {
+          "name": "Neuer Name"
+        },
+        "version": {
+          "name": "Profilversion"
+        },
+        "expected_revision": {
+          "name": "Aktuelle Zeitplanversion"
+        },
+        "days": {
+          "name": "Bearbeitete Tage"
+        },
+        "geofence": {
+          "name": "Geofencing-Einstellungen"
+        }
+      }
     }
   }
 }

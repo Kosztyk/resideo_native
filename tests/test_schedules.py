@@ -61,7 +61,7 @@ async def test_get_heating(client, raw):
     client._request.return_value = raw
     result = await client.get_schedule("T6R-parent")
     assert result["days"]["Monday"][0]["temperature"] == 19
-    assert result["revision"] == revision(raw)
+    assert result["revision"] == revision(raw, client.devices["T6R-parent"])
     path = client._request.call_args.args[1]
     assert path.endswith("/devices/T6R-parent/Schedule") and path.startswith("api/v4/")
     assert client._request.call_args.args[0] == "GET"
@@ -78,7 +78,7 @@ async def test_edit_preserves_other_days_and_targets_one_zone(client, raw):
     merged = merge_days(raw, changes, d, False)
     saved = {**raw, "timedSchedule": {"days": merged}}
     client._request.side_effect = [raw, None, saved]
-    result = await client.set_schedule(d.device_id, changes, revision(raw))
+    result = await client.set_schedule(d.device_id, changes, revision(raw, d))
     method, path, body = client._request.call_args_list[1].args
     assert (
         method == "PUT"
@@ -125,7 +125,7 @@ async def test_stale_revision_sends_no_write(client, raw):
 async def test_invalid_edits_do_not_write(client, raw, changes):
     client._request.return_value = raw
     with pytest.raises(CommandError):
-        await client.set_schedule("T6R-parent", changes, revision(raw))
+        await client.set_schedule("T6R-parent", changes, revision(raw, client.devices["T6R-parent"]))
     assert client._request.await_count == 1
 
 
@@ -154,7 +154,7 @@ async def test_hot_water_parent_route_body_and_readback(client):
     }
     client._request.side_effect = [raw, None, saved]
     result = await client.set_schedule(
-        "T6R-parent", changes, revision(raw), hot_water=True
+        "T6R-parent", changes, revision(raw, client.devices["T6R-parent"], hot_water=True), hot_water=True
     )
     method, path, body = client._request.call_args_list[1].args
     assert method == "PUT" and path.endswith("/devices/T6R-parent/dhw/schedule")
@@ -169,7 +169,7 @@ async def test_create_from_none_requires_week(client):
         await client.set_schedule(
             "T6R-parent",
             {"Monday": [{"time": "08:00", "temperature": 20}]},
-            revision(raw),
+            revision(raw, client.devices["T6R-parent"]),
         )
     changes = {d: [{"time": "08:00", "temperature": 20}] for d in DAYS}
     saved = {
@@ -180,7 +180,7 @@ async def test_create_from_none_requires_week(client):
         },
     }
     client._request.side_effect = [raw, None, saved]
-    result = await client.set_schedule("T6R-parent", changes, revision(raw))
+    result = await client.set_schedule("T6R-parent", changes, revision(raw, client.devices["T6R-parent"]))
     assert len(result["days"]) == 7
 
 
@@ -188,7 +188,7 @@ async def test_does_not_overwrite_geofence(client, raw):
     raw["scheduleType"] = "Geofence"
     client._request.return_value = raw
     with pytest.raises(CommandError, match="Geofence"):
-        await client.set_schedule("T6R-parent", {}, revision(raw))
+        await client.set_schedule("T6R-parent", {}, revision(raw, client.devices["T6R-parent"]))
     assert client._request.await_count == 1
 
 
@@ -198,14 +198,14 @@ async def test_write_timeout_is_not_replayed(client, raw):
         await client.set_schedule(
             "T6R-parent",
             {"Monday": [{"time": "08:00", "temperature": 20}]},
-            revision(raw),
+            revision(raw, client.devices["T6R-parent"]),
         )
     assert client._request.await_count == 2
 
 
 async def test_readback_mismatch_is_not_success(client, raw):
     client._request.side_effect = [raw, None, *[raw for _ in range(5)]]
-    result = await client.set_schedule("T6R-parent", {"Monday": [{"time": "08:00", "temperature": 20}]}, revision(raw))
+    result = await client.set_schedule("T6R-parent", {"Monday": [{"time": "08:00", "temperature": 20}]}, revision(raw, client.devices["T6R-parent"]))
     assert result["status"] == "readback_unconfirmed"
     assert result["mismatched_days"] == ["Monday"]
     assert result["days"]["Monday"][0]["time"] == "06:30:00"
@@ -214,7 +214,7 @@ async def test_readback_mismatch_is_not_success(client, raw):
 
 async def test_readback_failure_reports_accepted_write(client, raw):
     client._request.side_effect = [raw, None, *[CannotConnect("read failed") for _ in range(5)]]
-    result = await client.set_schedule("T6R-parent", {"Monday": [{"time": "08:00", "temperature": 20}]}, revision(raw))
+    result = await client.set_schedule("T6R-parent", {"Monday": [{"time": "08:00", "temperature": 20}]}, revision(raw, client.devices["T6R-parent"]))
     assert result["status"] == "readback_unconfirmed"
     assert result["write_accepted"] is True
     assert "read failed" in result["readback_error"]
@@ -242,7 +242,7 @@ async def test_hot_water_create_full_week(client):
     }
     client._request.side_effect = [raw, None, saved]
     result = await client.set_schedule(
-        "T6R-parent", changes, revision(raw), hot_water=True
+        "T6R-parent", changes, revision(raw, client.devices["T6R-parent"], hot_water=True), hot_water=True
     )
     assert len(result["days"]) == 7
 
@@ -319,7 +319,7 @@ async def test_emea_write_omits_read_only_period_fields_on_all_days(client, raw)
         return result
     client._request.side_effect = request
     changes = {'Monday': [{'time': '06:30', 'temperature': 19.5}, {'time': '22:30', 'temperature': 16}]}
-    result = await client.set_schedule('T6R-parent', changes, revision(raw))
+    result = await client.set_schedule('T6R-parent', changes, revision(raw, client.devices['T6R-parent']))
     assert result['days']['Monday'][0]['temperature'] == 19.5
     assert raw == original
     assert calls[1][2]['deviceIDs'] == ['T6R-parent']

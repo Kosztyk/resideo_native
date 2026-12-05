@@ -1,43 +1,112 @@
-"""Bounded, redacted server validation details for schedule failures only."""
+"""Report only locally defined hints from untrusted schedule validation errors."""
+
 import json
 import re
 
+_MESSAGE_KEYS = {
+    "message",
+    "code",
+    "errorcode",
+    "errordescription",
+    "title",
+    "detail",
+    "details",
+    "errors",
+    "modelstate",
+    "error",
+    "validationerrors",
+}
+_MAP_KEYS = {"errors", "modelstate", "validationerrors"}
+_FIELDS = (
+    "scheduleSubType",
+    "scheduleType",
+    "periodType",
+    "startTime",
+    "endTime",
+    "heatSetPoint",
+    "coolSetPoint",
+    "fanSwitch",
+    "selectedRooms",
+    "priority",
+    "dhwState",
+    "timedSchedule",
+    "geoFenceSchedule",
+    "periods",
+    "days",
+)
+_FIELD_NAMES = {name.lower(): name for name in _FIELDS}
+_FIELD = re.compile(r"\b(" + "|".join(_FIELDS) + r")\b", re.IGNORECASE | re.ASCII)
+_REASONS = (
+    ("is required", re.compile(r"\b(?:missing|required|must be provided)\b")),
+    ("is unsupported", re.compile(r"\b(?:unsupported|not supported|not allowed)\b")),
+    (
+        "is out of range",
+        re.compile(r"\b(?:out of range|minimum|maximum|must be between)\b"),
+    ),
+    ("is duplicated", re.compile(r"\b(?:duplicate|duplicated)\b")),
+    (
+        "conflicts with another setting",
+        re.compile(r"\b(?:conflict|conflicting|overlap|overlapping)\b"),
+    ),
+    ("invalid", re.compile(r"\b(?:invalid|incorrect|malformed|not valid)\b")),
+)
+
+
+def _field_hint(value: str) -> str:
+    # The final recognized field is the most specific in a model path such
+    # as request.days[0].periods[1].startTime.
+    matches = _FIELD.findall(value[:600])
+    return _FIELD_NAMES[matches[-1].lower()] if matches else ""
+
 
 def schedule_validation_detail(text, secrets=()):
+    """Return fixed labels only, even for errors embedded in free-form messages.
+
+    Keep the optional secrets argument for compatibility. No caller needs to
+    enumerate private values, which can also include previously unseen names.
+    """
     try:
-        payload = json.loads(text)
-    except (ValueError, TypeError):
-        return 'No JSON validation detail returned'
+        payload = json.loads(text[:16384])
+    except (ValueError, TypeError, RecursionError):
+        return "No JSON validation detail returned"
     if not isinstance(payload, dict):
-        return 'No structured validation detail returned'
-    allowed = {'message', 'code', 'errorcode', 'error_description', 'title', 'detail',
-               'errors', 'modelstate', 'error'}
-    parts = []
-    def collect(value, depth=0):
-        if depth > 3 or len(parts) >= 8:
+        return "No structured validation detail returned"
+
+    hints: list[str] = []
+
+    def collect(value, field="", depth=0, validation_map=False):
+        if depth > 5 or len(hints) >= 8:
             return
-        if isinstance(value, str):
-            parts.append(value[:600])
-        elif isinstance(value, (int, float)):
-            parts.append(str(value))
-        elif isinstance(value, list):
+        if isinstance(value, list):
             for child in value[:8]:
-                collect(child, depth + 1)
+                collect(child, field, depth + 1, validation_map)
         elif isinstance(value, dict):
             for key, child in list(value.items())[:16]:
-                # Validation-map keys may contain submitted identifiers. Keep
-                # message values only; exclude stack traces and arbitrary fields.
-                if str(key).casefold() not in {'stacktrace', 'exception', 'trace', 'innerexception'}:
-                    collect(child, depth + 1)
-    for key, value in payload.items():
-        if str(key).casefold() in allowed:
-            collect(value)
-    detail = '; '.join(parts) or 'No recognized validation message returned'
-    for secret in sorted({str(s) for s in secrets if s is not None and len(str(s)) >= 3}, key=len, reverse=True):
-        detail = detail.replace(secret, '[redacted]')
-    detail = re.sub(r'(?i)Bearer\s+\S+', 'Bearer [redacted]', detail)
-    detail = re.sub(r'https?://\S+', '[redacted URL]', detail)
-    detail = re.sub(r'[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}', '[redacted email]', detail)
-    detail = re.sub(r'\b[A-Za-z0-9_-]{32,}(?:\.[A-Za-z0-9_-]+)*\b', '[redacted identifier]', detail)
-    detail = re.sub(r'\b[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\b', '[redacted identifier]', detail)
-    return detail[:1200].replace('\n', ' ').replace('\r', ' ')
+                label = key.casefold().replace("_", "").replace("-", "")
+                child_field = _field_hint(key)
+                if (
+                    label not in _MESSAGE_KEYS
+                    and not child_field
+                    and not validation_map
+                ):
+                    continue
+                collect(child, child_field or field, depth + 1, label in _MAP_KEYS)
+        elif isinstance(value, str):
+            message = value[:600].lower().replace("_", " ")
+            field = _field_hint(message) or field
+            reason = next(
+                (name for name, pattern in _REASONS if pattern.search(message)), ""
+            )
+            if reason == "invalid":
+                hint = f"Invalid {field or 'schedule value'}"
+            elif reason:
+                hint = f"{field or 'Schedule value'} {reason}"
+            elif field:
+                hint = f"Check {field}"
+            else:
+                return
+            if hint not in hints:
+                hints.append(hint)
+
+    collect(payload)
+    return "; ".join(hints) or "No recognized validation message returned"

@@ -37,7 +37,7 @@ async def test_emea_writer_preserves_native_periods_but_omits_na_fields(client, 
 
     client._request.side_effect = request
     result = await client.set_schedule(
-        "T6R-parent", {"Monday": [{"time": "08:00", "temperature": 20}]}, revision(raw)
+        "T6R-parent", {"Monday": [{"time": "08:00", "temperature": 20}]}, revision(raw, client.devices["T6R-parent"])
     )
     assert len(sent["timedSchedule"]["days"][1]["periods"]) == 2
     assert len(result["days"]["Tuesday"]) == 2
@@ -61,7 +61,7 @@ async def test_untouched_empty_day_preserved_without_inventing_periods(client, r
 
     client._request.side_effect = request
     result = await client.set_schedule(
-        "T6R-parent", {"Monday": [{"time": "08:00", "temperature": 20}]}, revision(raw)
+        "T6R-parent", {"Monday": [{"time": "08:00", "temperature": 20}]}, revision(raw, client.devices["T6R-parent"])
     )
     assert result["days"]["Tuesday"] == []
     assert raw == before
@@ -84,7 +84,7 @@ async def test_clearing_last_period_preserves_empty_and_active_other_days(client
     saved = deepcopy(raw)
     saved["timedSchedule"]["days"][0]["periods"] = []
     client._request.side_effect = [raw, None, saved]
-    result = await client.set_schedule("T6R-parent", {"Monday": []}, revision(raw), hot_water=hot)
+    result = await client.set_schedule("T6R-parent", {"Monday": []}, revision(raw, client.devices["T6R-parent"], hot_water=hot), hot_water=hot)
     method, path, body = client._request.call_args_list[1].args
     assert method == "PUT"
     assert path.endswith("/devices/T6R-parent/dhw/schedule" if hot else "/ThermostatSchedule")
@@ -109,7 +109,7 @@ async def test_deleting_one_period_preserves_remaining_heating_entries(client, r
     saved = deepcopy(raw)
     saved["timedSchedule"]["days"][0]["periods"] = raw["timedSchedule"]["days"][0]["periods"][1:]
     client._request.side_effect = [raw, None, saved]
-    result = await client.set_schedule("T6R-parent", {"Monday": [{"time": "22:30", "temperature": 16}]}, revision(raw))
+    result = await client.set_schedule("T6R-parent", {"Monday": [{"time": "22:30", "temperature": 16}]}, revision(raw, client.devices["T6R-parent"]))
     sent = client._request.call_args_list[1].args[2]
     assert sent["timedSchedule"]["days"][0]["periods"] == [{"startTime": "22:30:00", "heatSetPoint": 60.8, "coolSetPoint": 0}]
     assert result["days"]["Monday"] == [{"time": "22:30:00", "temperature": 16}]
@@ -117,7 +117,7 @@ async def test_deleting_one_period_preserves_remaining_heating_entries(client, r
 
 async def test_failed_deletion_readback_never_reports_success_or_replays_write(client, raw):
     client._request.side_effect = [raw, None, *[raw for _ in range(5)]]
-    result = await client.set_schedule("T6R-parent", {"Monday": []}, revision(raw))
+    result = await client.set_schedule("T6R-parent", {"Monday": []}, revision(raw, client.devices["T6R-parent"]))
     assert result["status"] == "readback_unconfirmed"
     assert result["requested_days"]["Monday"] == []
     assert client._request.await_count == 7
@@ -148,7 +148,7 @@ async def test_existing_empty_timed_week_requires_both_day_groups(client, includ
     assert present(source, client.devices["T6R-parent"], False)["requires_full_week"] is False
     client._request.side_effect = [source, None, saved]
     result = await client.set_schedule(
-        "T6R-parent", {"Monday": [{"time": "08:00", "temperature": 20}], "Saturday": [{"time": "09:00", "temperature": 19}]}, revision(source)
+        "T6R-parent", {"Monday": [{"time": "08:00", "temperature": 20}], "Saturday": [{"time": "09:00", "temperature": 19}]}, revision(source, client.devices["T6R-parent"])
     )
     assert result["days"]["Monday"] == [{"time": "08:00:00", "temperature": 20}]
     assert result["requires_full_week"] is False
@@ -161,7 +161,7 @@ async def test_cannot_delete_the_last_active_day_in_either_group(client, raw, de
         day["periods"] = day["periods"][:1] if day["day"] in ("Monday", "Saturday") else []
     client._request.return_value = raw
     with pytest.raises(CommandError, match="weekday.*weekend.*no write was sent"):
-        await client.set_schedule("T6R-parent", {deleted: []}, revision(raw))
+        await client.set_schedule("T6R-parent", {deleted: []}, revision(raw, client.devices["T6R-parent"]))
     assert client._request.await_count == 1
 
 
@@ -170,7 +170,7 @@ async def test_first_creation_still_requires_nonempty_days(client, hot):
     source = {"timedSchedule": None} if hot else {"scheduleType": "None"}
     client._request.return_value = source
     with pytest.raises(CommandError, match="On/Off window.*no write was sent" if hot else "weekday.*weekend.*no write was sent"):
-        await client.set_schedule("T6R-parent", {d: [] for d in DAYS}, revision(source), hot_water=hot)
+        await client.set_schedule("T6R-parent", {d: [] for d in DAYS}, revision(source, client.devices["T6R-parent"], hot_water=hot), hot_water=hot)
     assert client._request.await_count == 1
 
 
@@ -181,7 +181,7 @@ async def test_first_creation_still_rejects_missing_days_without_put(client):
         await client.set_schedule(
             "T6R-parent",
             {"Monday": [{"time": "08:00", "temperature": 20}]},
-            revision(raw),
+            revision(raw, client.devices["T6R-parent"]),
         )
     assert client._request.await_count == 1
 

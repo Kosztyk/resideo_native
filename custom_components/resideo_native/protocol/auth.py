@@ -18,18 +18,19 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
+from math import isfinite
 from typing import Any
 from urllib.parse import SplitResult, parse_qs, urlencode, urljoin, urlsplit
 
 import aiohttp
 
+from .cooldown import Cooldown
 from .errors import (
     AuthenticationError,
     CannotConnect,
     InteractionRequired,
     InvalidCallback,
     InvalidResponse,
-    RateLimited,
 )
 
 AUTHORITY = "https://lyricprod.b2clogin.com/lyricprod.onmicrosoft.com"
@@ -58,7 +59,8 @@ def is_native_callback(parsed: SplitResult) -> bool:
 def retry_seconds(value: str | None) -> float:
     """Accept Retry-After in either HTTP format, with a useful default."""
     try:
-        return max(1, float(value or 60))
+        seconds = float(value or 60)
+        return max(1, seconds) if isfinite(seconds) else 60
     except ValueError:
         try:
             return max(1, (parsedate_to_datetime(value) - datetime.now(UTC)).total_seconds())
@@ -111,7 +113,8 @@ class ResideoAuth:
         self.token = token
         self.on_token = on_token
         self._lock = asyncio.Lock()
-        self._retry_at = 0.0
+        self.auth_limit = Cooldown()
+        self.api_limit = Cooldown()
         self._login_stage = "not_started"
         self._login_reason = "none"
         self._login_status = 0
@@ -386,8 +389,7 @@ class ResideoAuth:
         url: str,
         **kwargs: Any,
     ) -> tuple[str, int, Any]:
-        if self._retry_at > time.monotonic():
-            raise RateLimited(self._retry_at - time.monotonic())
+        self.auth_limit.check()
         try:
             async with session.request(
                 method, url, timeout=TIMEOUT, allow_redirects=False, **kwargs
@@ -397,10 +399,11 @@ class ResideoAuth:
                     self._login_cookies = len(session.cookie_jar)
                 if response.status == 429:
                     pause = retry_seconds(response.headers.get("Retry-After"))
-                    self._retry_at = time.monotonic() + pause
-                    raise RateLimited(pause)
+                    raise self.auth_limit.limited(pause)
                 if response.status >= 500:
                     raise CannotConnect("Resideo sign-in service is temporarily unavailable")
                 return await response.text(), response.status, response.headers
+        except UnicodeError:
+            raise CannotConnect("Resideo returned an unreadable sign-in response") from None
         except (TimeoutError, aiohttp.ClientError) as err:
             raise CannotConnect("Cannot connect to Resideo sign-in service") from err

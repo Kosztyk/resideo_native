@@ -4,10 +4,13 @@ from unittest.mock import AsyncMock, patch
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
+import test_hot_water_homeassistant as fixtures
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 
-from test_hot_water_homeassistant import custom_integrations, client, entry
+custom_integrations = fixtures.custom_integrations
+client = fixtures.client
+entry = fixtures.entry
 
 
 def control(hass, domain, suffix):
@@ -95,3 +98,21 @@ async def test_upgrade_removes_only_the_obsolete_geofencing_button(hass, entry, 
     assert registry.async_get(old.entity_id) is None
     assert registry.async_get(unrelated.entity_id) is not None
     assert hass.states.get(control(hass,'switch','geofencing')) is not None
+
+
+async def test_cooling_disables_both_heating_switches_until_eligibility_returns(
+    hass, entry, client
+):
+    coordinator = entry.runtime_data
+    switches = [control(hass, "switch", key) for key in ("heating_schedule", "geofencing")]
+    device = client.devices["T6R-parent"]
+    original = device.thermostat["allowedModes"]
+    assert all(hass.states.get(entity).state != "unavailable" for entity in switches)
+    device.thermostat["allowedModes"] = ["Off", "Heat", "Cool"]
+    coordinator.async_set_updated_data(client.devices)
+    await hass.async_block_till_done()
+    assert all(hass.states.get(entity).state == "unavailable" for entity in switches)
+    device.thermostat["allowedModes"] = original
+    coordinator.async_set_updated_data(client.devices)
+    await hass.async_block_till_done()
+    assert all(hass.states.get(entity).state != "unavailable" for entity in switches)

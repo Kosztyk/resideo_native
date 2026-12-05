@@ -4,24 +4,26 @@ from urllib.parse import quote
 
 from .device import parse_locations
 from .errors import CommandError, ResideoError
-from .schedule_rules import DAYS, geofence_profile, geofence_settings, retained_settings_match, sleep_readback_matches
-from .schedules import present, revision, time_value, timed_body
 from .schedule_readback import verification_result, verify_readback
-
-
-def _check_revision(raw, expected):
-    if not isinstance(expected, str) or expected != revision(raw):
-        raise CommandError("Schedule changed or revision is missing; fetch it again before saving")
-
+from .schedule_rules import (
+    DAYS,
+    geofence_profile,
+    geofence_settings,
+    retained_settings_match,
+    sleep_readback_matches,
+)
+from .schedule_target import ScheduleTarget, ScheduleTargetChanged, ScheduleWrite
+from .schedules import present, replacement_clocks, time_value, timed_body
 
 
 class ScheduleModesMixin:
     async def set_schedule_mode(self, device_id, mode, expected_revision, *, confirm_change=False, days=None, geofence=None):
-        device = self._schedule_device(device_id, False)
+        target = ScheduleTarget(self._schedule_device(device_id, False), False)
         async with self._command_lock:
-            raw = await self._read_schedule(device, False)
             try:
-                _check_revision(raw, expected_revision)
+                raw = await self._read_schedule(target)
+                device = self._current_schedule_device(target)
+                target.check_revision(raw, expected_revision)
                 if mode not in ("Timed", "Geofence"):
                     raise CommandError("Choose Timed or Geofence; use the schedule On/Off switch to enable or disable it")
                 if confirm_change is not True:
@@ -46,6 +48,7 @@ class ScheduleModesMixin:
                     if not isinstance(days, dict) or set(days) != set(DAYS):
                         raise CommandError("Switching to Timed requires all seven day lists; empty days are allowed")
                     body = timed_body(raw, days, device)
+                    fresh = replacement_clocks(raw, days)
                 else:
                     if days is not None:
                         raise CommandError("Timed days do not belong to a Geofence request")
@@ -54,9 +57,9 @@ class ScheduleModesMixin:
             except CommandError as err:
                 raise CommandError(f"{err}; no write was sent") from err
             path = f"api/v3/locations/{quote(device.location_id, safe='')}/ThermostatSchedule"
-            await self._request("PUT", path, body)
+            await self._request("PUT", path, ScheduleWrite(body, target))
             if mode == "Timed":
-                return await self._verify_written_schedule(device, body, False)
+                return await self._verify_written_schedule(device, body, False, target, previous=raw, fresh=fresh)
             def matches(result):
                 return (
                     result.get("scheduleType") == "Geofence"
@@ -67,15 +70,16 @@ class ScheduleModesMixin:
                         for key in ("homePeriod", "awayPeriod", "sleepMode")
                     )
                 )
-            return await self._verify_written_schedule(device, body, False, matches)
+            return await self._verify_written_schedule(device, body, False, target, matches, previous=raw)
 
     async def set_schedule_enabled(self, device_id, enabled, expected_revision):
         """Use the app's Schedule/Status endpoint, not thermostat hold commands."""
-        device = self._schedule_device(device_id, False)
+        target = ScheduleTarget(self._schedule_device(device_id, False), False)
         async with self._command_lock:
-            raw = await self._read_schedule(device, False)
             try:
-                _check_revision(raw, expected_revision)
+                raw = await self._read_schedule(target)
+                device = self._current_schedule_device(target)
+                target.check_revision(raw, expected_revision)
                 if type(enabled) is not bool:
                     raise CommandError("enabled must be a boolean")
                 if raw.get("scheduleType") not in ("Timed", "Geofence", "None") or raw.get("scheduleSubType") not in ("EMEA", "None", None):
@@ -92,27 +96,46 @@ class ScheduleModesMixin:
             # location field as `a`, plus @SerializedName DeviceIds/ScheduleStatus.
             body = {"a": int(device.location_id), "DeviceIds": [device_id], "ScheduleStatus": status}
             path = f"api/v2/locations/{quote(device.location_id, safe='')}/Schedule/Status"
-            await self._request("PUT", path, body)
+            await self._request("PUT", path, ScheduleWrite(body, target))
 
             async def read():
+                generation = self.location_generation
+                sequence = self.begin_location_read()
                 devices = parse_locations(await self._request("GET", "api/v4/locations"))
                 observed = devices.get(device_id)
-                if not observed or not observed.online or observed.location_id != device.location_id:
-                    raise CommandError("The thermostat is unavailable at the requested location")
+                try:
+                    if not observed or not observed.online or observed.location_id != device.location_id:
+                        raise CommandError("The thermostat is unavailable at the requested location")
+                    target.check_device(observed, status_only=True, capabilities=self.capabilities)
+                except (ScheduleTargetChanged, CommandError):
+                    self.note_location_read(sequence, devices, rejected=device_id)
+                    raise
+                if generation != self.location_generation:
+                    raise CommandError("A newer location update arrived during verification")
+                self._current_schedule_device(target)
+                # The status response can omit the model even though the
+                # refreshed schedule still uses Fahrenheit on the wire.
+                self.note_location_read(sequence, devices)
                 return observed
 
             observed, verified, attempts, error = await verify_readback(
                 read, lambda current: current.schedule_enabled is enabled,
             )
-            fresh = observed or device
             refreshed = False
             if verified:
                 try:
-                    raw = await self._read_schedule(fresh, False)
+                    raw = await self._read_schedule(target)
                     refreshed = True
+                except (ScheduleTargetChanged, CommandError) as err:
+                    verified = False
+                    error = str(err)
                 except ResideoError:
                     pass
-            actual = present(raw, fresh, False)
+            # Interpret the routine with the units used for its revision. A
+            # status-only response can omit the model or display preference.
+            actual = present(raw, device, False, target=target)
+            if observed:
+                actual["schedule_following"] = observed.schedule_following(raw.get("scheduleType"))
             actual["schedule_enabled"] = observed.schedule_enabled if observed else None
             actual["schedule_status"] = observed.raw.get("scheduleStatus") if observed else None
             if observed is None and raw.get("scheduleType") != "None":

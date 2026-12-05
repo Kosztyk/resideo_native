@@ -12,17 +12,18 @@ from homeassistant.core import callback
 from homeassistant.helpers import selector
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
+from .account_limits import initial_limits, setup_attempt
 from .const import (
     CONF_COUNTRY,
     CONF_DEFAULT_HOLD,
     CONF_POLL_INTERVAL,
-    CONF_TOKEN,
     CONF_SHOW_SCHEDULE_SIDEBAR,
-    SCHEDULE_EDITOR_PATH,
+    CONF_TOKEN,
     DEFAULT_HOLD,
     DEFAULT_POLL_INTERVAL,
     DOMAIN,
     NAME,
+    SCHEDULE_EDITOR_PATH,
 )
 from .protocol import (
     AuthenticationError,
@@ -71,6 +72,14 @@ class ResideoConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             return "cannot_connect"
         return "unexpected_response"
 
+    def _attempt(self, auth: ResideoAuth, method: str, identity: str):
+        entry = (
+            self._get_reauth_entry()
+            if self.source == config_entries.SOURCE_REAUTH
+            else None
+        )
+        return setup_attempt(self.hass, auth, method, identity, entry)
+
     async def _finish(self, auth: ResideoAuth, country: str):
         client = NativeClient(async_get_clientsession(self.hass), auth)
         devices = await client.update()
@@ -82,7 +91,7 @@ class ResideoConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             self._abort_if_unique_id_mismatch(reason="wrong_account")
             return self.async_update_reload_and_abort(self._get_reauth_entry(), data_updates=data)
         self._abort_if_unique_id_configured()
-        return self.async_create_entry(title=NAME, data=data)
+        return self.async_create_entry(title=NAME, data={**data, **initial_limits(auth)})
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None):
         return self.async_show_menu(
@@ -96,10 +105,10 @@ class ResideoConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             country = user_input[CONF_COUNTRY].strip().upper()
             self._sign_in_country = country
             try:
-                await auth.login(
-                    user_input[CONF_USERNAME].strip(), user_input[CONF_PASSWORD], country
-                )
-                return await self._finish(auth, country)
+                username = user_input[CONF_USERNAME].strip()
+                async with self._attempt(auth, "account", username.casefold()):
+                    await auth.login(username, user_input[CONF_PASSWORD], country)
+                    return await self._finish(auth, country)
             except InteractionRequired:
                 _LOGGER.warning(
                     "Resideo automatic sign-in fell back to browser (%s)", auth.login_diagnostic()
@@ -134,16 +143,20 @@ class ResideoConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             self._authorization = ResideoAuth.new_authorization(country)
         if user_input:
             auth = ResideoAuth(async_get_clientsession(self.hass))
+            attempted = False
             try:
-                await auth.exchange_callback(user_input["redirect_url"], self._authorization)
-                return await self._finish(auth, country)
+                async with self._attempt(auth, "browser", self.flow_id):
+                    attempted = True
+                    await auth.exchange_callback(user_input["redirect_url"], self._authorization)
+                    return await self._finish(auth, country)
             except InvalidCallback as err:
                 # Validation failed locally; the code has not been exchanged.
                 errors["base"] = self._error(err)
             except ResideoError as err:
                 errors["base"] = self._error(err)
-                # Authorization codes are one-time. Generate a fresh link.
-                self._authorization = ResideoAuth.new_authorization(country)
+                # Keep a valid link when a local cooldown prevented exchange.
+                if attempted:
+                    self._authorization = ResideoAuth.new_authorization(country)
         return self.async_show_form(
             step_id="browser",
             data_schema=vol.Schema({vol.Required("redirect_url"): PASSWORD_SELECTOR}),
@@ -156,8 +169,10 @@ class ResideoConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         if user_input:
             auth = ResideoAuth(async_get_clientsession(self.hass))
             try:
-                await auth.import_refresh_token(user_input["refresh_token"])
-                return await self._finish(auth, self._country())
+                token = user_input["refresh_token"].strip()
+                async with self._attempt(auth, "refresh_token", token):
+                    await auth.import_refresh_token(token)
+                    return await self._finish(auth, self._country())
             except ResideoError as err:
                 errors["base"] = self._error(err)
         return self.async_show_form(

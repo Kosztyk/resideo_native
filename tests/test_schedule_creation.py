@@ -46,7 +46,7 @@ async def test_conversion_requires_consent_and_full_week(client, confirmation, d
     client._request.return_value = source
     with pytest.raises(CommandError):
         await client.set_schedule(
-            "T6R-parent", days, revision(source), confirm_conversion=confirmation
+            "T6R-parent", days, revision(source, client.devices["T6R-parent"]), confirm_conversion=confirmation
         )
     assert client._request.await_count == 1
 
@@ -86,7 +86,7 @@ async def test_geofence_conversion_uses_selected_parent_and_emea_schema(client):
 
     client._request.side_effect = request
     result = await client.set_schedule(
-        "T6R-parent", full_week(), revision(source), confirm_conversion=True
+        "T6R-parent", full_week(), revision(source, client.devices["T6R-parent"]), confirm_conversion=True
     )
     assert result["schedule_type"] == "Timed"
     assert result["requires_conversion"] is False
@@ -103,7 +103,7 @@ async def test_empty_days_cannot_be_partially_created(client):
     client._request.return_value = source
     with pytest.raises(CommandError, match="all seven"):
         await client.set_schedule(
-            "T6R-parent", {"Monday": full_week()["Monday"]}, revision(source)
+            "T6R-parent", {"Monday": full_week()["Monday"]}, revision(source, client.devices["T6R-parent"])
         )
     assert client._request.await_count == 1
 
@@ -128,7 +128,7 @@ async def test_first_time_creation_roundtrips_complete_week(client, hot):
 
     client._request.side_effect = request
     result = await client.set_schedule(
-        "T6R-parent", full_week(hot), revision(source), hot_water=hot
+        "T6R-parent", full_week(hot), revision(source, client.devices["T6R-parent"], hot_water=hot), hot_water=hot
     )
     assert len(result["days"]) == 7
     assert result["requires_full_week"] is False
@@ -169,11 +169,11 @@ async def test_inactive_metadata_requires_explicit_row_identity(client, raw, act
     client._request.side_effect = request
     if action == "mode":
         result = await client.set_schedule_mode(
-            "T6R-parent", "Timed", revision(raw), confirm_change=True, days=days
+            "T6R-parent", "Timed", revision(raw, client.devices["T6R-parent"]), confirm_change=True, days=days
         )
     else:
         result = await client.set_schedule(
-            "T6R-parent", days, revision(raw), confirm_conversion=True
+            "T6R-parent", days, revision(raw, client.devices["T6R-parent"]), confirm_conversion=True
         )
     assert result["verification_status"] == "verified"
     rows = sent["timedSchedule"]["days"][0]["periods"]
@@ -201,7 +201,7 @@ async def test_restore_inactive_week_keeps_native_rows_and_off_grid_times(client
 
     client._request.side_effect = request
     result = await client.set_schedule_mode(
-        "T6R-parent", "Timed", revision(raw), confirm_change=True
+        "T6R-parent", "Timed", revision(raw, client.devices["T6R-parent"]), confirm_change=True
     )
     assert result["verification_status"] == "verified"
     assert sent["timedSchedule"]["days"][0]["periods"][0] == {
@@ -228,9 +228,9 @@ async def test_import_legacy_clock_without_borrowing_inactive_settings(client, r
     async def submit(week):
         if action == "mode":
             return await client.set_schedule_mode(
-                "T6R-parent", "Timed", revision(raw), confirm_change=True, days=week
+                "T6R-parent", "Timed", revision(raw, client.devices["T6R-parent"]), confirm_change=True, days=week
             )
-        return await client.set_schedule("T6R-parent", week, revision(raw), confirm_conversion=True)
+        return await client.set_schedule("T6R-parent", week, revision(raw, client.devices["T6R-parent"]), confirm_conversion=True)
 
     client._request.side_effect = request
     for day, fields in (

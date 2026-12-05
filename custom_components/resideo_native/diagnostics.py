@@ -4,6 +4,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
 from .const import VERSION
+from .protocol import NativeClient
 from .runtime_sensor import runtime_diagnostics
 
 
@@ -13,6 +14,11 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigE
         "integration_version": VERSION,
         "protocol_source": "Resideo Android 6.21.1 / 6.21.2",
         "last_update_success": coordinator.last_update_success,
+        "setup_durations_ms": dict(coordinator.setup_durations_ms),
+        "cloud_api_observations": (
+            coordinator.client.telemetry.snapshot()
+            if isinstance(coordinator.client, NativeClient) else None
+        ),
         "shared_thermostats_skipped": len(coordinator.shared_thermostats_skipped),
         "thermostats": [
             {
@@ -24,6 +30,11 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigE
                 "mode": device.mode,
                 "operation_status": device.operation,
                 "runtime": runtime_diagnostics(coordinator, device),
+                "schedule_profiles": {
+                    kind: coordinator.profiles.diagnostics(device.device_id, water)
+                    for kind, water in (("heating", False), ("hot_water", True))
+                    if not water or device.hot_water
+                } if coordinator.profiles is not None else {},
                 "fan": {
                     "allowed_modes": device.allowed_fan_modes,
                     "mode": device.fan_mode,

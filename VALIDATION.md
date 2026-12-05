@@ -1,5 +1,90 @@
 # Resideo Native validation
 
+## v0.5.0 release validation
+
+The production-version source promotes v0.5.0b8 without changes to functional code. On the maintainer’s Jasper thermostat running beta 8 with Home Assistant 2026.12.0, the integration loaded in 9.17 s, 13 entities and 10 actions were present, the saved profile matched, and cumulative runtime reset timestamps and reported coverage survived the restart. The four cumulative totals recovered about 44 s after receiving the cloud reports; four recovery-delay warnings were recorded. This known limitation remains. Earlier beta results below are historical. Hosted packaging, full Python/HA tests, editor/browser tests, HACS and Hassfest must pass on the exact release commit before publication. The release workflow appends the actual successful run and SHA to the GitHub release notes.
+
+## v0.5.0b8 corrective beta — 2026-12-05
+
+The original beta 7 archive is the baseline. Beta 8 changes Recorder recovery only, plus version metadata and related tests/documentation. Executed locally under Python 3.13: **535 Python tests and 133 subtests passed**, including 13 recovery-worker tests; **124 JavaScript tests passed**; **8 isolated profile tests passed**. Local packaging checks and compilation passed. The full Home Assistant suite could not collect because Home Assistant and the pinned test harness are not installed (49 collection errors). The browser suite could not start because Playwright is unavailable. Hosted HACS/Hassfest and a physical beta 8 restart were not run. The three-pass manual semantic review of every file remains incomplete; the file-level comparison and structural checks are not equivalent to a complete review. This candidate is not production-certified.
+
+
+## v0.5.0b7 corrective beta — 2026-12-05
+
+The beta 6 source archive is the baseline. Beta 7 changes only runtime recovery and version metadata in the installed component. Added shared-worker tests and a Home Assistant Recorder lifecycle regression. Actual beta 7 installation and restart are not performed; the available server connection permits read-only component inspection. Python 3.14 and the pinned Home Assistant harness are unavailable here. The prior beta 6 test results below are historical. See the accompanying beta 7 verification report for executed checks and limitations.
+
+## v0.5.0b6 candidate validation — 2026-12-05
+
+**Not production-certified.** The offline candidate is based on the verified original beta 5 archives. No running thermostat or GitHub repository was changed.
+
+| Check | Result |
+| --- | --- |
+| Protocol-only Python regression subset (31 modules) | 522 passed, 133 subtests passed |
+| Isolated profile manager/store boundary probes | 8 passed (including lifecycle, re-opened storage, freshness, concurrency, rate-limit and removal checks) |
+| JavaScript unit tests | 124 passed |
+| Local repository metadata, packaging and compilation | Passed |
+| Full Home Assistant Python test suite | Blocked: Python 3.14 and the pinned Home Assistant test harness unavailable in this environment |
+| Playwright browser suite | Blocked: Chromium refused local HTTP navigation (`ERR_BLOCKED_BY_ADMINISTRATOR`) |
+| Hosted HACS and Hassfest jobs | Not run; no repository changes or candidate release published |
+| Physical restart, runtime recovery and actual cloud writes on beta 6 | Not performed |
+
+The protocol subset uses the repository's original tests under Python 3.13, bypassing only the HA package bootstrap and reusing the original HTTP test fixture. It is not a full HA regression run. Profile probes use actual manager, store and protocol code with a simulated HA Store boundary, not a physical HA restart. The new Recorder recovery test is included but requires the real HA harness. Native command serialization and no automatic write replay remain intact. Historical beta 5 results below must not be attributed to beta 6.
+
+Before stable release, run all jobs in `.github/workflows/validate.yml` on the exact candidate commit, including the full pinned HA suite and browser suite. Repeat with HA 2026.12.0, then measure startup and verify entity availability, runtime totals and profiles after an actual HA restart. Do not remove the integration entry to test reloads. A manually installed beta does not update HACS's version bookkeeping.
+
+## v0.5.0b5 profile validation
+
+Run the full backend, JavaScript, browser and packaging checks described below. Include storage across reload, separation of devices and hot water, action targeting, select discovery, external schedule edits, identical applications, incompatible modes, stale review and verification failures. Exercise ordinary schedule editing, backups and grouped days with no saved profiles as well.
+
+The Home Assistant automation engine runs the YAML example from the [profile guide](docs/PROFILES.md) in `tests/test_profile_documentation.py`. A simulated sensor crosses each threshold, interrupts the timer, returns to the middle band and stays beyond each threshold long enough to trigger the action. A test receiver records both calls without touching a live device. Follow the [beta 5 physical checks](RELEASE_NOTES_0.5.0b5.md) on suitable hardware before stable release. Earlier device reports cover their stated versions only.
+
+## v0.5.0b4 regression coverage
+
+New cases exercise pending services and polls across reload, stale authentication failures, delayed room reads, reversed capability order, identity changes across separate schedule calls, hot-water aliases, T9 fan renewal, stale Recorder snapshots, replacement meters, legacy Sleep review and period replacement readback. The tests use simulated cloud responses. Recorder cases use the Home Assistant database test harness. Review the [physical checks](RELEASE_NOTES_0.5.0b4.md) before stable release.
+
+The beta 3 reproduction commands below still apply. For the current build use the tests and versioned assets bundled together. Tests that construct an old unbound revision must fetch the current target's revision instead.
+
+## v0.5.0b3 regression coverage
+
+New tests cover account setup throttling, stale credential callbacks, nested errors, room identity, capability loss, Recorder recovery, stalled history, schedule verification and interrupted saves. With Node installed, pytest also sends all 127 nonempty weekday selections through the JavaScript editor and Python payload builder for three edits and both schedule types. The frontend suite independently exercises overnight boundaries. A separate sweep checks 541 Fahrenheit values between 41 and 95 °F. Chained copies test two native values that look identical after conversion.
+
+For a local run use Python 3.14, the packages in `requirements-test.txt` and Node 24. Run `python -m pytest -q`, `ruff check custom_components`, `python tools/check_repository.py`, `npm ci`, `npm test`, `npx playwright install chromium` and `npm run test:browser`. Missing Node skips the cross-language pytest cases. Check the skip count.
+
+For additional compatibility testing on Core 2026.11.2 and 2026.12.0, use an isolated environment with the selected Core wheel and matching runtime dependencies. The pinned pytest plugin targets 2026.10.2. In the isolated plugin copy only, import `_clear_logger_overwrites` from `homeassistant.components.logger.helpers` in `common.py` and leave the other imports unchanged. Import Home Assistant before starting pytest so the Core HTTP modules initialize first. No changes to Home Assistant itself are required.
+
+Cloud responses in these checks are simulated. Follow the [physical test plan](RELEASE_NOTES_0.5.0b3.md) before stable release.
+
+## v0.5.0b2 regression beta
+
+The suite includes the seven beta 1 audit cases. It checks selection after saving, delayed imports and confirmation, overnight metadata, precision, legacy water repair, duplicate row identities and incompatible or incomplete cloud readback. Tests use synthetic service responses. See the [manual checks](RELEASE_NOTES_0.5.0b2.md). Hosted checks and physical confirmation are pending.
+
+## v0.5.0b1 grouped schedules
+
+Static inspection of Android 6.21.2 showed local grouping and separate day records for timed heating and hot water. The editor retains this per-day representation. Group labels can differ when hidden settings or overnight context are ambiguous. Automated checks use simulated services. See the [physical test plan](RELEASE_NOTES_0.5.0b1.md).
+
+Local checks for this beta include the following.
+
+- Core 2026.10.2 ran 533 Python tests and 133 subtests. Twelve existing warnings concern the test sandbox blocking IPv6 localhost. Core 2026.11.2 coverage comprises platform imports and 56 protocol tests.
+- The editor suite ran 91 JavaScript tests and 74 Chromium acceptance checks. Coverage includes nonconsecutive selections, retained period settings, reconnects, the 320 px popup, Geofence conversion, blank weeks and overnight hot water.
+- The local HACS packaging check and archive comparison passed. Hosted HACS and Hassfest were outside this manual build.
+- Ruff passed on changed Python files. The full component and test directories have the same 157 findings as v0.4.2b2 when compared by file, rule and message.
+
+## v0.4.2b2 regression beta
+
+This build uses the beta 1 archive as its baseline. The [issue #16 reporter](https://github.com/Kosztyk/resideo_native/issues/16) confirmed T9 fan synchronization on beta 1. Physical beta 2 tests are pending. See the [manual test guide](RELEASE_NOTES_0.4.2b2.md).
+
+The regression suite checks duplicate requests, stale fan reversals across the pending timeout, label changes during partial polls, replacement devices, room-group attribution, cooling eligibility during an in-flight schedule read, reviewed backup imports, account cooldown restoration, lost runtime coverage and date-line resets.
+
+Local verification uses the pinned Home Assistant Core 2026.10.2 test environment, local HTTP responses, real Recorder compilation and Chromium with simulated Home Assistant services. Core 2026.11.2 received separate platform import and protocol checks. The packaging check runs locally. This manual build does not trigger hosted HACS, Hassfest or publication.
+
+The original audit probes needed two fixture adjustments. A withheld monthly total has no new statistics row to print, so the probe checks the unavailable state directly. Group recovery now requests both known groups, so the mock supplies a failure for both endpoints before returning unscoped priority data. The previously accepted unsafe heating write is now expected to raise a command error.
+
+## v0.4.2b1 manual fan beta
+
+The issue #16 diagnostics identify FlyCatcher and three recognized fan modes. Android 6.21.2 supplies the command format. Synthetic tests cover per-device selection, fresh hold data, command payloads, blocked writes, room priority retention and read-only Off reporting. Jasper still uses mode-only writes. A contradictory Jasper identifier paired with a T9/T10 model now blocks commands.
+
+Local validation used Home Assistant Core 2026.10.2, the repository packaging checker, JavaScript tests and Chromium scheduler checks. The first browser run hit a navigation timeout. All 63 checks passed on rerun with a renderer process limit. No live T9 command or hosted validation is claimed. See the [hardware test steps](RELEASE_NOTES_0.4.2b1.md).
+
 ## v0.4.1 stable
 
 This release promotes the tested beta 4 code. The stable editor uses its own versioned assets and still serves beta 4 dashboard URLs. The validation workflow checks packaging, Python, the editor, HACS and Hassfest before publication. See [GitHub Actions](https://github.com/Kosztyk/resideo_native/actions/workflows/validate.yml) for the results by commit.

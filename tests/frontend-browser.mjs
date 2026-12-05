@@ -49,7 +49,7 @@ const connection={async sendMessagePromise(req){
    const target=req.service==='set_heating_schedule_mode'?data.mode:'Timed';
    if(req.service==='set_heating_schedule_mode' && !data.confirm_change)throw new Error('Confirmation required');
    if(target==='Geofence'){store.geofence_settings={...store.geofence_settings,...data.geofence,has_sleep:Object.hasOwn(data.geofence,'sleep')?data.geofence.sleep!==null:!!store.geofence_settings?.has_sleep};store.days={};}
-   else {const changes=Object.fromEntries(Object.entries(data.days).map(([day,periods])=>[day,periods.map(({source_time,...period})=>period)]));const days={...store.days,...changes};if(id.startsWith('climate.') && (!DAYS.slice(0,5).some(d=>days[d]?.length) || !DAYS.slice(5).some(d=>days[d]?.length)))throw new Error('Keep a weekday and weekend day');store.days=days;}
+   else {const changes=Object.fromEntries(Object.entries(data.days).map(([day,periods])=>[day,periods.map(({source_time,source_index,...period})=>period)]));const days={...store.days,...changes};if(id.startsWith('climate.') && (!DAYS.slice(0,5).some(d=>days[d]?.length) || !DAYS.slice(5).some(d=>days[d]?.length)))throw new Error('Keep a weekday and weekend day');store.days=days;}
    if(states['switch.upstairs_geofencing'] && id==='climate.upstairs')states['switch.upstairs_geofencing'].state=target==='Geofence'?'on':'off';store.schedule_type=target;store.requires_conversion=target==='Geofence';store.requires_full_week=target==='Geofence';
   }
   store.revision='r'+window.__test.calls.length;
@@ -136,6 +136,9 @@ try {
    await form.locator('[data-remove]').click();
  };
  const day = (scope,name) => scope.locator('[data-day="'+name+'"]');
+ const chooseDay = (scope,action,name) => scope.locator('[data-week-action="'+action+'"][data-target="'+name+'"]');
+ const individual = scope => week(scope,'individual').click();
+ const reviewedDays = scope => scope.locator('.reviewday > strong:first-child').allTextContents();
  const goBack = scope => act(scope,'back').click();
  const discard = async scope => {
    await act(scope,'discard').first().click();
@@ -185,6 +188,7 @@ try {
  pass('versioned component runs alongside a previously registered panel');
  await card(page,upstairs).click();
  await ready(page);
+ await individual(page);
  assert.equal((await writeCalls(page)).length,0);
  assert.equal(await page.getByRole('button',{name:'Full schedule editor'}).count(),0);
  pass('device card opens the unified editor without writing');
@@ -322,7 +326,7 @@ try {
  pass('failed sidebar save closes its options flow and keeps the last reported state');
  await goBack(page);
  await goBack(page);
- await card(page,dhw).click();await ready(page);
+ await card(page,dhw).click();await ready(page);await individual(page);
  assert.equal(await control(page,'geofence').count(),0);
  assert.equal(await control(page,'status').count(),0);
  pass('hot-water zones show their own controls');
@@ -361,7 +365,7 @@ try {
    window.__test.stores[id].days.Tuesday=structuredClone(rows);
  },dhw);
  const untouchedTuesday=(await routine(unordered,dhw)).days.Tuesday;
- await card(unordered,dhw).click();await ready(unordered);
+ await card(unordered,dhw).click();await ready(unordered);await individual(unordered);
  assert.deepEqual(await unordered.locator('.rw-row time').allTextContents(),['06:00','08:00','18:00','20:00']);
  assert.equal(await unordered.locator('.rw-metric dd').first().textContent(),'4 h');
  await day(unordered,'Tuesday').click();
@@ -446,7 +450,7 @@ try {
  assert.equal((await lastWrite(special)).service_data.days,undefined);
  pass('a disabled routine resumes without replacing or creating periods');
  await control(special,'create').click();
- await act(special,'add').waitFor();
+ await week(special,'add').waitFor();
  assert.equal((await writeCalls(special)).length,1);
  pass('empty device offers direct Create without a full-editor detour or a write');
  await special.close();
@@ -490,10 +494,14 @@ try {
  await modePage.keyboard.press('Escape');
  assert.ok(await popup.isVisible());
  assert.equal(await modePage.getByRole('dialog',{name:'Discard setup changes?'}).count(),0);
+ const closingEditor=await popup.locator(element).elementHandle();
  await modePage.evaluate(()=>window.__test.resumeWrite());
  await popup.waitFor({state:'detached'});
+ assert.equal(await closingEditor.evaluate(editor=>editor._uncertain),false);
+ await closingEditor.dispose();
  pass('pending mode writes cannot be closed prematurely by Cancel or Escape');assert.equal(await currentMode(),'on');let modeSent=(await modeWrites()).at(-1);assert.equal(modeSent.service_data.mode,'Geofence');assert.deepEqual(modeSent.service_data.geofence.sleep,{start_time:'22:00',end_time:'06:00',temperature:16.5});assert.equal(await modePage.evaluate(()=>sessionStorage.getItem('unexpected-mode-service')),null);pass('On popup creates overnight sleep locally, reviews it, then saves once and closes with observed Geofence On');
  await modeToggle.click();popup=modePage.locator('dialog.resideo-mode-popup');
+ await act(popup,'manual-week').click();
  await act(popup,'add').waitFor();
  assert.equal(await popup.getByLabel('Home geofence temperature',{exact:true}).count(),0);
  assert.equal((await modeWrites()).length,1);
@@ -535,6 +543,17 @@ try {
  pass('removing Sleep explicitly preserves the current Geofence mode');
  await modePage.setViewportSize({width:320,height:740});
  await modeToggle.click();popup=modePage.locator('dialog.resideo-mode-popup');
+ await week(popup,'add').click();
+ const groupedPopup=dialog(popup);
+ await setStart(groupedPopup,'18:45');
+ await groupedPopup.getByLabel(/temperature/i).fill('19');
+ assert.ok(await groupedPopup.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+ await groupedPopup.locator('[data-close]').click();
+ assert.ok(await popup.isVisible());
+ assert.equal(await week(popup,'edit').count(),0);
+ assert.ok(await popup.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+ pass('grouped period dialog fits the narrow mode popup and cancelling leaves the empty draft open');
+ await act(popup,'manual-week').click();
  await act(popup,'add').click();
  const timeGroup=popup.getByRole('group',{name:'Period 1 start time',exact:true});
  const offeredMinutes=await timeGroup.locator('[data-part=m] option').evaluateAll(options=>options.map(option=>option.value));
@@ -578,7 +597,7 @@ try {
  await card(copyPage,upstairs).waitFor();
  await copyPage.evaluate(id=>window.__test.stores[id].days.Saturday.reverse(),upstairs);
  await card(copyPage,upstairs).click();
- await ready(copyPage);
+ await ready(copyPage);await individual(copyPage);
  await week(copyPage,'copy').click();
  const copyForm=dialog(copyPage);
  await copyForm.locator('[data-preset=weekend]').click();
@@ -594,6 +613,7 @@ try {
  await ready(emptyWater);
  await emptyWater.evaluate(id=>Object.assign(window.__test.stores[id],{revision:'empty',days:{},requires_full_week:true}),dhw);
  await act(emptyWater,'load').click();await control(emptyWater,'create').click();
+ await act(emptyWater,'manual-week').click();
  for (const [weekday,time,state] of [['Sunday','23:00','On'],['Monday','01:00','Off']]) {
    await day(emptyWater,weekday).click();await act(emptyWater,'add').click();
    await setTime(emptyWater.locator('.time-pick'),time);
@@ -689,6 +709,7 @@ try {
  },upstairs);
  await card(restore,upstairs).click();
  await control(restore,'timed').click();
+ await act(restore,'manual-week').click();
  await restore.locator('[data-copy=Wednesday]').check();await act(restore,'copy').click();
  assert.equal(await restore.locator(element).evaluate(el=>el.hasPopupEdits),false);
  await restore.locator('[data-copy=Thursday]').check();await act(restore,'copy').click();
@@ -739,6 +760,41 @@ try {
  pass('temperature-only Sleep edits preserve native off-grid start and end times');
  await offGrid.close();
 
+ const legacySleep=await newPage('config_entry=account-a&entity='+upstairs,360);
+ await ready(legacySleep);
+ await legacySleep.evaluate(id=>Object.assign(window.__test.stores[id],{
+   schedule_type:'Geofence',requires_conversion:true,
+   geofence_settings:{home_temperature:20,away_temperature:16,has_sleep:true,
+     sleep:{start_time:'22:00:00',end_time:'06:00:00',temperature:17},
+     sleep_edit_days:['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday']}
+ }),upstairs);
+ await act(legacySleep,'load').click();await control(legacySleep,'geofence').click();
+ await act(legacySleep,'sleep-edit').click();await act(legacySleep,'sleep-save').click();
+ await legacySleep.getByLabel('Home geofence temperature',{exact:true}).fill('21');
+ await act(legacySleep,'review').click();
+ assert.doesNotMatch(await legacySleep.locator('.modal').innerText(),/Every day/);
+ await save(legacySleep);
+ assert.equal(Object.hasOwn((await lastWrite(legacySleep)).service_data.geofence,'sleep'),false);
+ await control(legacySleep,'geofence').click();await act(legacySleep,'sleep-edit').click();
+ await legacySleep.getByLabel('Night temperature',{exact:true}).fill('18');
+ await act(legacySleep,'sleep-save').click();await act(legacySleep,'review').click();
+ const proposed=await legacySleep.locator('.modal [data-sleep-coverage]').innerText();
+ assert.match(proposed,/Current Sleep days: Days unreported/);
+ assert.match(proposed,/After saving, Sleep starts on: Every day/);
+ await save(legacySleep);
+ assert.equal((await lastWrite(legacySleep)).service_data.geofence.sleep.temperature,18);
+ pass('legacy Sleep shows proposed all-week coverage only for an actual edit');
+ await legacySleep.evaluate(id=>{window.__test.stores[id].geofence_settings.sleep_edit_days=null;},upstairs);
+ await act(legacySleep,'load').click();await control(legacySleep,'geofence').click();
+ assert.ok(await act(legacySleep,'sleep-edit').isDisabled());
+ assert.ok(await act(legacySleep,'sleep-remove').isEnabled());
+ await legacySleep.getByText(/did not return an editable Sleep trigger/).waitFor();
+ await legacySleep.getByLabel('Home geofence temperature',{exact:true}).fill('22');
+ await act(legacySleep,'review').click();await save(legacySleep);
+ assert.deepEqual((await lastWrite(legacySleep)).service_data.geofence,{home_temperature:22,away_temperature:16});
+ await legacySleep.close();
+ pass('unsupported Sleep remains intact and Home and Away are still editable');
+
  const precision=await newPage('config_entry=account-a&entity='+upstairs);
  await ready(precision);
  // The HA service exposes exact Celsius; the device rounds the same values
@@ -788,7 +844,628 @@ try {
  await act(precision,'review').click();await save(precision);
  assert.deepEqual((await lastWrite(precision)).service_data.days,{Monday:[{time:'07:30',temperature:exactCelsius}]});
  pass('a cloud backup and reviewed JSON restore retain the exact temperature through a display-identical change');
+ await control(precision,'backup').click();
+ const changedBackup=structuredClone(exported);
+ changedBackup.days.Monday=[{time:'12:00',temperature:20}];
+ const countBeforeImport=(await writeCalls(precision)).length;
+ await precision.locator('#file').setInputFiles({name:'new-time.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(changedBackup))});
+ await act(precision,'review').click();
+ const settingsNotice=precision.locator('[data-period-settings]');
+ assert.ok(await settingsNotice.isVisible());
+ assert.match(await settingsNotice.innerText(),/Fan and room priority/);
+ assert.match(await settingsNotice.innerText(),/12:00 will start without/);
+ assert.match(await settingsNotice.innerText(),/07:30 will be removed/);
+ assert.equal((await writeCalls(precision)).length,countBeforeImport);
+ await save(precision);
+ assert.deepEqual((await lastWrite(precision)).service_data.days,{Monday:[{time:'12:00',temperature:20,source_time:null}]});
+ pass('active backup review warns before removing settings and sends new clocks without borrowed fan or priority');
  await precision.close();
+ // Exercise the real editor through the same read, review and write boundary as HA.
+ const allDays=['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
+ const identicalHeating=async width=>{
+   const p=await newPage('config_entry=account-a',width);
+   await card(p,upstairs).waitFor();
+   await p.evaluate(id=>{
+     const store=window.__test.stores[id];
+     store.days.Tuesday=structuredClone(store.days.Monday);
+     store.grouping_keys=Object.fromEntries(Object.keys(store.days).map(day=>[day,['','']]));
+   },upstairs);
+   return p;
+ };
+ const grouped=await identicalHeating(320);
+ await card(grouped,upstairs).click();await ready(grouped);
+ assert.equal(await week(grouped,'day').count(),1);
+ assert.equal(await week(grouped,'toggle-day').count(),7);
+ await expectNoOverflow(grouped);
+ await grouped.screenshot({path:screenshots+'/grouped-week-narrow.png',fullPage:true});
+ await chooseDay(grouped,'only-day','Wednesday').click();
+ await editTemperature(grouped,20);
+ assert.equal(await week(grouped,'day').count(),2);
+ await act(grouped,'review').click();
+ assert.deepEqual(await reviewedDays(grouped),['Wednesday']);
+ await act(grouped,'close-review').click();
+ await day(grouped,'Wednesday').click();await editTemperature(grouped,19);
+ assert.equal(await week(grouped,'day').count(),1);
+ assert.equal(await chooseDay(grouped,'toggle-day','Wednesday').getAttribute('aria-pressed'),'true');
+ assert.equal(await chooseDay(grouped,'toggle-day','Monday').getAttribute('aria-pressed'),'false');
+ await individual(grouped);
+ assert.equal(await week(grouped,'day').count(),7);
+ await week(grouped,'grouped').click();
+ assert.equal(await week(grouped,'day').count(),1);
+ assert.equal(await chooseDay(grouped,'toggle-day','Wednesday').getAttribute('aria-pressed'),'true');
+ assert.equal(await chooseDay(grouped,'toggle-day','Monday').getAttribute('aria-pressed'),'false');
+ await day(grouped,'Monday').click();
+ pass('phone layout groups identical weekdays, splits an isolated edit and regroups matching drafts');
+ for(const name of allDays.filter(d=>!['Monday','Wednesday','Sunday'].includes(d))){
+   await chooseDay(grouped,'toggle-day',name).click();
+ }
+ await editTemperature(grouped,21);
+ await act(grouped,'review').click();
+ const selected=['Monday','Wednesday','Sunday'];
+ assert.deepEqual(await reviewedDays(grouped),selected);
+ assert.match(await grouped.locator('[data-affected-days]').innerText(),/Monday, Wednesday, Sunday/);
+ assert.equal(await grouped.locator('[data-carry-days]').count(),0);
+ assert.equal((await writeCalls(grouped)).length,0);
+ await expectNoOverflow(grouped);
+ await save(grouped);
+ const groupWrite=await lastWrite(grouped);
+ assert.equal((await writeCalls(grouped)).length,1);
+ assert.equal(groupWrite.service_data.expected_revision,'r0');
+ assert.deepEqual(Object.keys(groupWrite.service_data.days),selected);
+ for(const name of allDays){
+   assert.equal((await routine(grouped,upstairs)).days[name][0].temperature,selected.includes(name)?21:19);
+ }
+ assert.equal(await week(grouped,'day').count(),2);
+ pass('review and one revision-checked write include exactly the nonadjacent selected heating days');
+ // A separate fresh session proves the default scope really is the entire week.
+ await grouped.close();
+ const everyDay=await identicalHeating(1200);
+ await card(everyDay,upstairs).click();await ready(everyDay);
+ await editTemperature(everyDay,20);
+ await act(everyDay,'review').click();
+ assert.deepEqual(await reviewedDays(everyDay),allDays);
+ await act(everyDay,'close-review').click();
+ assert.equal((await writeCalls(everyDay)).length,0);
+ await act(everyDay,'review').click();await save(everyDay);
+ assert.equal((await writeCalls(everyDay)).length,1);
+ const everyWrite=(await lastWrite(everyDay)).service_data.days;
+ assert.deepEqual(Object.keys(everyWrite),allDays);
+ for(const rows of Object.values(everyWrite))assert.deepEqual(rows,everyWrite.Monday);
+ assert.equal(everyWrite.Monday[0].temperature,20);
+ assert.equal(await week(everyDay,'day').count(),1);
+ pass('one edit updates an entire matching week, survives returning from review and stays grouped on readback');
+ await chooseDay(everyDay,'only-day','Sunday').click();
+ await editTemperature(everyDay,17,1);
+ await act(everyDay,'review').click();
+ assert.deepEqual(await reviewedDays(everyDay),['Sunday']);
+ assert.match(await everyDay.locator('[data-carry-days]').innerText(),/Monday .*16 °C → 17 °C/);
+ await save(everyDay);
+ assert.deepEqual(Object.keys((await lastWrite(everyDay)).service_data.days),['Sunday']);
+ await everyDay.close();
+ pass('a Sunday evening change explains Monday midnight carry without rewriting Monday');
+
+ const retained=await identicalHeating(1200);
+ await retained.evaluate(id=>{
+   const keys=window.__test.stores[id].grouping_keys;
+   keys.Sunday[0]='a'.repeat(64);
+ },upstairs);
+ await card(retained,upstairs).click();await ready(retained);
+ assert.equal(await week(retained,'day').count(),2);
+ await retained.screenshot({path:screenshots+'/grouped-week-desktop.png',fullPage:true});
+ await editTime(retained,'07:30');
+ await act(retained,'review').click();
+ assert.deepEqual(await reviewedDays(retained),allDays.slice(0,6));
+ await save(retained);
+ const retainedWrite=(await lastWrite(retained)).service_data;
+ assert.deepEqual(Object.keys(retainedWrite.days),allDays.slice(0,6));
+ for(const rows of Object.values(retainedWrite.days)){
+   assert.equal(rows[0].time,'07:30');
+   assert.equal(rows[0].source_time,'07:15');
+ }
+ assert.doesNotMatch(JSON.stringify(retainedWrite),/grouping_keys|a{64}/);
+ await retained.close();
+ pass('hidden fan or room differences split identical-looking schedules and grouped time changes retain each source clock');
+
+ const waterGroup=await newPage('config_entry=account-a',375);
+ await card(waterGroup,dhw).waitFor();
+ await waterGroup.evaluate(id=>{
+   // Only the Sunday window conflicts when the proposed end spills into Monday.
+   const store=window.__test.stores[id];
+   store.days.Monday[0].time='00:30:00';
+   store.grouping_keys=Object.fromEntries(Object.entries(store.days).map(([day,rows])=>[day,rows.map(()=>'')]));
+ },dhw);
+ await card(waterGroup,dhw).click();await ready(waterGroup);
+ assert.equal(await week(waterGroup,'day').count(),2);
+ await day(waterGroup,'Tuesday').click();
+ for(const name of allDays.slice(1,5))await chooseDay(waterGroup,'toggle-day',name).click();
+ await week(waterGroup,'add').click();
+ const overnight=dialog(waterGroup);
+ await setStart(overnight,'22:00');
+ await overnight.getByLabel('End hour',{exact:true}).selectOption('01');
+ await overnight.getByLabel('End minute',{exact:true}).selectOption('00');
+ await overnight.locator('[data-apply]').click();
+ await overnight.locator('.rw-error').filter({hasText:/\S/}).waitFor();
+ assert.equal((await writeCalls(waterGroup)).length,0);
+ // Correct the time in place. A partial Saturday edit would now duplicate a transition.
+ await overnight.getByLabel('End hour',{exact:true}).selectOption('00');
+ await overnight.getByLabel('End minute',{exact:true}).selectOption('20');
+ await overnight.locator('[data-apply]').click();
+ await act(waterGroup,'review').click();
+ assert.deepEqual(await reviewedDays(waterGroup),['Monday','Saturday','Sunday']);
+ assert.match(await waterGroup.locator('[data-affected-days]').innerText(),/Monday, Saturday, Sunday/);
+ const carry=await waterGroup.locator('[data-carry-days]').innerText();
+ assert.match(carry,/Monday .*Off → On/);
+ assert.match(carry,/Sunday .*Off → On/);
+ assert.doesNotMatch(carry,/Saturday/);
+ assert.equal((await writeCalls(waterGroup)).length,0);
+ await save(waterGroup);
+ const waterDays=(await lastWrite(waterGroup)).service_data.days;
+ assert.deepEqual(Object.keys(waterDays).sort(),['Monday','Saturday','Sunday']);
+ for(const name of ['Saturday','Sunday'])assert.equal(waterDays[name].at(-1).time,'22:00');
+ for(const name of ['Sunday','Monday'])assert.equal(waterDays[name][0].time,'00:20');
+ assert.equal(waterDays.Monday[1].time,'00:30');
+ assert.equal((await writeCalls(waterGroup)).length,1);
+ await waterGroup.close();
+ pass('grouped hot-water edits reject overnight conflicts atomically and review every spillover day across the week boundary');
+
+ for(const [id,mode] of [[upstairs,'None'],['climate.downstairs','Geofence'],[dhw,'Timed']]){
+   const creation=await newPage('config_entry=account-a',375);
+   await card(creation,id).waitFor();
+   await creation.evaluate(({id,mode})=>Object.assign(window.__test.stores[id],{
+     days:{},grouping_keys:{},schedule_type:mode,requires_full_week:true
+   }),{id,mode});
+   await card(creation,id).click();
+   await control(creation,mode==='Geofence'?'timed':'create').click();
+   assert.equal(await week(creation,'day').count(),1);
+   await week(creation,'add').click();
+   const add=dialog(creation);
+   await setStart(add,id===dhw?'23:00':'07:00');
+   if(id===dhw){
+     await add.getByLabel('End hour',{exact:true}).selectOption('01');
+     await add.getByLabel('End minute',{exact:true}).selectOption('00');
+   }else await add.getByLabel(/temperature/i).fill('20');
+   await add.locator('[data-apply]').click();
+   // Switching editors must keep the same draft, including the overnight split.
+   await act(creation,'manual-week').click();
+   await act(creation,'visual-week').click();
+   await act(creation,'review').click();
+   assert.deepEqual(await reviewedDays(creation),allDays);
+   assert.equal((await writeCalls(creation)).length,0);
+   if(id!==dhw){
+     assert.ok(await act(creation,'save').isDisabled());
+     await creation.locator('#confirm-conversion').check();
+   }
+   await save(creation);
+   assert.equal((await writeCalls(creation)).length,1);
+   const request=await lastWrite(creation);
+   assert.equal(request.service,id===dhw?'set_hot_water_schedule':'set_heating_schedule_mode');
+   if(id!==dhw)assert.equal(request.service_data.confirm_change,true);
+   const created=request.service_data.days;
+   assert.deepEqual(Object.keys(created),allDays);
+   for(const rows of Object.values(created)){
+     if(id===dhw)assert.deepEqual(rows.map(p=>[p.time,p.state]),[['01:00','Off'],['23:00','On']]);
+     else assert.deepEqual(rows.map(p=>[p.time,p.temperature]),[['07:00',20]]);
+   }
+   await creation.close();
+   pass('grouped '+(id===dhw?'overnight hot-water':'heating')+' creation from '+mode+' survives manual editor round trip and saves all seven days once');
+ }
+
+ const selectionPage=await identicalHeating(320);
+ await card(selectionPage,upstairs).click();await ready(selectionPage);
+ await chooseDay(selectionPage,'only-day','Tuesday').click();
+ for(const temp of [22,19]){
+   await editTemperature(selectionPage,temp);
+   await act(selectionPage,'review').click();
+   assert.deepEqual(await reviewedDays(selectionPage),['Tuesday']);
+   await save(selectionPage);
+ }
+ assert.equal(await week(selectionPage,'day').count(),1);
+ const checkTuesday=async()=>{
+   const selected=week(selectionPage,'toggle-day').and(selectionPage.locator('[aria-pressed=true]'));
+   assert.deepEqual(await selected.evaluateAll(nodes=>nodes.map(n=>n.dataset.target)),['Tuesday']);
+ };
+ await checkTuesday();
+ await control(selectionPage,'backup').click();await goBack(selectionPage);await checkTuesday();
+ await week(selectionPage,'grouped').click();await checkTuesday();
+ await act(selectionPage,'load').click();await checkTuesday();
+ await editTemperature(selectionPage,23);
+ await act(selectionPage,'review').click();
+ assert.deepEqual(await reviewedDays(selectionPage),['Tuesday']);
+ await save(selectionPage);
+ assert.deepEqual(Object.keys((await lastWrite(selectionPage)).service_data.days),['Tuesday']);
+ await selectionPage.close();
+ pass('Tuesday stays isolated after rejoining a saved week, Backups, active view selection and reload');
+
+ const lateImport=await identicalHeating(1200);
+ await lateImport.evaluate(id=>Object.assign(window.__test.stores[id],{
+   schedule_type:'Geofence',requires_conversion:true,requires_full_week:true,
+   geofence_settings:{home_temperature:20,away_temperature:16,has_sleep:false}
+ }),upstairs);
+ await card(lateImport,upstairs).click();
+ await control(lateImport,'backup').click();
+ // Hold the file read across navigation and confirmation, then finish it before Save.
+ await lateImport.evaluate(()=>{
+   const read=File.prototype.text;
+   File.prototype.text=async function(){
+     const text=await read.call(this);
+     return new Promise(resolve=>{window.__test.finishRead=()=>resolve(text);});
+   };
+ });
+ const lateBackup={format:'resideo-native-schedule-v1',schedule_kind:'heating',temperature_unit:'Celsius',
+   schedule_type:'Timed',days:Object.fromEntries(allDays.map(d=>[d,[{time:'06:00',temperature:13}]]))};
+ await lateImport.locator('#file').setInputFiles({name:'slow.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(lateBackup))});
+ await lateImport.waitForFunction(()=>typeof window.__test.finishRead==='function');
+ await goBack(lateImport);
+ await control(lateImport,'timed').click();
+ await editTemperature(lateImport,23);
+ await act(lateImport,'review').click();
+ await lateImport.locator('#confirm-conversion').check();
+ const reviewed=await lateImport.locator('.reviewday').allTextContents();
+ await lateImport.evaluate(()=>{window.__test.finishRead();return new Promise(resolve=>setTimeout(resolve,0));});
+ assert.deepEqual(await lateImport.locator('.reviewday').allTextContents(),reviewed);
+ assert.equal((await writeCalls(lateImport)).length,0);
+ await save(lateImport);
+ for(const rows of Object.values((await lastWrite(lateImport)).service_data.days)){
+   assert.equal(rows.length,2);
+   assert.equal(rows[0].temperature,23);
+   assert.equal(rows[0].source_time,'07:15');
+ }
+ await lateImport.close();
+ pass('a late backup cannot replace a reviewed and confirmed Timed conversion or strip retained settings');
+
+ const regroup=await identicalHeating(1200);
+ await regroup.evaluate(id=>{
+   const store=window.__test.stores[id];
+   // Monday originally encodes 69 °F. The other days encode 68 °F.
+   for(const rows of Object.values(store.days))rows[0].temperature=20;
+   store.days.Monday[0].temperature=20.555556;
+   store.grouping_keys.Monday[0]='1';
+   store.settings_keys={'1':''};
+ },upstairs);
+ await card(regroup,upstairs).click();await ready(regroup);
+ assert.equal(await week(regroup,'day').count(),2);
+ await editTemperature(regroup,20);
+ assert.equal(await week(regroup,'day').count(),1);
+ await act(regroup,'review').click();
+ assert.deepEqual(await reviewedDays(regroup),['Monday']);
+ assert.equal((await writeCalls(regroup)).length,0);
+ await regroup.close();
+ pass('replacing a Fahrenheit-derived setpoint regroups matching days before save without widening the write');
+
+ const hiddenCarry=await identicalHeating(1200);
+ await hiddenCarry.evaluate(id=>{
+   const store=window.__test.stores[id];
+   store.days.Sunday[1].temperature=19;
+   store.grouping_keys.Sunday=['fan-a','fan-b'];
+ },upstairs);
+ await card(hiddenCarry,upstairs).click();await ready(hiddenCarry);
+ await day(hiddenCarry,'Sunday').click();
+ await (await edit(hiddenCarry,1)).locator('[data-remove]').click();
+ await act(hiddenCarry,'review').click();
+ assert.deepEqual(await reviewedDays(hiddenCarry),['Sunday']);
+ assert.match(await hiddenCarry.locator('[data-carry-days]').innerText(),/Monday/);
+ assert.doesNotMatch(await hiddenCarry.locator('.review').innerText(),/fan-a|fan-b/);
+ assert.equal((await writeCalls(hiddenCarry)).length,0);
+ await hiddenCarry.close();
+ pass('review warns about inherited Monday settings even when Sunday temperatures are equal');
+
+ const mixed=await newPage('config_entry=account-a');
+ await card(mixed,upstairs).waitFor();
+ await mixed.evaluate(id=>{
+   const b=window.__test.stores[id];
+   b.days.Monday=[{time:'07:00',temperature:20.555556}];
+   b.days.Tuesday=structuredClone(b.days.Monday);
+   b.grouping_keys={Monday:['native'],Tuesday:[''],Wednesday:['fan','']};
+   b.settings_keys={native:''};
+   b.precision_keys={Monday:['exact'],Tuesday:[''],Wednesday:['','']};
+ },upstairs);
+ await card(mixed,upstairs).click();await ready(mixed);
+ await week(mixed,'copy').click();
+ for(const name of ['Tuesday','Wednesday'])await dialog(mixed).locator('[name=target][value='+name+']').check();
+ await dialog(mixed).locator('[data-apply]').click();
+ await act(mixed,'review').click();
+ assert.deepEqual(await reviewedDays(mixed),['Tuesday','Wednesday']);
+ assert.match(await mixed.locator('.modal').innerText(),/native setpoint changes/);
+ await save(mixed);
+ const mixedDays=(await lastWrite(mixed)).service_data.days;
+ for(const name of ['Tuesday','Wednesday'])assert.deepEqual(mixedDays[name][0].temperature_source,{day:'Monday',index:0});
+ await mixed.close();
+ pass('mixed native precision copies include the reviewed source for both identical-looking and changed destinations');
+
+ const interruptedGeo=await newPage('config_entry=account-a&entity='+upstairs);
+ await ready(interruptedGeo);
+ await interruptedGeo.locator(element).evaluate(async editor=>{
+   editor._config={...editor._config,dialog:true,mode:'Geofence'};
+   await editor._openControl('geofence');
+   editor._geoDraft={home_temperature:20,away_temperature:16};
+   editor._beginReview();editor._conversionConfirmed=true;
+   window.__test.delayNextWrite=true;
+   window.__test.saving=editor.saveSchedule();
+ });
+ await interruptedGeo.waitForFunction(()=>!!window.__test.resumeWrite);
+ await interruptedGeo.locator(element).evaluate(async editor=>{
+   const parent=editor.parentNode;
+   editor.remove();parent.append(editor);
+   const read=editor._readSchedule.bind(editor);
+   let release;
+   editor._readSchedule=()=>new Promise(resolve=>{release=resolve;});
+   const loading=editor.loadSchedule(true);
+   editor.remove();parent.append(editor);
+   window.__test.resumeWrite();await window.__test.saving;
+   release(await read());await loading;
+   editor._readSchedule=read;
+ });
+ assert.ok(await act(interruptedGeo,'discard').isEnabled());
+ assert.ok(await act(interruptedGeo,'sleep-create').isDisabled());
+ await act(interruptedGeo,'discard').click();
+ await interruptedGeo.locator('dialog[open] [data-leave]').click();
+ await interruptedGeo.getByText(/Review your Geofencing changes/).waitFor();
+ assert.ok(await act(interruptedGeo,'review').isEnabled());
+ assert.equal(await act(interruptedGeo,'discard').count(),0);
+ assert.equal((await writeCalls(interruptedGeo)).length,1);
+ await interruptedGeo.close();
+ pass('Geofence popup keeps a working reload after interrupting both the write and its recovery read');
+
+ const interrupted=await newPage('config_entry=account-a&entity='+upstairs,360);
+ await ready(interrupted);await editTemperature(interrupted,23);
+ await act(interrupted,'review').click();
+ assert.match(await interrupted.locator('.modal').innerText(),/Nothing has been sent/);
+ await interrupted.evaluate(()=>{window.__test.delayNextWrite=true;});
+ await act(interrupted,'save').click();
+ await interrupted.waitForFunction(()=>!!window.__test.resumeWrite);
+ const pendingText=await interrupted.locator('.modal').innerText();
+ assert.match(pendingText,/Waiting for confirmation/);
+ assert.doesNotMatch(pendingText,/Nothing has been sent/);
+ assert.ok(await act(interrupted,'save').isDisabled());
+ await interrupted.locator(element).evaluate(editor=>{
+   const parent=editor.parentNode;
+   editor.remove();
+   parent.append(editor);
+ });
+ await interrupted.getByText(/The save was interrupted/).waitFor();
+ assert.equal(await act(interrupted,'save').count(),0);
+ assert.ok(await act(interrupted,'review').isDisabled());
+ await interrupted.evaluate(()=>window.__test.resumeWrite());
+ await interrupted.waitForFunction(id=>window.__test.stores[id].revision!=='r0',upstairs);
+ assert.ok(await act(interrupted,'review').isDisabled());
+ await interrupted.getByRole('button',{name:'Discard & reload'}).click();
+ await interrupted.locator('dialog[open] [data-leave]').click();
+ await interrupted.getByText(/Loaded from Resideo/).waitFor();
+ await editTemperature(interrupted,22);
+ assert.ok(await act(interrupted,'review').isEnabled());
+ assert.equal((await writeCalls(interrupted)).length,1);
+ await interrupted.close();
+ pass('pending save shows dispatch status and interrupted review requires reload even after late success');
+
+ const duplicatePage=await identicalHeating(320);
+ await duplicatePage.evaluate(id=>{
+   const store=window.__test.stores[id];
+   store.days.Monday=[{time:'07:00:00',temperature:19},{time:'07:00:00',temperature:21}];
+   store.grouping_keys.Monday=['room-a','room-b'];
+ },upstairs);
+ await card(duplicatePage,upstairs).click();await ready(duplicatePage);
+ await control(duplicatePage,'backup').click();
+ assert.ok(await act(duplicatePage,'export').isDisabled());
+ assert.match(await duplicatePage.locator('[data-duplicate-warning]').innerText(),/Monday.*Save and reload/);
+ await expectNoOverflow(duplicatePage);
+ const referenceDownload=duplicatePage.waitForEvent('download');
+ await act(duplicatePage,'reference').click();
+ const reference=await referenceDownload;
+ assert.match(reference.suggestedFilename(),/reference-only/);
+ const referenceBytes=fs.readFileSync(await reference.path());
+ const snapshot=JSON.parse(referenceBytes);
+ assert.equal(snapshot.format,'resideo-native-reference-v1');
+ assert.deepEqual(snapshot.days.Monday,[{time:'07:00',temperature:19},{time:'07:00',temperature:21}]);
+ await duplicatePage.locator('#file').setInputFiles({name:reference.suggestedFilename(),mimeType:'application/json',buffer:referenceBytes});
+ await duplicatePage.getByText(/This reference file cannot be imported/).waitFor();
+ await goBack(duplicatePage);
+ const moveSecond=await edit(duplicatePage,1);
+ await setStart(moveSecond,'08:00');
+ await moveSecond.locator('[data-apply]').click();
+ await act(duplicatePage,'review').click();
+ const repairReview=await duplicatePage.locator('[data-duplicate-repair]').innerText();
+ assert.match(repairReview,/Original row 1.*07:00/);
+ assert.match(repairReview,/Original row 2.*08:00/);
+ assert.doesNotMatch(repairReview,/removed/);
+ assert.deepEqual(await reviewedDays(duplicatePage),['Monday']);
+ await expectNoOverflow(duplicatePage);
+ assert.equal((await writeCalls(duplicatePage)).length,0);
+ await save(duplicatePage);
+ const repair=(await lastWrite(duplicatePage)).service_data;
+ assert.equal(repair.expected_revision,'r0');
+ assert.deepEqual(repair.days,{Monday:[
+   {time:'07:00',temperature:19,source_time:'07:00',source_index:0},
+   {time:'08:00',temperature:21,source_time:'07:00',source_index:1}
+ ]});
+ await control(duplicatePage,'backup').click();
+ assert.equal(await act(duplicatePage,'reference').count(),0);
+ assert.ok(await act(duplicatePage,'export').isEnabled());
+ const repairedDownload=duplicatePage.waitForEvent('download');
+ await act(duplicatePage,'export').click();
+ const repairedBytes=fs.readFileSync(await (await repairedDownload).path());
+ await duplicatePage.locator('#file').setInputFiles({name:'repaired.json',mimeType:'application/json',buffer:repairedBytes});
+ await duplicatePage.getByText(/Backup imported into draft only/).waitFor();
+ assert.equal((await writeCalls(duplicatePage)).length,1);
+ await duplicatePage.close();
+ pass('duplicate schedules offer a reference only until repaired, then export an importable backup');
+ pass('duplicate clock repair reviews both original row identities before saving only the corrected day');
+
+ const waterRepair=await newPage('config_entry=account-a');
+ await card(waterRepair,dhw).waitFor();
+ await waterRepair.evaluate(id=>{
+   window.__test.stores[id].days={Monday:['On','On','Off','Off'].map((state,i)=>({state,time:'0'+i+':00:00'}))};
+ },dhw);
+ await card(waterRepair,dhw).click();await ready(waterRepair);
+ const repairSecond=await edit(waterRepair,1);
+ await setStart(repairSecond,'02:30');
+ await repairSecond.locator('[data-apply]').click();
+ await act(waterRepair,'review').click();
+ assert.deepEqual(await reviewedDays(waterRepair),['Monday']);
+ await save(waterRepair);
+ assert.deepEqual((await lastWrite(waterRepair)).service_data.days.Monday.map(p=>[p.time,p.state]),
+   [['00:00','On'],['02:00','Off'],['02:30','On'],['03:00','Off']]);
+ await waterRepair.close();
+ pass('a redundant hot-water transition can move across another edge to restore valid windows');
+
+ // Exercise the real scheduler with the same response envelope as the HA
+ // profile service. Each target owns its snapshots. Cloud writes are counted
+ // separately so editing a saved copy can never silently become a live save.
+ const profilesPage=await newPage('config_entry=account-a',320);
+ await card(profilesPage,upstairs).waitFor();
+ await profilesPage.evaluate(()=>{
+   const api=window.__hass.connection, send=api.sendMessagePromise.bind(api);
+   const local=new Map(), state=window.__test;
+   state.profileCalls=[];state.profileWrites=0;
+   const heat=state.stores['climate.upstairs'];
+   heat.grouping_keys=Object.fromEntries(Object.entries(heat.days).map(([day,rows])=>[day,rows.map(()=>'')]));
+   for(const store of Object.values(state.stores))store.profiles={items:[],active:'Custom'};
+   api.sendMessagePromise=async req=>{
+     if(req.service!=='manage_schedule_profile')return send(req);
+     const id=req.target.entity_id, cloud=state.stores[id], data=req.service_data;
+     const {operation:op,profile,new_name:name}=data;
+     state.profileCalls.push({id,...structuredClone(data)});
+     if(!local.has(id))local.set(id,new Map());
+     const saved=local.get(id), existing=saved.get(profile);
+     const tag='p'+state.profileCalls.length;
+     if(profile && (!existing || existing.version!==data.version))throw Error('Stale profile');
+     const base=existing?.schedule || cloud;
+     const answer={};
+     if(op==='get')answer.schedule=structuredClone(base);
+     else if(op==='create'||op==='update'){
+       if(data.expected_revision!==base.revision)throw Error('Wrong draft revision');
+       const draft=structuredClone(base);
+       delete draft.profiles;
+       draft.revision='saved-'+tag;
+       Object.assign(draft.days,data.days);
+       if(data.geofence)Object.assign(draft.geofence_settings,data.geofence);
+       saved.set(name || profile,{version:tag,schedule:draft});
+     }else if(op==='duplicate'||op==='rename'){
+       saved.set(name,{version:tag,schedule:structuredClone(base)});
+       if(op==='rename')saved.delete(profile);
+     }else if(op==='delete')saved.delete(profile);
+     else if(op==='apply'){
+       if(data.expected_revision!==cloud.revision)throw Error('Live schedule changed. No write was sent');
+       if(state.profileUnconfirmed)return {response:{[id]:{status:'readback_unconfirmed',verification_status:'unconfirmed',message:'Unconfirmed'}}};
+       const skip=cloud.profiles.active===profile;
+       if(!skip){
+         Object.assign(cloud,structuredClone(base),{revision:'live-'+tag});
+         state.profileWrites++;
+       }
+       Object.assign(answer,cloud,{verification_status:'verified',write_skipped:skip,write_accepted:!skip});
+     }else throw Error('Unexpected operation');
+     const same=s=>JSON.stringify([s.days,s.geofence_settings])===JSON.stringify([cloud.days,cloud.geofence_settings]);
+     cloud.profiles={
+       active:[...saved].find(([,v])=>same(v.schedule))?.[0] || 'Custom',
+       items:[...saved].map(([name,v])=>({name,revision:v.version,schedule_type:v.schedule.schedule_type}))
+     };
+     return {response:{[id]:structuredClone({...answer,profiles:cloud.profiles})}};
+   };
+ });
+ const pp=profilesPage;
+ const profileButton=op=>pp.locator('[data-profile="'+op+'"]').first();
+ const profilePick=pp.locator('[data-profile-picker]'), match=pp.locator('[data-profile-active]');
+ const confirmProfile=async (op,name)=>{
+   await profileButton(op).click();
+   if(name)await dialog(pp).locator('[name=profile]').fill(name);
+   await dialog(pp).locator('[data-profile-confirm]').click();
+ };
+ const lastProfile=()=>pp.evaluate(()=>window.__test.profileCalls.at(-1));
+ await card(pp,upstairs).click();
+ await ready(pp);
+ assert.equal(await match.innerText(),'Custom');
+ await confirmProfile('create','Normal');
+ await editTemperature(pp,23);
+ await confirmProfile('create','Cold weather');
+ assert.equal((await lastProfile()).days.Monday[0].temperature,23);
+ assert.equal(await profilePick.inputValue(),'Cold weather');
+ assert.equal(await match.innerText(),'Normal');
+ assert.equal((await routine(pp,upstairs)).days.Monday[0].temperature,19);
+ await expectNoOverflow(pp);
+ pass('mobile profile creation snapshots unsent edits without changing the cloud routine');
+ await confirmProfile('duplicate','Extra');
+ await confirmProfile('rename','Extra <routine> & "test"');
+ assert.equal(await profilePick.inputValue(),'Extra <routine> & "test"');
+ await profileButton('delete').click();
+ await dialog(pp).locator('[data-profile-cancel]').click();
+ assert.equal(await profilePick.locator('option').count(),3);
+ await confirmProfile('delete');
+ assert.equal(await profilePick.locator('option').count(),2);
+ pass('saved names are escaped, copies can be renamed and deletion requires confirmation');
+ await profilePick.selectOption('Cold weather');
+ await chooseDay(pp,'only-day','Monday').click();
+ await profileButton('edit').click();
+ await editTemperature(pp,24);
+ assert.equal(await act(pp,'review').count(),0);
+ await act(pp,'manual-week').click();
+ assert.equal(await act(pp,'review').count(),0);
+ await act(pp,'visual-week').click();
+ await confirmProfile('update');
+ assert.match((await lastProfile()).expected_revision,/^saved-/);
+ assert.equal((await lastProfile()).days.Monday[0].temperature,24);
+ assert.deepEqual(Object.keys((await lastProfile()).days),['Monday']);
+ assert.equal(await chooseDay(pp,'toggle-day','Sunday').getAttribute('aria-pressed'),'false');
+ assert.equal((await writeCalls(pp)).length,0);
+ assert.equal(await pp.evaluate(()=>window.__test.profileWrites),0);
+ pass('grouped and individual profile editing use the saved revision and expose no cloud save');
+ await profileButton('apply').click();
+ assert.equal(await dialog(pp).locator('.reviewday').count(),7);
+ assert.match(await dialog(pp).innerText(),/fan and room/i);
+ await dialog(pp).locator('[data-profile-cancel]').click();
+ assert.equal(await pp.evaluate(()=>window.__test.profileWrites),0);
+ await confirmProfile('apply');
+ assert.equal((await lastProfile()).expected_revision,'r0');
+ assert.equal((await routine(pp,upstairs)).days.Monday[0].temperature,24);
+ assert.equal(await match.innerText(),'Cold weather');
+ await confirmProfile('apply');
+ assert.equal(await pp.evaluate(()=>window.__test.profileWrites),1);
+ assert.match(await pp.locator('.status').innerText(),/already matches/);
+ pass('manual review covers seven days and retained settings, cancellation, verified apply and no-op');
+ await goBack(pp);
+ await card(pp,dhw).click();
+ await ready(pp);
+ assert.equal(await profilePick.isDisabled(),true);
+ await confirmProfile('create','Normal');
+ assert.equal((await lastProfile()).id,dhw);
+ await profileButton('edit').click();
+ await removeFirst(pp);
+ await confirmProfile('update');
+ assert.ok((await lastProfile()).days.Monday);
+ await confirmProfile('apply');
+ assert.equal((await lastProfile()).id,dhw);
+ pass('hot water owns separate named profiles and supports local window edits and reviewed application');
+ await goBack(pp);
+ await card(pp,'climate.downstairs').click();
+ await confirmProfile('create','Home');
+ await profileButton('edit').click();
+ await pp.locator('[data-geo=home_temperature]').fill('21');
+ await confirmProfile('update');
+ assert.deepEqual((await lastProfile()).geofence,{home_temperature:21,away_temperature:16});
+ await profileButton('apply').click();
+ assert.match(await dialog(pp).innerText(),/Geofencing stays enabled/);
+ await dialog(pp).locator('[data-profile-confirm]').click();
+ assert.equal((await routine(pp,'climate.downstairs')).schedule_type,'Geofence');
+ await pp.evaluate(()=>{
+   window.__test.stores['climate.downstairs'].profiles.items[0].schedule_type='Timed';
+ });
+ await act(pp,'load').click();
+ assert.equal(await profileButton('apply').isDisabled(),true);
+ assert.equal(await profileButton('edit').isDisabled(),true);
+ pass('Geofencing profiles keep their mode, omit unchanged Sleep and cannot apply across schedule types');
+ await goBack(pp);
+ await card(pp,upstairs).click();
+ await profilePick.selectOption('Normal');
+ await profileButton('apply').click();
+ await pp.evaluate(id=>window.__test.stores[id].revision='external',upstairs);
+ await dialog(pp).locator('[data-profile-confirm]').click();
+ assert.match(await pp.locator('.status').innerText(),/No write was sent/);
+ await act(pp,'load').click();
+ await pp.evaluate(()=>window.__test.profileUnconfirmed=true);
+ await confirmProfile('apply');
+ assert.equal(await profileButton('apply').isDisabled(),true);
+ assert.match(await pp.locator('.status').innerText(),/reload/);
+ await pp.close();
+ pass('a stale review is rejected and an unconfirmed profile blocks another apply until reload');
+
  assert.deepEqual(errors,[]);
  pass('no browser JavaScript errors across panel, entry link or mode switch popup');
  console.log('Browser acceptance checks:',checks);

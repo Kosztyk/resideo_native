@@ -545,6 +545,294 @@ class ProtocolTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(json.loads(body), {"mode": mode})
                 self.assertEqual(self.client.devices["T6-test"].raw, before)
 
+    def _flycatcher_fan(self):
+        """Cache a T9 alongside Jasper. Subsequent changes simulate fresh cloud state."""
+        raw = deepcopy(self.payload[0]["devices"][1])
+        raw.update(
+            deviceID="T9-test", deviceType="FlyCatcher", deviceModel="FlyCatcher",
+            scheduleStatus="Resume", scheduleType={"scheduleType": "Timed"},
+            settings={"fan": {
+                "allowedModes": ["On", "Auto", "Circulate"],
+                "changeableValues": {"mode": "Auto"},
+            }},
+        )
+        raw["thermostat"]["changeableValues"].update(
+            thermostatSetpointStatus="NoHold", nextPeriodTime="06:05:00",
+        )
+        self.payload[0]["devices"].append(raw)
+        self.client.devices = parse_locations(deepcopy(self.payload))
+        return raw
+
+    async def test_flycatcher_fan_posts_only_app_hold_fields_from_fresh_state(self):
+        from protocol.rooms import parse_room_priority
+
+        raw = self._flycatcher_fan()
+        device = self.client.devices["T9-test"]
+        device.room_priority = parse_room_priority({
+            "status": "NoHold",
+            "currentPriority": {"priorityType": "PickARoom", "selectedRooms": [1],
+                                "rooms": [{"id": 1, "roomName": "Office"}]},
+        })
+        self.assertEqual(device.room_priority.selected_rooms, (1,))
+        before = deepcopy(self.client.devices)
+        values = raw["thermostat"]["changeableValues"]
+        raw["vacationHold"] = {"enabled": False}
+        permanent = {"HoldStatus": "PermanentHold"}
+        temporary = {"HoldStatus": "TemporaryHold"}
+        next_period = {"HoldStatus": "HoldUntil", "HoldUntil": "06:05"}
+        for schedule, status, hold, expiry, mode, expected in (
+            ("Timed", "Resume", "NoHold", None, "On", next_period),
+            ("Timed", "Resume", "TemporaryHold", "12:30:00", "Auto", next_period),
+            ("Timed", "Resume", "HoldUntil", "00:00:00", "Circulate",
+             {"HoldStatus": "HoldUntil", "HoldUntil": "00:00"}),
+            ("Timed", "Resume", "HoldUntil", "22:45", "On",
+             {"HoldStatus": "HoldUntil", "HoldUntil": "22:45"}),
+            ("Timed", "Resume", "PermanentHold", None, "Auto", permanent),
+            ("Timed", "Pause", "NoHold", None, "Circulate", permanent),
+            ("None", "Resume", "NoHold", None, "Auto", permanent),
+            ("Geofence", "Resume", "NoHold", None, "Circulate", temporary),
+            ("Geofence", "Resume", "PermanentHold", None, "On", temporary),
+        ):
+            with self.subTest(schedule=schedule, status=status, hold=hold, expiry=expiry):
+                raw["scheduleStatus"] = status
+                raw["scheduleType"]["scheduleType"] = schedule
+                values.update(thermostatSetpointStatus=hold, holdUntil=expiry)
+                self.calls.clear()
+                await self.client.set_fan_mode("T9-test", mode)
+                self.assertEqual([(m, p) for m, p, _, _ in self.calls], [
+                    ("GET", "/api/v4/locations"),
+                    ("POST", "/api/v2/locations/123/devices/T9-test/fan/changeableValues"),
+                ])
+                self.assertEqual(json.loads(self.calls[-1][3]), {"mode": mode, **expected})
+                self.assertEqual(self.client.devices, before)
+                # The next case exercises a genuine change from this selection.
+                raw["settings"]["fan"]["changeableValues"]["mode"] = mode
+
+    async def test_flycatcher_fan_same_selection_never_changes_hold(self):
+        raw = self._flycatcher_fan()
+        # The cached value can lag a wall or app change. Only the fresh GET counts.
+        self.client.devices["T9-test"].fan_settings["changeableValues"]["mode"] = "On"
+        for schedule, hold in (
+            ("Timed", "NoHold"), ("Geofence", "PermanentHold"), ("Timed", "HoldUntil")
+        ):
+            with self.subTest(schedule=schedule, hold=hold):
+                raw["scheduleType"]["scheduleType"] = schedule
+                raw["thermostat"]["changeableValues"]["thermostatSetpointStatus"] = hold
+                self.calls.clear()
+                await self.client.set_fan_mode("T9-test", "Auto")
+                self.assertEqual([(m, p) for m, p, _, _ in self.calls],
+                                 [("GET", "/api/v4/locations")])
+
+    async def test_flycatcher_fan_fresh_difference_wins_over_matching_cache(self):
+        raw = self._flycatcher_fan()
+        raw["settings"]["fan"]["changeableValues"]["mode"] = "On"
+        await self.client.set_fan_mode("T9-test", "Auto")
+        self.assertEqual([m for m, *_ in self.calls], ["GET", "POST"])
+
+    async def test_flycatcher_fan_unknown_current_mode_cannot_safely_change_hold(self):
+        raw = self._flycatcher_fan()
+        raw["settings"]["fan"].pop("changeableValues")
+        with self.assertRaises(CommandError):
+            await self.client.set_fan_mode("T9-test", "Auto")
+        self.assertEqual([m for m, *_ in self.calls], ["GET"])
+
+    async def test_flycatcher_fan_duplicate_pending_and_rapid_reversal(self):
+        raw = self._flycatcher_fan()
+        await self.client.set_fan_mode("T9-test", "On")
+        await self.client.set_fan_mode("T9-test", "On")
+        self.assertEqual([m for m, *_ in self.calls], ["GET", "POST", "GET"])
+        self.calls.clear()
+
+        async def expose_prior_change(delay):
+            self.assertFalse(self.client._command_lock.locked())
+            raw["settings"]["fan"]["changeableValues"]["mode"] = "On"
+            raw["thermostat"]["changeableValues"]["thermostatSetpointStatus"] = "PermanentHold"
+
+        with patch.object(client_module, "asyncio", wraps=asyncio) as local_asyncio:
+            local_asyncio.sleep.side_effect = expose_prior_change
+            await self.client.set_fan_mode("T9-test", "Auto")
+        self.assertEqual([m for m, *_ in self.calls], ["GET", "GET", "POST"])
+        self.assertEqual(json.loads(self.calls[-1][3]), {
+            "mode": "Auto", "HoldStatus": "PermanentHold",
+        })
+
+    async def test_flycatcher_fan_stale_reversal_fails_without_hold_write(self):
+        self._flycatcher_fan()
+        await self.client.set_fan_mode("T9-test", "On")
+        self.calls.clear()
+        with (
+            patch.object(client_module, "_FAN_RECHECK_DELAYS", (0, 0)),
+            self.assertRaisesRegex(CommandError, "unconfirmed"),
+        ):
+            await self.client.set_fan_mode("T9-test", "Auto")
+        self.assertEqual([m for m, *_ in self.calls], ["GET"] * 3)
+
+    async def test_flycatcher_fan_can_retry_after_expired_or_failed_request(self):
+        self._flycatcher_fan()
+        path = "/api/v2/locations/123/devices/T9-test/fan/changeableValues"
+        self.failures[path] = 400
+        with self.assertRaises(CommandError):
+            await self.client.set_fan_mode("T9-test", "On")
+        self.failures.clear()
+        with patch.object(client_module, "_FAN_PENDING_SECONDS", 0):
+            await self.client.set_fan_mode("T9-test", "On")
+        await self.client.set_fan_mode("T9-test", "On")
+        self.assertEqual([m for m, *_ in self.calls], ["GET", "POST"] * 3)
+
+    async def test_flycatcher_fan_expiry_during_reversal_cannot_confirm_stale_auto(self):
+        self._flycatcher_fan()
+        with (
+            patch.object(client_module, "time", wraps=time) as clock,
+            patch.object(client_module, "asyncio", wraps=asyncio) as local_asyncio,
+            patch.object(self.client, "_update_flycatcher_rooms"),
+        ):
+            for poll in (False, True):
+                with self.subTest(poll_clears_expired_request=poll):
+                    clock.monotonic.return_value = 0
+                    await self.client.set_fan_mode("T9-test", "On")
+                    self.calls.clear()
+                    clock.monotonic.return_value = 12
+
+                    async def advance(delay, *, run_poll=poll):
+                        clock.monotonic.return_value += delay
+                        if run_poll and clock.monotonic.return_value >= 30:
+                            await self.client.update()
+
+                    local_asyncio.sleep.side_effect = advance
+                    with self.assertRaisesRegex(CommandError, "unconfirmed"):
+                        await self.client.set_fan_mode("T9-test", "Auto")
+                    self.assertEqual(clock.monotonic.return_value, 34)
+                    self.assertTrue(all(m == "GET" for m, *_ in self.calls))
+                    # A separate command starts after expiry and can safely
+                    # accept the freshly reported Auto without another write.
+                    self.calls.clear()
+                    await self.client.set_fan_mode("T9-test", "Auto")
+                    self.assertEqual([m for m, *_ in self.calls], ["GET"])
+
+    async def test_flycatcher_fan_poll_ack_allows_subsequent_external_changes(self):
+        raw = self._flycatcher_fan()
+        await self.client.set_fan_mode("T9-test", "On")
+        raw["settings"]["fan"]["changeableValues"]["mode"] = "On"
+        with patch.object(self.client, "_update_flycatcher_rooms"):
+            await self.client.update()
+        raw["settings"]["fan"]["changeableValues"]["mode"] = "Auto"
+        self.calls.clear()
+        await self.client.set_fan_mode("T9-test", "On")
+        self.assertEqual([m for m, *_ in self.calls], ["GET", "POST"])
+
+    async def test_flycatcher_fan_overlapping_poll_does_not_hide_reversal(self):
+        raw = self._flycatcher_fan()
+        await self.client.set_fan_mode("T9-test", "On")
+        original = self.client._request
+        first = True
+
+        async def delayed_get(method, path, *args):
+            nonlocal first
+            response = await original(method, path, *args)
+            if first:
+                first = False
+                # A separate poll confirms On while the reversal's old Auto
+                # response is in flight. The reversal still needs a fresh read.
+                raw["settings"]["fan"]["changeableValues"]["mode"] = "On"
+                await self.client.update()
+            return response
+
+        with (
+            patch.object(client_module, "_FAN_RECHECK_DELAYS", (0,)),
+            patch.object(self.client, "_update_flycatcher_rooms"),
+            patch.object(self.client, "_request", delayed_get),
+        ):
+            await self.client.set_fan_mode("T9-test", "Auto")
+        self.assertEqual(
+            [json.loads(body)["mode"] for m, _, _, body in self.calls if m == "POST"],
+            ["On", "Auto"],
+        )
+
+    async def test_flycatcher_fan_uses_schedule_alias_and_latest_state_inside_lock(self):
+        raw = self._flycatcher_fan()
+        raw["schedule"] = raw.pop("scheduleType")
+        async with self.client._command_lock:
+            pending = asyncio.create_task(self.client.set_fan_mode("T9-test", "On"))
+            await asyncio.sleep(0)
+            self.assertFalse(self.calls)
+            raw["thermostat"]["changeableValues"].update(
+                thermostatSetpointStatus="HoldUntil", holdUntil="7:02",
+            )
+        await pending
+        self.assertEqual(json.loads(self.calls[-1][3]), {
+            "mode": "On", "HoldStatus": "HoldUntil", "HoldUntil": "07:02",
+        })
+
+    async def test_flycatcher_fan_rejects_unsafe_fresh_state_without_post(self):
+        raw = self._flycatcher_fan()
+        baseline = deepcopy(raw)
+        for overrides, changes in (
+            ({"deviceType": "Jasper", "deviceModel": "Jasper"}, {}),
+            ({"deviceType": "Storm"}, {}),
+            ({"deviceID": "other"}, {}),
+            ({"isAlive": False}, {}),
+            ({"isAlive": "false"}, {}),
+            ({"isAlive": 0}, {}),
+            ({"isAlive": None}, {}),
+            ({"settings": {"fan": {"allowedModes": ["Auto"]}}}, {}),
+            ({"vacationHold": {"enabled": True}}, {}),
+            ({"vacationHold": {"enabled": "false"}}, {}),
+            ({}, {"thermostatSetpointStatus": "VacationHold"}),
+            ({"scheduleStatus": "Pause"}, {"thermostatSetpointStatus": "VacationHold"}),
+            ({}, {"thermostatSetpointStatus": "Unknown"}),
+            ({"scheduleStatus": None}, {}),
+            ({"schedule": {"scheduleType": "Geofence"}}, {}),
+            ({"scheduleType": {"scheduleType": "FutureRoutine"}}, {}),
+            ({"scheduleType": None}, {}),
+            ({}, {"nextPeriodTime": None}),
+            ({}, {"nextPeriodTime": "24:00:00"}),
+            ({}, {"nextPeriodTime": ["10:00"]}),
+            ({}, {"thermostatSetpointStatus": "HoldUntil", "holdUntil": None}),
+            ({}, {"thermostatSetpointStatus": "HoldUntil", "holdUntil": "01:60"}),
+        ):
+            with self.subTest(overrides=overrides, changes=changes):
+                raw.clear()
+                raw.update(deepcopy(baseline))
+                # Each case starts with a confirmed original device. A rejected
+                # target now blocks further commands until fresh discovery.
+                await self.client.update()
+                raw.update(overrides)
+                raw["thermostat"]["changeableValues"].update(changes)
+                self.calls.clear()
+                with self.assertRaises(CommandError):
+                    await self.client.set_fan_mode("T9-test", "On")
+                self.assertEqual([(m, p) for m, p, _, _ in self.calls],
+                                 [("GET", "/api/v4/locations")])
+
+    async def test_flycatcher_fan_rejects_changed_location_without_rerouting(self):
+        self._flycatcher_fan()
+        self.payload[0]["locationID"] = 999
+        with self.assertRaises(CommandError):
+            await self.client.set_fan_mode("T9-test", "On")
+        self.assertEqual([(m, p) for m, p, _, _ in self.calls],
+                         [("GET", "/api/v4/locations")])
+
+    async def test_flycatcher_fan_rejects_off_and_never_falls_back_after_http_errors(self):
+        self._flycatcher_fan()
+        for unsupported in ("Off", "FollowSchedule"):
+            with self.assertRaises(CommandError):
+                await self.client.set_fan_mode("T9-test", unsupported)
+        self.assertFalse(self.calls)
+        locations_path = "/api/v4/locations"
+        fan_path = "/api/v2/locations/123/devices/T9-test/fan/changeableValues"
+        self.failures[fan_path] = 400
+        with self.assertRaises(CommandError):
+            await self.client.set_fan_mode("T9-test", "On")
+        self.assertEqual([(m, p) for m, p, _, _ in self.calls],
+                         [("GET", locations_path), ("POST", fan_path)])
+        self.calls.clear()
+        self.failures.clear()
+        self.failures[locations_path] = 429
+        for _ in range(2):
+            with self.assertRaises(RateLimited):
+                await self.client.set_fan_mode("T9-test", "On")
+        self.assertEqual([(m, p) for m, p, _, _ in self.calls], [("GET", locations_path)])
+
     async def test_fan_rejects_unsupported_modes_models_offline_and_removed_device(self):
         raw = self.payload[0]["devices"][1]
         raw["settings"] = {"fan": {"allowedModes": ["Auto", "On", "FollowSchedule"]}}
@@ -577,6 +865,12 @@ class ProtocolTests(unittest.IsolatedAsyncioTestCase):
             ("Thermostat", "Jasper", True), ("unknown", " jasper ", True),
             (None, "Jasper", True), ("LCC", "Jasper", True),
             ("Jasper", "T6 Pro", True), ("Jasper", "FlyCatcher", False),
+            ("Jasper", "T9", False), ("Jasper", "T10 Pro", False),
+            ("FlyCatcher", "FlyCatcher", True), ("Thermostat", " flycatcher ", True),
+            ("FlyCatcher", "T9", True), ("FlyCatcher", "T10", True),
+            ("Thermostat", "T9", False), ("FlyCatcherFuture", "T10", False),
+            ("FlyCatcher", "Jasper", False), ("Storm", "FlyCatcher", False),
+            ("FlyCatcher", "Storm", False), ("FutureFamily", "FlyCatcher", False),
             ("FlyCatcher T10", "Jasper", False), ("Storm", "Jasper", False),
             ("Jasper", "Houdini", False), ("Blackbeard", "Jasper", False),
             ("Focus Pro", "Jasper", False), ("FutureFamily", "Jasper", False),

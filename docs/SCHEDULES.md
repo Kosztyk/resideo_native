@@ -1,4 +1,24 @@
-# Schedule editor — Resideo Native 0.4.1
+# Schedule editor — Resideo Native 0.5.0
+
+## Named profiles
+
+**Save as profile** stores a named copy in Home Assistant for this target. Save the current routine before trying a different week. Review and apply a saved copy from the editor, or choose a profile in the device's select entity for immediate application. Heating profiles cannot switch between Timed and Geofencing. Hot water has a separate list. See [profiles and automation examples](PROFILES.md).
+
+## Upgrade and verification
+
+Reload open schedules after upgrading. A revision is opaque and belongs to the loaded routine and its known target. Always read a fresh revision before an automated edit. Never reuse a revision from another thermostat or hot-water zone. If the target changes, reload and review again.
+
+When a replacement omits an earlier fan or room option, Resideo can retain it or assign a default. The integration checks for evidence of the earlier settings in the returned periods. If they still appear, the result can include `retained_settings_days` and stay unconfirmed. Check the named days in the app before retrying. Reads can be retried without automatically repeating an uncertain write.
+
+The response-only `sleep_edit_days` describes proposed coverage for a Sleep edit. An older flat Sleep profile can lack reported weekdays. Editing it creates a daily trigger, which the review shows explicitly. An unsupported trigger can be kept unchanged while editing Home or Away, or explicitly removed.
+
+## Save and backup behavior
+
+A pending save may already have reached Resideo. If interrupted, check the app and reload before retrying. Explicit device or location conflicts prevent confirmation. An explicit empty disabled hot-water response is accepted only when clearing the last window under compatible conditions.
+
+When the stored routine contains duplicate start times, download a reference copy if needed. It contains household routine data and cannot be imported as a backup. Repair the identified rows, save and reload before exporting a portable backup. Normal backups retain their existing file format.
+
+For a Celsius display on a Fahrenheit protocol device, the editor and writer use the loaded week to recover uniquely identifiable native setpoints. Truly different hidden settings can keep apparently identical days separate.
 
 After upgrading, hard-refresh the dashboard or reopen the companion app to load the updated editor. For thermostat operating hours, see [Heating and cooling runtime](RUNTIME.md).
 
@@ -7,6 +27,26 @@ After upgrading, hard-refresh the dashboard or reopen the companion app to load 
 Open **Resideo schedules** from the optional sidebar or go to `/resideo-schedules`. The cards show Resideo entities from this Home Assistant installation. A link containing `config_entry` limits the list to that account. The sidebar panel requires an HA administrator. A device's **Schedule editor** entity links directly to the thermostat, and a configured dashboard card opens its pinned entity. Availability and temperature update automatically for listed devices. Use **Refresh device list** after adding, removing or renaming a device in the registry.
 
 For each eligible thermostat or hot-water zone, open the card to load the cloud routine. Offline devices are marked. The editor displays returned read-only heating periods and makes editing available only for supported routine types. A recognized empty schedule can be created or populated from a compatible backup. A failed read is shown as an error.
+
+## Grouped days
+
+The scheduler starts in grouped view for timed heating and hot water. A Monday, Wednesday and Friday routine can form one group even when Tuesday differs. Groups belong to one device. Each day keeps its own periods in Resideo, and opening or changing the view sends no schedule command.
+
+- **Edit together.** Choose a group and check which days are selected before adding, changing or deleting a period. To make an exception, choose **Only** under that day and edit it. To edit one day throughout the week view, choose **Individual days**.
+- **Regroup.** Days with matching settings appear together again automatically. When days rejoin, your selection stays limited to the days you were editing. Select the group heading again to edit all its days. Your selection survives a save, a reload of the same schedule and a visit to Backups. Leaving the device editor ends that selection. To keep a day different, give it a different schedule.
+- **Different routines.** Use Copy when you intentionally want to replace other days. Review the destination settings before confirming. Two days with the same displayed temperatures may differ in exact values, fan settings or room priority. The editor keeps them separate when it cannot establish a match.
+- **Overnight hot water.** A Sunday On at 22:00 and Monday Off at 06:00 belong to separate calendar days. Check the end day when changing a window. Validation checks the repeating week, including empty days and the Sunday boundary. Review lists days submitted and flags changes in the state at midnight, even on days with unchanged transitions.
+- **Save.** Inspect each day's before and after values, then confirm once. Returning to the draft lets you adjust the selection. Timed backups still contain individual days. Geofencing and Sleep use their existing controls.
+
+When creating a week or returning from Geofencing, **Enter individual periods manually** opens the original form. This is useful for a hot-water window spanning several days. Finish any incomplete periods before switching back to the weekly editor.
+
+## Repairing an existing schedule
+
+If two periods start at the same time, the editor keeps that day separate. Use the original row number, time and value to identify each entry. Move one to a free time or remove the unwanted row. Review shows which original settings will survive. If the rows look identical and you are unsure which settings to keep, check the official app before saving. A changed cloud revision requires a reload.
+
+For a legacy hot-water routine with repeated On or Off transitions, a move can cross another transition when it repairs the affected sequence. The editor checks the full repeating week before saving. Check both ends of every affected window.
+
+Review also flags possible changes to inherited fan or room settings after midnight, even at the same temperature. These days may be affected without any change to their own period lists.
 
 ## Edit the week
 
@@ -42,11 +82,12 @@ On a supported thermostat, the **Heating schedule**, **Switch to Geofencing** an
 
 After PUT, make up to five GET observations, with waits of 1, 2, 4 and 8 seconds
 between retries. HTTP time is additional. **Only GET is retried.** Comparisons
-allow equivalent time formats, reordered periods and normal temperature
-conversion precision. For heating, the integration also checks any fan, room
-priority and system switch settings sent with a Timed or Geofence period.
-A missing or changed setting can leave a write unconfirmed even if the visible
-temperatures match. Room selection order and extra cloud fields can differ.
+use native setpoints before display rounding and check the returned schedule
+format. The integration checks submitted period settings for heating and hot
+water, including retained fan and priority options where present. Equivalent
+clock formats, known setpoint aliases, reordered rooms and additional cloud
+fields are supported. A missing or changed setting can leave a write
+unconfirmed even if the displayed temperatures match.
 
 A confirmed result has `verification_status: verified`. If still different:
 
@@ -69,7 +110,7 @@ restored and compared to baseline. See [the report](TESTING_2026-10-27.md).
 
 Export the loaded timed routine before changing to Geofence. Select the type,
 use returned or owner-entered Home/Away temperatures, review and explicitly
-confirm. Blank fields receive no guessed defaults. Returned sleep settings are editable with the shared create/edit/remove controls.
+confirm. Blank fields receive no guessed defaults. Supported Sleep settings use the shared create, edit and remove controls.
 Phone registration and location permissions stay in the official app.
 
 To return to Timed, use returned inactive periods if present. You can also import
@@ -88,6 +129,17 @@ Use an empty list such as `"Wednesday": []` only if that day should have no
 periods. A missing day stops the import and leaves the draft unchanged. This
 check applies to backup files. Ordinary edits can still update selected days.
 
+A heating backup contains times and temperatures. When restoring into an
+active Timed schedule, only periods matching the destination weekday and
+start time keep that thermostat’s stored fan and room priority settings.
+New times start without those settings. Review shows which periods keep or
+lose settings when the times differ. To carry settings to a new time, edit
+the original period directly instead of replacing it through an import.
+
+A hot-water import also matches existing transitions by weekday and clock. A new clock starts without metadata from a removed transition.
+
+Leaving Backups or starting a newer import cancels the pending result. Save checks that the request still matches the reviewed draft. If it changed, review again.
+
 Import validates kind, units and periods and changes only
 the draft. It uses the current cloud revision. An older start time outside the
 device’s current minute increments can be imported if Resideo still returns
@@ -99,8 +151,9 @@ First-time creation remains outside current live testing.
 
 ## Actions
 
-All schedule actions return data. In Developer Tools → Actions → YAML mode or
-scripts, keep `response_variable` aligned with `action`.
+For automations that select a saved routine, use [Apply schedule profile](PROFILES.md#apply-from-a-home-assistant-automation). It accepts an optional response. The scheduler uses `manage_schedule_profile` for local profile management and reviewed application.
+
+The lower-level schedule actions below return data. In Developer Tools → Actions → YAML mode or scripts, keep `response_variable` aligned with `action`.
 
 | Action | Target | Purpose |
 | --- | --- | --- |
@@ -139,8 +192,12 @@ When moving a period, include its original local start time in the optional
 (such as fan mode and room priority) to its new time. Set `source_time: null`
 for a newly inserted row, including when reusing a time freed by a move.
 The original time belongs to the same day, target device and loaded revision.
-It can be used once per day. For an existing Timed schedule, callers can omit it when matching is
+Each original row can be used once. For an existing Timed schedule, callers can omit it when matching is
 unambiguous. Reads and exported backups omit this write-only field.
+
+For a day containing duplicate native times, also supply `source_index` for each retained ambiguous row. This is the **zero-based position in that day’s original returned list**, before sorting. The editor displays row numbers starting at one. The index must agree with `source_time` and the loaded revision. A portable backup omits both fields and cannot disambiguate a duplicate destination. Repair the day in the editor first. The response maps `grouping_keys`, `settings_keys` and `precision_keys` are local comparison hints and have no meaning across reads.
+
+For a heating copy where two different native values have the same public temperature, the editor can include `temperature_source: {day: Monday, index: 0}`. The zero-based index refers to the original returned order in the revision being saved. The public temperature must match the referenced value. This copies only the exact setpoint. Destination fan and priority handling still follows the normal row rules. A null temperature source requests conversion without inheriting the original row’s exact value. Ordinary callers can omit the hint. Portable backups omit this reference and cannot distinguish two native values that collapse to the same public temperature.
 
 For example, if the loaded Monday contains just a 06:30 and a 22:30 period,
 the following action moves its morning period to 07:15, inserts a new midday

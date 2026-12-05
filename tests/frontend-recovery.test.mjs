@@ -84,6 +84,7 @@ for (const action of ["hot water", "edit Timed", "restore Timed", "Geofence with
       const {editor, state, row, cloud, writes} = await openEditor(action, outcome);
       prepareDraft(editor, action);
       const original = structuredClone(editor._buildRequest(true));
+      editor._beginReview();
       editor._conversionConfirmed = true;
 
       state.state = "unavailable";
@@ -111,6 +112,7 @@ for (const action of ["hot water", "edit Timed", "restore Timed", "Geofence with
       }
 
       assert.deepEqual(editor._buildRequest(true), original);
+      editor._beginReview();
       editor._conversionConfirmed = true;
       await editor.saveSchedule();
       assert.deepEqual(writes, [original]);
@@ -125,3 +127,69 @@ for (const action of ["hot water", "edit Timed", "restore Timed", "Geofence with
     });
   }
 }
+
+test("recovering the same draft keeps an explicit subset inside an identical group", async () => {
+  const {handleWeekClick, updatePeriods} = await import("../custom_components/resideo_native/www/schedule-week.js");
+  const {editor,state,cloud,writes} = await openEditor("edit Timed","verified");
+  cloud.grouping_keys = Object.fromEntries(DAYS.map(day => [day, [""]]));
+  await editor.loadSchedule();
+  editor._draft.Sunday[0].temperature = 18;
+  handleWeekClick(editor,{dataset:{weekAction:"only-day",target:"Monday"}});
+  editor._beginReview();
+  state.state = "unavailable";
+  await editor.saveSchedule();
+  state.state = "on";
+  await editor._fetchEntities();
+  const next = updatePeriods(editor,0,"08:00",20);
+  assert.equal(next.Monday[0].temperature,20);
+  assert.deepEqual(next.Tuesday,cloud.days.Tuesday);
+  assert.equal(writes.length,0);
+});
+
+test("disconnect during the device check cancels dispatch and requires fresh review", async () => {
+  const {editor,writes}=await openEditor("restore Timed","verified");
+  prepareDraft(editor,"restore Timed");
+  editor._beginReview();
+  editor._conversionConfirmed=true;
+  let resume;
+  editor._confirmWriteTarget=()=>new Promise(resolve=>{resume=resolve;});
+  const pending=editor.saveSchedule();
+  assert.match(editor._reviewHTML(),/Checking the selected device/);
+  editor.disconnectedCallback();
+  resume();
+  await pending;
+  await editor._fetchEntities();
+  assert.equal(editor._uncertain,false);
+  assert.equal(editor._review,false);
+  assert.equal(editor._conversionConfirmed,false);
+  assert.equal(editor._reviewedRequest,null);
+  assert.match(editor._message,/No write was sent/);
+  assert.equal(writes.length,0);
+  editor._beginReview();
+  assert.match(editor._reviewHTML(),/Nothing has been sent/);
+  editor._conversionConfirmed=true;
+  editor._confirmWriteTarget=async()=>{};
+  await editor.saveSchedule();
+  assert.equal(writes.length,1);
+});
+
+test("stale failed preflight cannot mark a reconnected device missing",async()=>{
+  const {editor,writes}=await openEditor("edit Timed","verified");
+  prepareDraft(editor,"edit Timed");
+  editor._beginReview();
+  const connection=editor.hass.connection;
+  const send=connection.sendMessagePromise;
+  let release;
+  connection.sendMessagePromise=()=>new Promise(resolve=>{release=resolve;});
+  const pending=editor.saveSchedule();
+  editor.disconnectedCallback();
+  connection.sendMessagePromise=send;
+  await editor._fetchEntities();
+  release([]);
+  await pending;
+  assert.equal(editor._ownerMissing,false);
+  assert.equal(writes.length,0);
+  editor._beginReview();
+  await editor.saveSchedule();
+  assert.equal(writes.length,1);
+});

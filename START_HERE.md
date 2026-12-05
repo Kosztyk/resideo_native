@@ -1,6 +1,12 @@
-# Resideo Native 0.4.1
+# Resideo Native 0.5.0
+
+For v0.5.0, follow the [release notes](RELEASE_NOTES_0.5.0.md). Read the model-specific hold behavior before changing the fan.
 
 For a first installation, follow the [setup guide](README.md#installation). To update, back up Home Assistant and use HACS or replace the complete `/config/custom_components/resideo_native/` folder from the installation ZIP. Restart Home Assistant and hard-refresh the dashboard. Keep your existing account and entities.
+
+## Named schedules and automations
+
+Open **Resideo schedules** and choose the thermostat or hot-water zone. Save the original routine as **Normal** using **Save as profile**. Duplicate it for another season, edit the copy and apply it when needed. The [profile guide](docs/PROFILES.md) includes a weather automation you can build in the visual editor or paste as YAML. Keep the integration entry when upgrading. Removing it deletes the profiles.
 
 ## Heating and cooling runtime
 
@@ -14,18 +20,18 @@ devices. Missing accessory readings may appear as **Unknown** until the sensor
 reports them. See the [room sensor guide](docs/ROOM_SENSORS.md),
 [release notes](RELEASE_NOTES_0.4.1.md) and [validation evidence](VALIDATION.md).
 
-## Jasper fan control
+## Jasper and compatible T9/T10 fan control
 
 Open the climate entity and check whether Fan mode is available. The reported
 modes determine what appears; `diffuse` means Circulate. Check the current hold,
 setpoints and system mode before and after a fan-only change. If the cloud
-reports a boolean `fanRunning`, a separate Fan running binary sensor appears. The v0.3.6b1 tester confirmed fan control and Permanent Hold preservation on three Jasper thermostats; fan-running telemetry was not available on those devices. See the [fan test plan](docs/FAN_CONTROL.md) for the device-level checks.
+reports a boolean `fanRunning`, a separate Fan running binary sensor appears. The v0.3.6b1 tester confirmed fan control and Permanent Hold preservation on three Jasper thermostats; fan-running telemetry was not available on those devices. The T9 reporter confirmed fan mode synchronization on v0.4.2b1; changing a FlyCatcher fan mode can change its hold, and T10 physical fan writes remain unverified. See the [fan guide](docs/FAN_CONTROL.md) for model-specific behavior and test scope.
 
 ## Schedule editor and hot water
 
 1. After installing the update, restart Home Assistant and refresh the browser.
 2. Open **Resideo schedules** and select the thermostat or hot-water card. You can also open a thermostat directly through its **Schedule editor** entity under **Settings → Devices & services → Resideo Native**.
-3. Choose a day to edit, or copy it to other days. For heating, enter a time and temperature. For hot water, select the On and Off times. Review the affected days and confirm the save.
+3. Choose matching days to edit together, select one exception, or copy a routine to different days. For heating, enter a time and temperature. For hot water, select the On and Off times. Review the affected days and confirm the save.
 4. On a supported thermostat, open Geofencing setup to edit Home, Away and optional Sleep. Returning to Timed requires a week to review. A timed JSON backup is useful if the cloud omits the inactive week.
 5. Use Pause/Resume for native heating schedule status. The account settings include the optional sidebar shortcut, refresh interval and default hold.
 

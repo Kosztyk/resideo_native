@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
 import json
 import math
 import re
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote
 from uuid import uuid4
@@ -14,7 +14,13 @@ import aiohttp
 
 from .auth import USER_AGENT, retry_seconds
 from .client import APP_SUBSCRIPTION, NativeClient
-from .errors import CannotConnect, CommandError, InvalidResponse, RateLimited, ResideoError
+from .errors import (
+    CannotConnect,
+    CommandError,
+    InvalidResponse,
+    RateLimited,
+    ResideoError,
+)
 
 # Android 6.21.2 HvacRuntimeActivity.C -> ef/c.g0. Week and Month both use
 # daily coordinates from the two most recent month reports. Year uses one year.

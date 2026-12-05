@@ -13,7 +13,7 @@ from .rooms import RoomAccessory, RoomPriority
 # APK framework/utils/r.java and p373qi/d.java g()/u(): these legacy
 # models exchange absolute temperatures in Fahrenheit. thermostat.units is
 # the preferred display setting, also retained in outgoing command bodies.
-_FAHRENHEIT_WIRE_MODELS = frozenset(
+FAHRENHEIT_WIRE_MODELS = frozenset(
     {"flycatcher", "jasper", "storm", "focus pro", "houdini", "blackbeard"}
 )
 
@@ -22,8 +22,12 @@ _FAHRENHEIT_WIRE_MODELS = frozenset(
 # until its schedule/hold semantics are verified on hardware.
 FAN_MODE_MAP = {"Auto": "auto", "On": "on", "Circulate": "diffuse"}
 HA_TO_NATIVE_FAN_MODE = {ha: native for native, ha in FAN_MODE_MAP.items()}
-_NON_JASPER_FAN_FAMILIES = _FAHRENHEIT_WIRE_MODELS - {"jasper"}
-_GENERIC_DEVICE_TYPES = frozenset({"", "thermostat", "stat", "unknown", "lcc", "tcc"})
+COOLING_MODES = frozenset({"Cool", "Auto", "AutoHeat", "AutoCool"})
+_HEATING_MODES = frozenset({"Off", "Heat", "EmergencyHeat"})
+_COOLING_SIGNALS = {mode.casefold() for mode in COOLING_MODES} | {"cooling"}
+_FLYCATCHER_MODEL_NAMES = frozenset({"t9", "t10", "t10 pro"})
+_MARKETING_NAMES = _FLYCATCHER_MODEL_NAMES | {"t5", "t5+", "t6", "t6r", "t6 pro", "t6h700rw4011"}
+GENERIC_DEVICE_TYPES = frozenset({"", "thermostat", "stat", "unknown", "lcc", "tcc"})
 
 
 def _mapping(value: Any) -> dict[str, Any]:
@@ -55,6 +59,11 @@ class Thermostat:
     location_time_zones: tuple[str, ...] = ()
     retained_modes: tuple[str, ...] = ()
     observed_cooling: bool = False
+    retained_fahrenheit_wire: bool = False
+    uncertain_wire: bool = False
+    trusted_retained_modes: bool = False
+    retained_internal_hash: str | None = None
+    retained_zone_internal_hash: str | None = None
 
     @property
     def supports_rooms(self) -> bool:
@@ -95,28 +104,53 @@ class Thermostat:
         return units if units in ("Celsius", "Fahrenheit") else None
 
     @property
+    def model_identifiers(self) -> tuple[str, ...]:
+        """Only specific identifiers provide evidence about wire encoding."""
+        values = (self.raw.get("deviceType"), self.raw.get("deviceModel"))
+        return tuple(
+            name
+            for value in values
+            if isinstance(value, str)
+            and (name := value.strip().casefold()) not in GENERIC_DEVICE_TYPES
+        )
+
+    @property
+    def reports_fahrenheit_family(self) -> bool:
+        return any(
+            name in FAHRENHEIT_WIRE_MODELS or name.startswith("flycatcher")
+            for name in self.model_identifiers
+        )
+
+    @property
     def wire_unit(self) -> str | None:
-        """Match the native app's model-specific temperature encoding."""
-        models = (self.raw.get("deviceType"), self.raw.get("deviceModel"))
-        if self.unit and any(
-            (model_name := str(model or "").strip().casefold()) in _FAHRENHEIT_WIRE_MODELS
-            or model_name.startswith("flycatcher")
-            for model in models
-        ):
+        """Resolve encoding independently of the user's display preference."""
+        if self.unit != "Celsius":
+            return self.unit
+        if self.reports_fahrenheit_family or self.retained_fahrenheit_wire:
             return "Fahrenheit"
-        return self.unit
+        if self.uncertain_wire:
+            return None
+        # Without any family evidence, assuming the display unit can turn
+        # 69.8 °F into a bogus 69.8 °C reading and corrupt command bounds.
+        if any(name not in _MARKETING_NAMES for name in self.model_identifiers):
+            return "Celsius"
+        return None
 
     def _temperature_from_wire(self, value: Any) -> float | None:
         temperature = number(value)
-        if temperature is None or self.unit is None:
+        wire = self.wire_unit
+        if temperature is None or wire is None:
             return None
-        if self.wire_unit == "Fahrenheit" and self.unit == "Celsius":
+        if wire == "Fahrenheit" and self.unit == "Celsius":
             return round((temperature - 32) * 5 / 9, 6)
         return temperature
 
     def temperature_to_wire(self, value: float) -> float:
         """Encode a validated setpoint in the same way as the official app."""
-        if self.wire_unit == "Fahrenheit" and self.unit == "Celsius":
+        wire = self.wire_unit
+        if wire is None:
+            raise CommandError("Cannot determine the thermostat temperature encoding")
+        if wire == "Fahrenheit" and self.unit == "Celsius":
             return round(value * 9 / 5 + 32, 6)
         return value
 
@@ -166,9 +200,41 @@ class Thermostat:
     @property
     def declared_modes(self) -> tuple[str, ...]:
         modes = self.thermostat.get("allowedModes")
-        if not isinstance(modes, list):
+        # Filtering out invalid members could turn a truncated dual-system
+        # declaration into a trusted heat-only one, including after reload.
+        if not isinstance(modes, list) or not all(
+            isinstance(mode, str) and mode and mode.strip() == mode for mode in modes
+        ):
             return ()
-        return tuple(mode for mode in modes if isinstance(mode, str) and mode)
+        return tuple(modes)
+
+    @property
+    def malformed_modes(self) -> bool:
+        modes = self.thermostat.get("allowedModes")
+        return modes is not None and modes != [] and not self.declared_modes
+
+    @property
+    def cooling_evidence(self) -> bool:
+        """Operating evidence can veto a schedule but never grant a mode."""
+        modes = self.thermostat.get("allowedModes")
+        signals = [self.mode, self.values.get("heatCoolMode"), self.operation]
+        signals.extend(modes if isinstance(modes, list) else [modes])
+        if any(
+            isinstance(value, str) and value.strip().casefold() in _COOLING_SIGNALS
+            for value in signals
+        ):
+            return True
+        if self.declared_modes:
+            return False
+        # Some heat-only devices report placeholder zero cooling limits.
+        # A usable range with a real setpoint on a partial poll is different.
+        low = number(self.thermostat.get("minCoolSetpoint"))
+        high = number(self.thermostat.get("maxCoolSetpoint"))
+        target = number(self.values.get("coolSetpoint"))
+        return (
+            low is not None and high is not None and low < high
+            and target is not None and target != 0 and low <= target <= high
+        )
 
     @property
     def effective_modes(self) -> tuple[str, ...]:
@@ -177,7 +243,14 @@ class Thermostat:
 
     @property
     def allowed_modes(self) -> list[str]:
-        if modes := self.effective_modes:
+        modes = self.effective_modes
+        raw = self.thermostat.get("allowedModes")
+        if isinstance(raw, list) and raw and not self.declared_modes:
+            # Individual valid members remain visible to manual controls.
+            # They do not replace the last complete capability declaration.
+            reported = (mode for mode in raw if isinstance(mode, str) and mode)
+            modes = tuple(dict.fromkeys((*modes, *reported)))
+        if modes:
             # Preserve the current manual control on an incomplete poll, but
             # never promote an automatic operating state to a writable Auto.
             mode = self.mode
@@ -192,12 +265,17 @@ class Thermostat:
     @property
     def heating_only(self) -> bool:
         """A partial poll with cooling evidence cannot prove heat-only support."""
-        modes = self.allowed_modes
-        if "Heat" not in modes or "Cool" in modes:
-            return False
-        if self.declared_modes or not self.retained_modes:
-            return True
-        return not self.observed_cooling and not {"Auto", "AutoCool", "AutoHeat"}.intersection(modes)
+        # A current Heat selection alone is sufficient for manual controls,
+        # but cannot authorize a write that would omit a cooling schedule.
+        modes = self.effective_modes
+        return (
+            (bool(self.declared_modes) or self.trusted_retained_modes)
+            and not self.malformed_modes
+            and "Heat" in modes
+            and _HEATING_MODES.issuperset(modes)
+            and not self.observed_cooling
+            and not self.cooling_evidence
+        )
 
     @property
     def in_auto_mode(self) -> bool:
@@ -211,7 +289,7 @@ class Thermostat:
 
     @property
     def operation(self) -> str | None:
-        status = self.thermostat.get("operationStatus") or {}
+        status = _mapping(self.thermostat.get("operationStatus"))
         mode = status.get("mode")
         return mode if isinstance(mode, str) else None
 
@@ -232,31 +310,42 @@ class Thermostat:
     @property
     def fan_mode(self) -> str | None:
         mode = _mapping(self.fan_settings.get("changeableValues")).get("mode")
+        # Keep a literal cloud Off visible in diagnostics while the writable
+        # modes and Home Assistant selector remain limited to FAN_MODE_MAP.
+        if mode == "Off" and self.fan_family == "flycatcher":
+            return mode
         return mode if isinstance(mode, str) and mode in (*FAN_MODE_MAP, "FollowSchedule") else None
 
     @property
-    def can_control_fan(self) -> bool:
-        """Require an explicit Jasper identifier and no conflicting known family."""
-        def normalize(value: Any) -> str:
-            return value.strip().casefold() if isinstance(value, str) else ""
-
+    def fan_family(self) -> str | None:
+        """Select a verified command format only for unambiguous device families."""
         raw_type = self.raw.get("deviceType")
         raw_model = self.raw.get("deviceModel")
         if any(value is not None and not isinstance(value, str) for value in (raw_type, raw_model)):
-            return False
-        device_type = normalize(raw_type)
-        device_model = normalize(raw_model)
-        if any(
-            model in _NON_JASPER_FAN_FAMILIES or model.startswith("flycatcher")
-            for model in (device_type, device_model)
+            return None
+        device_type = (raw_type or "").strip().casefold()
+        model = (raw_model or "").strip().casefold()
+        if device_type in GENERIC_DEVICE_TYPES:
+            return model if model in ("jasper", "flycatcher") else None
+        if device_type == "jasper":
+            # Preserve Jasper's model fallback and conflicting-family safeguards.
+            if (
+                (model in FAHRENHEIT_WIRE_MODELS and model != "jasper")
+                or model.startswith("flycatcher")
+                or model in _FLYCATCHER_MODEL_NAMES
+            ):
+                return None
+            return "jasper"
+        if device_type == "flycatcher" and (
+            model in GENERIC_DEVICE_TYPES or model == "flycatcher" or model in _FLYCATCHER_MODEL_NAMES
         ):
-            return False
-        # A generic type must not hide an explicit Jasper model. An unfamiliar
-        # non-generic type is not proof that Jasper's hold semantics apply.
-        is_jasper = device_type == "jasper" or (
-            device_type in _GENERIC_DEVICE_TYPES and device_model == "jasper"
-        )
-        return is_jasper and bool(self.allowed_fan_modes)
+            return "flycatcher"
+        return None
+
+    @property
+    def can_control_fan(self) -> bool:
+        """Advertise family capability. Validate live hold state at command time."""
+        return self.fan_family is not None and bool(self.allowed_fan_modes)
 
     @property
     def fan_running(self) -> bool | None:
@@ -307,7 +396,7 @@ class Thermostat:
 
     def validate_temperature(self, temperature: Any, kind: str) -> float:
         value = number(temperature)
-        if value is None or self.unit is None:
+        if value is None or self.wire_unit is None:
             raise CommandError("A valid temperature and thermostat temperature unit are required")
         low, high = self.temperature_limits(kind)
         # Refuse commands when a server schema change removes safety bounds.

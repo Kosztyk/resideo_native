@@ -164,6 +164,14 @@
       "geofencing": {
         "name": "Comută la geofencing"
       }
+    },
+    "select": {
+      "heating_schedule_profile": {
+        "name": "Profil program încălzire"
+      },
+      "hot_water_schedule_profile": {
+        "name": "Profil program apă caldă"
+      }
     }
   },
   "services": {
@@ -250,6 +258,43 @@
         "expected_revision": {
           "name": "Revizie așteptată",
           "description": "Revizia primită la ultima citire a programului."
+        }
+      }
+    },
+    "apply_schedule_profile": {
+      "name": "Aplică profilul de program",
+      "description": "Alege o singură entitate de termostat sau apă caldă. Integrarea verifică programul din cloud, omite scrierea dacă programul coincide și verifică modificările. Tipul programului rămâne neschimbat.",
+      "fields": {
+        "profile": {
+          "name": "Numele profilului",
+          "description": "Introdu numele salvat pentru această entitate în editorul de programe Resideo."
+        }
+      }
+    },
+    "manage_schedule_profile": {
+      "name": "Gestionează profilul de program",
+      "description": "Gestionează un profil pentru o singură entitate de termostat sau apă caldă. Editorul transmite automat versiunile necesare. Pentru automatizări folosește „Aplică profilul de program”.",
+      "fields": {
+        "operation": {
+          "name": "Operație"
+        },
+        "profile": {
+          "name": "Numele profilului"
+        },
+        "new_name": {
+          "name": "Nume nou"
+        },
+        "version": {
+          "name": "Versiunea profilului"
+        },
+        "expected_revision": {
+          "name": "Versiunea curentă a programului"
+        },
+        "days": {
+          "name": "Zile modificate"
+        },
+        "geofence": {
+          "name": "Setări de geolocalizare"
         }
       }
     }

@@ -76,6 +76,48 @@ def _rssi(value: Any) -> int | None:
     return int(n) if n is not None and n != 0 and -200 <= n <= 0 else None
 
 
+_GROUP_FIELDS = ("groupId", "groupID", "comfortGroupId")
+
+
+def _group_id(value: Any) -> int | None:
+    if isinstance(value, str) and len(value) <= 5 and value.isascii() and value.isdecimal():
+        value = int(value)
+    return value if type(value) is int and 0 <= value <= 65535 else None
+
+
+def _matches_group(data: dict[str, Any], group: int) -> bool:
+    """An explicit conflicting scope overrides even a unique accessory ID."""
+    return all(
+        _group_id(data[key]) == group
+        for key in _GROUP_FIELDS
+        if data.get(key) is not None
+    )
+
+
+def room_group_hints(payload: Any) -> set[int]:
+    """Explicit scopes in optional responses can veto later unscoped readings."""
+    scopes = []
+    rooms = payload
+    if isinstance(payload, dict):
+        scopes.append(payload)
+        current = payload.get("currentPriority")
+        if isinstance(current, dict):
+            scopes.append(current)
+        rooms = scopes[-1].get("rooms")
+    if isinstance(rooms, list):
+        for room in rooms:
+            if isinstance(room, dict):
+                scopes.append(room)
+                if isinstance(accessories := room.get("accessories"), list):
+                    scopes.extend(item for item in accessories if isinstance(item, dict))
+    return {
+        group
+        for scope in scopes
+        for key in _GROUP_FIELDS
+        if (group := _group_id(scope.get(key))) is not None
+    }
+
+
 def discover_group_ids(raw: dict[str, Any]) -> tuple[int, ...]:
     """Return explicitly reported group IDs, leaving the app fallback to the caller.
 
@@ -85,9 +127,9 @@ def discover_group_ids(raw: dict[str, Any]) -> tuple[int, ...]:
     thermostat = raw.get("thermostat")
     containers = (raw, thermostat if isinstance(thermostat, dict) else {})
     for container in containers:
-        for field in ("groupId", "groupID", "comfortGroupId"):
-            val = container.get(field)
-            if type(val) is int and 0 <= val <= 65535:
+        for field in _GROUP_FIELDS:
+            val = _group_id(container.get(field))
+            if val is not None:
                 ids.add(val)
         for field in ("groups", "comfortGroups", "roomGroups"):
             groups = container.get(field)
@@ -96,9 +138,10 @@ def discover_group_ids(raw: dict[str, Any]) -> tuple[int, ...]:
             for group in groups:
                 if not isinstance(group, dict):
                     continue
-                val = group.get("groupId", group.get("groupID", group.get("id")))
-                if type(val) is int and 0 <= val <= 65535:
-                    ids.add(val)
+                fields = [key for key in _GROUP_FIELDS if group.get(key) is not None]
+                for key in fields or ["id"]:
+                    if (val := _group_id(group.get(key))) is not None:
+                        ids.add(val)
     return tuple(sorted(ids))
 
 
@@ -114,6 +157,8 @@ def parse_room_response(
         root = payload.get("currentPriority")
         if not isinstance(root, dict):
             root = payload
+        if not _matches_group(payload, group_id) or not _matches_group(root, group_id):
+            return {}
         rooms = root.get("rooms")
     elif isinstance(payload, list):
         rooms = payload
@@ -124,7 +169,7 @@ def parse_room_response(
     result: dict[str, RoomAccessory] = {}
     ambiguous: set[str] = set()
     for room in rooms:
-        if not isinstance(room, dict):
+        if not isinstance(room, dict) or not _matches_group(room, group_id):
             continue
         room_id = _id(room.get("id", room.get("roomId")))
         if room_id is None:
@@ -134,7 +179,7 @@ def parse_room_response(
         if not isinstance(accessories, list):
             continue
         for accessory in accessories:
-            if not isinstance(accessory, dict):
+            if not isinstance(accessory, dict) or not _matches_group(accessory, group_id):
                 continue
             attrs = accessory.get("accessoryAttribute")
             values = accessory.get("accessoryValue")

@@ -14,6 +14,7 @@ import re
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
+from time import perf_counter
 from typing import Any
 from urllib.parse import quote
 from uuid import uuid4
@@ -22,6 +23,8 @@ import aiohttp
 
 from .auth import TIMEOUT, USER_AGENT, ResideoAuth, retry_seconds
 from .capabilities import DeviceCapabilities
+from .control import ControlTarget, ControlWrite
+from .cooldown import Cooldown
 from .device import Thermostat, number, parse_locations
 from .errors import (
     AuthenticationError,
@@ -30,37 +33,60 @@ from .errors import (
     InteractionRequired,
     InvalidResponse,
     RateLimited,
+    ResideoError,
 )
+from .fan import FanTarget, FanWrite, PendingFan, RecheckFan, flycatcher_fan_hold
 from .hot_water import DHW_BOOST_MINUTES
 from .priority_validation import priority_error_evidence
+from .profiles import ProfileWrite, RecheckProfile, ScheduleProfilesMixin
 from .rooms import (
     ROOM_PRIORITY_HOLDS,
     parse_room_priority,
     parse_room_response,
+    room_group_hints,
 )
 from .schedule_modes import ScheduleModesMixin
+from .schedule_target import ScheduleWrite
 from .schedules import ScheduleClientMixin
+from .telemetry import RequestTelemetry, request_category
 from .validation_error import schedule_validation_detail
 
 _LOGGER = logging.getLogger(__name__)
+# A recently accepted fan change may take several polls to appear. Only a
+# reversal that still looks like a duplicate needs extra reads.
+_FAN_RECHECK_DELAYS = (2, 5, 15)
+_FAN_PENDING_SECONDS = 30
 BASE_URL = "https://lyric.alarmnet.com/"
 # Public subscription identifier shipped with the Resideo app; not a user's key.
 APP_SUBSCRIPTION = "8c9485374bab4b1aa4b3555ac2f032c4"
 
 
-class NativeClient(ScheduleClientMixin, ScheduleModesMixin):
+class NativeClient(ScheduleClientMixin, ScheduleModesMixin, ScheduleProfilesMixin):
     def __init__(self, session: aiohttp.ClientSession, auth: ResideoAuth) -> None:
         self.session = session
+        self.check_active: Callable[[], None] = lambda: None
         self.auth = auth
         self.account_id: str | None = None
         self.username: str | None = None
         self.devices: dict[str, Thermostat] = {}
         self.capabilities = DeviceCapabilities()
+        self.persist_capabilities: Callable[[], None] = lambda: None
+        self._poll_sequence = 0
+        self._command_observations: dict[str, tuple[int, Thermostat | None]] = {}
+        self.location_generation = 0
+        self._staged_devices: dict[str, Thermostat] | None = None
         self._initialized = False
         self._session_lock = asyncio.Lock()
         self._command_lock = asyncio.Lock()
-        self._retry_at = 0.0
+        self._fan_locks: dict[str, asyncio.Lock] = {}
+        self._pending_fan: dict[tuple[str, str], PendingFan] = {}
+        self.api_limit = auth.api_limit if isinstance(auth, ResideoAuth) else Cooldown()
         self._room_backoffs: dict[tuple[str, str], tuple[float, str]] = {}
+        self.telemetry = RequestTelemetry()
+
+    @property
+    def _retry_at(self) -> float:
+        return self.api_limit.deadline
 
     async def initialize(self) -> None:
         async with self._session_lock:
@@ -74,15 +100,123 @@ class NativeClient(ScheduleClientMixin, ScheduleModesMixin):
             self.username = user.get("username")
             self._initialized = True
 
+    def begin_location_read(self) -> int:
+        """Order requests by dispatch so a late response cannot roll back evidence."""
+        self._poll_sequence += 1
+        return self._poll_sequence
+
+    def note_location_read(
+        self, sequence: int, devices: dict[str, Thermostat], *, rejected: str | None = None
+    ) -> None:
+        """Learn explicit evidence from a command read without publishing a partial poll.
+
+        A status or fan read may omit unrelated thermostats. Only supersede
+        an overlapping poll for the devices actually present in this response.
+        """
+        self.check_active()
+        if sequence < self.location_generation:
+            return
+        for key, device in devices.items():
+            if key not in self.devices and key not in (self._staged_devices or {}):
+                continue
+            previous = self._command_observations.get(key)
+            if previous and previous[0] > sequence:
+                continue
+            if key == rejected or (previous and previous[1] is None):
+                # Do not apply a conflicting identity to the published hardware.
+                # Only a newer full discovery can re-establish this target.
+                if key == rejected:
+                    self._command_observations[key] = (sequence, None)
+                continue
+            self.capabilities.apply_modes(device)
+            self._command_observations[key] = (sequence, device)
+        self.persist_capabilities()
+
+    def _superseded_device(self, device: Thermostat) -> bool:
+        """An identical observation does not invalidate a pending room read."""
+        recent = self._command_observations.get(device.device_id)
+        return bool(recent and (
+            recent[1] is None
+            or recent[1].location_id != device.location_id or recent[1].raw != device.raw
+        ))
+
+    def observed_device(self, device_id: str) -> Thermostat:
+        """Validate commands against discovery even while room reads are pending."""
+        if recent := self._command_observations.get(device_id):
+            current = recent[1]
+            if current is None:
+                raise CommandError("Thermostat information changed. Refresh before retrying")
+        elif self._staged_devices is None:
+            return self._device(device_id)
+        else:
+            current = self._staged_devices.get(device_id)
+        if not current or not current.online:
+            raise CommandError("The thermostat is offline or no longer in this account")
+        return current
+
+    def _superseded_poll(self) -> dict[str, Thermostat]:
+        """Never overwrite a newer snapshot with a delayed response."""
+        if self._staged_devices is not None:
+            raise InvalidResponse("A newer location update is still in progress")
+        return self.devices
+
     async def update(self) -> dict[str, Thermostat]:
         await self.initialize()
+        generation = self.begin_location_read()
+        pending = self._pending_fan.copy()
         devices = parse_locations(await self._request("GET", "api/v4/locations"))
+        self.check_active()
+        if generation < self.location_generation:
+            return self._superseded_poll()
+        # Publish safety evidence for every device before any optional I/O.
+        # Keep the UI snapshot intact until the accessories have arrived.
+        self.location_generation = generation
+        self._command_observations = {
+            key: seen for key, seen in self._command_observations.items()
+            if seen[0] > generation
+        }
+        self._staged_devices = devices
+        for device in devices.values():
+            if not self._superseded_device(device):
+                self.capabilities.apply_modes(device)
+        self.persist_capabilities()
+        # A poll started before a command cannot acknowledge that command.
+        for key, request in pending.items():
+            location, device_id = key
+            current = devices.get(device_id)
+            if current and self._superseded_device(current):
+                continue
+            if self._pending_fan.get(key) is request and (
+                time.monotonic() >= request.expires
+                or (
+                    current and current.online and current.location_id == location
+                    and current.fan_family == "flycatcher" and current.fan_mode == request.mode
+                )
+            ):
+                self._pending_fan.pop(key)
         # Fetch only FlyCatcher-family room accessories. Optional room API
         # failures cannot take working climate entities offline.
         for device in devices.values():
-            if device.supports_rooms and device.online:
+            if (
+                not self._superseded_device(device)
+                and device.supports_rooms and device.online
+            ):
                 await self._update_flycatcher_rooms(device)
+                self.check_active()
+                if generation != self.location_generation:
+                    return self._superseded_poll()
+        # A newer command read has no complete room data. Preserve the last
+        # published entities until the next full poll, without granting writes.
+        for key in self._command_observations:
+            if key in devices and not self._superseded_device(devices[key]):
+                continue
+            if key in self.devices:
+                devices[key] = self.devices[key]
+            else:
+                devices.pop(key, None)
         self.devices = devices
+        self._staged_devices = None
+        self.persist_capabilities()
         return devices
 
     async def _update_flycatcher_rooms(self, device: Thermostat) -> None:
@@ -91,24 +225,34 @@ class NativeClient(ScheduleClientMixin, ScheduleModesMixin):
         The API is observed in Android 6.21.2. No pairing, priority, or
         configuration writes are made. Avoid logging cloud body or IDs.
         """
+        generation = self.location_generation
         group_ids, allow_priority_fallback = self.capabilities.room_groups(device)
 
         def add_rooms(payload: Any, group_id: int) -> None:
-            device.room_accessories.update(parse_room_response(
+            readings = parse_room_response(
                 payload, group_id=group_id, convert_temperature=device._temperature_from_wire,
-            ))
+            )
+            if readings:
+                self.capabilities.note_room_group(device, group_id)
+                device.room_accessories.update(readings)
 
         for group_id in group_ids:
             await self._poll_room_endpoint(
                 device, f"group/{group_id}/rooms",
                 lambda payload, group_id=group_id: add_rooms(payload, group_id),
             )
+            if generation != self.location_generation or self._superseded_device(device):
+                return
 
         def apply_priority(payload: Any) -> None:
             device.room_priority = parse_room_priority(payload)
             # Priority has no reliable group identity. Assigning its readings
             # to the first of several groups can overwrite another accessory.
-            if allow_priority_fallback and not device.room_accessories:
+            if (
+                allow_priority_fallback
+                and not device.room_accessories
+                and self.capabilities.allows_room_fallback(device, group_ids[0])
+            ):
                 add_rooms(payload, group_ids[0])
 
         await self._poll_room_endpoint(device, "priority", apply_priority)
@@ -123,11 +267,19 @@ class NativeClient(ScheduleClientMixin, ScheduleModesMixin):
         if backoff and time.monotonic() < backoff[0]:
             return
         category = "priority" if suffix == "priority" else "rooms"
+        generation = self.location_generation
         try:
             async with asyncio.timeout(12):
                 payload = await self._request("GET", self._path(device, suffix, "v1/"))
+            self.check_active()
+            if generation != self.location_generation or self._superseded_device(device):
+                return
+            for group in room_group_hints(payload):
+                self.capabilities.note_room_group(device, group)
             apply(payload)
         except (AuthenticationError, CannotConnect, InvalidResponse, RateLimited, TimeoutError) as err:
+            if generation != self.location_generation or self._superseded_device(device):
+                return
             error_class = type(err).__name__
             retry_in = err.retry_after if isinstance(err, RateLimited) else 900
             self._room_backoffs[key] = (time.monotonic() + retry_in, error_class)
@@ -137,11 +289,26 @@ class NativeClient(ScheduleClientMixin, ScheduleModesMixin):
             if self._room_backoffs.pop(key, None):
                 _LOGGER.info("FlyCatcher %s read recovered", category)
 
+    def _check_api_limit(self) -> None:
+        try:
+            self.api_limit.check()
+        except RateLimited:
+            self.telemetry.event("api_cooldown")
+            raise
+
     async def _request(self, method: str, path: str, body: dict[str, Any] | None = None) -> Any:
-        if self._retry_at > time.monotonic():
-            raise RateLimited(self._retry_at - time.monotonic())
+        category = request_category(path)
         for attempt in range(2):
-            token = await self.auth.access_token()
+            self.check_active()
+            self._check_api_limit()
+            try:
+                token = await self.auth.access_token()
+            except ResideoError:
+                self.telemetry.event("authorization_unavailable")
+                raise
+            self.check_active()
+            # A concurrent request may have been throttled during token refresh.
+            self._check_api_limit()
             headers = {
                 "Authorization": f"Bearer {token}",
                 "Ocp-Apim-Subscription-Key": APP_SUBSCRIPTION,
@@ -152,25 +319,65 @@ class NativeClient(ScheduleClientMixin, ScheduleModesMixin):
                 "Accept": "application/json",
                 "Content-Type": "application/json; charset=utf-8",
             }
+            payload = body
+            if isinstance(body, ScheduleWrite):
+                # Token acquisition (also after 401) can yield to discovery.
+                # Recheck the exact request before every transmission.
+                self._current_schedule_device(body.target)
+                if body.target.scope != body.reviewed_scope:
+                    raise CommandError("Device identity changed. Reload the schedule")
+                if isinstance(body, ProfileWrite) and (
+                    body.token is not getattr(self.auth, "token", None)
+                    or body.generation != self.location_generation
+                ):
+                    raise RecheckProfile()
+                payload = dict(body)
+            elif isinstance(body, ControlWrite):
+                self._check_control(body.target)
+                payload = dict(body)
+            elif isinstance(body, FanWrite):
+                self._check_fan_target(body.target)
+                if (
+                    body.generation != self.location_generation
+                    or body.token is not getattr(self.auth, "token", None)
+                ):
+                    raise RecheckFan()
+                payload = dict(body)
             try:
+                self.check_active()
+                started = perf_counter()
                 async with self.session.request(
                     method,
                     BASE_URL + path,
                     headers=headers,
-                    json=body,
+                    json=payload,
                     timeout=TIMEOUT,
                     allow_redirects=False,
                 ) as response:
+                    self.telemetry.response(category, method, response.status, perf_counter() - started)
+                    # A late 429 still applies to the account across reloads.
+                    if response.status != 429:
+                        self.check_active()
                     if response.status == 401:
-                        if attempt:
+                        if attempt or (isinstance(body, (FanWrite, ProfileWrite)) and body.renewed):
                             raise AuthenticationError("Resideo rejected the renewed authorization")
-                        await self.auth.access_token(rejected_token=token)
+                        self.telemetry.event("authorization_renewal")
+                        try:
+                            await self.auth.access_token(rejected_token=token)
+                        except ResideoError:
+                            self.telemetry.event("authorization_unavailable")
+                            raise
+                        if isinstance(body, ProfileWrite):
+                            raise RecheckProfile(unauthorized=True)
+                        if isinstance(body, FanWrite):
+                            # A fan payload includes hold information. Re-read it
+                            # before deciding whether any command is still needed.
+                            raise RecheckFan(unauthorized=True)
                         continue
                     if response.status == 429:
                         pause = retry_seconds(response.headers.get("Retry-After"))
-                        self._retry_at = time.monotonic() + pause
-                        raise RateLimited(pause)
-                    text = await response.text()
+                        self.telemetry.event("rate_limited")
+                        raise self.api_limit.limited(pause)
                     if response.status == 403:
                         # Terms must be accepted by the user in the official app.
                         raise InteractionRequired(
@@ -178,14 +385,23 @@ class NativeClient(ScheduleClientMixin, ScheduleModesMixin):
                         )
                     if response.status >= 500:
                         raise CannotConnect("Resideo API is temporarily unavailable")
+                    try:
+                        text = await response.text()
+                        self.check_active()
+                    except UnicodeError:
+                        # Error status and retry policy remain authoritative even
+                        # when the optional validation body cannot be decoded.
+                        if 200 <= response.status < 300:
+                            message = "Resideo returned an unreadable API response"
+                            if method != "GET":
+                                message += "; command delivery may be unknown"
+                            raise InvalidResponse(message) from None
+                        text = ""
                     if not 200 <= response.status < 300:
                         if method != "GET":
                             message = f"Resideo rejected the command (HTTP {response.status})"
                             if path.endswith(("/ThermostatSchedule", "/dhw/schedule", "/Schedule/Status")):
-                                secrets = [token, self.account_id, self.username]
-                                for device in self.devices.values():
-                                    secrets.extend([device.device_id, device.location_id, device.name])
-                                message += ": " + schedule_validation_detail(text, secrets)
+                                message += ": " + schedule_validation_detail(text)
                             # Priority 400: preserve only finite allowlisted hints. Never
                             # expose server-controlled message text or codes to HA/logs.
                             if method == "PUT" and path.endswith("/priority") and response.status in (400, 422):
@@ -203,9 +419,10 @@ class NativeClient(ScheduleClientMixin, ScheduleModesMixin):
                         return None
                     try:
                         return json.loads(text)
-                    except ValueError as err:
-                        raise InvalidResponse("Resideo returned an invalid JSON response") from err
+                    except (ValueError, RecursionError):
+                        raise InvalidResponse("Resideo returned an invalid JSON response") from None
             except (TimeoutError, aiohttp.ClientError) as err:
+                self.telemetry.event("timeout" if isinstance(err, TimeoutError) else "transport_error")
                 # A timed-out write may already have executed. Never replay it.
                 message = "Cannot reach Resideo"
                 if method != "GET":
@@ -232,6 +449,7 @@ class NativeClient(ScheduleClientMixin, ScheduleModesMixin):
                 or any(type(r) is not int for r in selected_rooms)
                 or len(set(selected_rooms)) != len(selected_rooms)):
             raise CommandError("Room selection must contain distinct room IDs")
+        target = ControlTarget(self._device(device_id), "priority")
         async with self._command_lock:
             device = self._device(device_id)
             if not device.supports_rooms or device.room_priority is None:
@@ -291,7 +509,8 @@ class NativeClient(ScheduleClientMixin, ScheduleModesMixin):
                         )
                     body["holdUntil"] = until
             try:
-                await self._request(
+                await self._write_control(
+                    target,
                     "PUT", self._path(device, "priority", "v1/"), body,
                 )
             except (CommandError, CannotConnect, RateLimited, AuthenticationError,
@@ -330,29 +549,131 @@ class NativeClient(ScheduleClientMixin, ScheduleModesMixin):
     def _path(device: Thermostat, suffix: str, version: str = "") -> str:
         return f"api/{version}locations/{quote(device.location_id, safe='')}/devices/{quote(device.device_id, safe='')}/{suffix}"
 
+    def _check_control(self, target: ControlTarget) -> None:
+        self.check_active()
+        target.check(
+            self._device(target.device_id), self.observed_device(target.device_id), self.capabilities
+        )
+
+    async def _write_control(self, target: ControlTarget, method: str, path: str, body: dict) -> None:
+        self._check_control(target)
+        await self._request(method, path, ControlWrite(body, target))
+
     async def set_mode(self, device_id: str, mode: str) -> None:
+        target = ControlTarget(self._device(device_id), "mode")
         async with self._command_lock:
             device = self._device(device_id)
             if mode not in device.allowed_modes:
                 raise CommandError("This operating mode is not supported by the thermostat")
-            await self._request(
+            await self._write_control(
+                target,
                 "PUT", self._path(device, "thermostat/Mode"), {"thermostatMode": mode}
             )
 
     async def set_fan_mode(self, device_id: str, mode: str) -> None:
-        """Jasper fan-only command; never send HVAC, setpoints or hold fields.
-
-        APK 6.21.2 Dd/d.c and y9/u.c. Other model families may require
-        additional HoldStatus/HoldUntil handling and are not writable here.
-        """
-        async with self._command_lock:
-            device = self._device(device_id)
-            if not device.can_control_fan or mode not in device.allowed_fan_modes:
-                raise CommandError("This fan mode is not supported by the thermostat")
-            await self._request(
-                "POST", self._path(device, "fan/changeableValues", "v2/"),
-                {"mode": mode},
+        """Serialize reversals per thermostat without blocking other units during waits."""
+        device = self._device(device_id)
+        location = device.location_id
+        family = device.fan_family
+        control = ControlTarget(device, "fan") if family == "jasper" else None
+        target = None
+        if family == "flycatcher":
+            target = FanTarget(location, device_id, mode)
+            target.check(device, self.capabilities.internal_hash(device_id))
+        async with self._fan_locks.setdefault(device_id, asyncio.Lock()):
+            # Expiry permits a later command to start afresh. It cannot prove
+            # that a reversal already being checked has taken effect. Keep
+            # this snapshot across all retries, even if a poll clears it.
+            key = (location, device_id)
+            pending = self._pending_fan.get(key)
+            if pending and time.monotonic() >= pending.expires:
+                self._pending_fan.pop(key)
+                pending = None
+            for delay in (0, *_FAN_RECHECK_DELAYS):
+                if delay:
+                    await asyncio.sleep(delay)
+                async with self._command_lock:
+                    device = self._device(device_id)
+                    if (
+                        device.location_id != location or device.fan_family != family
+                        or not device.can_control_fan or mode not in device.allowed_fan_modes
+                    ):
+                        raise CommandError("This fan mode is not supported by the thermostat")
+                    path = self._path(device, "fan/changeableValues", "v2/")
+                    if family == "jasper":
+                        await self._write_control(control, "POST", path, {"mode": mode})
+                        return
+                    if target and await self._set_flycatcher_fan(target, path, pending):
+                        return
+            raise CommandError(
+                "The previous fan change is still unconfirmed. Check the thermostat "
+                "and retry after the next refresh. No new command was sent."
             )
+
+    def _check_fan_target(self, target: FanTarget) -> None:
+        target.check(
+            self.observed_device(target.device_id),
+            self.capabilities.internal_hash(target.device_id),
+        )
+
+    async def _set_flycatcher_fan(
+        self, target: FanTarget, path: str, pending: PendingFan | None
+    ) -> bool:
+        """Return False only when a rapid reversal needs another cloud observation."""
+        key = (target.location, target.device_id)
+        renewed = False
+        # Bound preflight retries if discovery keeps overtaking the fan request.
+        # Never replay an ambiguous write. Only a definite 401 permits a retry.
+        for _ in range(3):
+            self._check_fan_target(target)
+            generation = self.location_generation
+            sequence = self.begin_location_read()
+            token = getattr(self.auth, "token", None)
+            devices = parse_locations(await self._request("GET", "api/v4/locations"))
+            self._check_fan_target(target)
+            try:
+                current = target.check(
+                    devices.get(target.device_id),
+                    self.capabilities.internal_hash(target.device_id),
+                )
+            except (CommandError, InvalidResponse):
+                self.note_location_read(sequence, devices, rejected=target.device_id)
+                raise
+            if generation != self.location_generation or token is not getattr(self.auth, "token", None):
+                continue
+            self.note_location_read(sequence, devices)
+            observed = current.fan_mode
+            if observed is None:
+                raise CommandError("Cannot confirm the current fan mode. No write was sent.")
+            if pending and pending.mode == observed:
+                self._pending_fan.pop(key, None)
+                pending = None
+
+            # Android skips unchanged selections. During a rapid reversal a
+            # stale response can still show the selection before the first write.
+            if observed == target.mode:
+                return pending is None
+            if pending and pending.mode == target.mode:
+                return True
+            body = FanWrite(
+                {"mode": target.mode, **flycatcher_fan_hold(current)},
+                target,
+                generation,
+                token,
+                renewed,
+            )
+            try:
+                await self._request("POST", path, body)
+            except RecheckFan as err:
+                renewed = renewed or err.unauthorized
+                continue
+            # Do not attach a delayed acknowledgement to a replacement device.
+            self._check_fan_target(target)
+            self._pending_fan[key] = PendingFan(
+                target.mode, time.monotonic() + _FAN_PENDING_SECONDS
+            )
+            return True
+        raise CommandError("Thermostat data changed during the fan request. Refresh and retry.")
 
     async def set_temperature(
         self,
@@ -362,6 +683,7 @@ class NativeClient(ScheduleClientMixin, ScheduleModesMixin):
         cool: float | None = None,
         hold: str = "TemporaryHold",
     ) -> None:
+        target = ControlTarget(self._device(device_id), "temperature")
         async with self._command_lock:
             device = self._device(device_id)
             if hold not in ("TemporaryHold", "PermanentHold"):
@@ -398,7 +720,7 @@ class NativeClient(ScheduleClientMixin, ScheduleModesMixin):
                     "thermostatSetpointStatus": hold,
                     "unit": device.unit,
                 }
-                await self._request("POST", self._path(device, "thermostat/changeableValues"), body)
+                await self._write_control(target, "POST", self._path(device, "thermostat/changeableValues"), body)
                 return
             body = {
                 "thermostatSetpoint": device.temperature_to_wire(
@@ -408,9 +730,10 @@ class NativeClient(ScheduleClientMixin, ScheduleModesMixin):
                 "unit": device.unit,
             }
             suffix = "thermostat/HeatSetpoint" if heat is not None else "thermostat/Coolsetpoint"
-            await self._request("PUT", self._path(device, suffix, "v2/"), body)
+            await self._write_control(target, "PUT", self._path(device, suffix, "v2/"), body)
 
     async def set_hold(self, device_id: str, status: str) -> None:
+        target = ControlTarget(self._device(device_id), "hold")
         async with self._command_lock:
             if status not in ("NoHold", "PermanentHold", "TemporaryHold"):
                 raise CommandError("Unsupported hold status")
@@ -419,7 +742,7 @@ class NativeClient(ScheduleClientMixin, ScheduleModesMixin):
             next_period = device.values.get("nextPeriodTime")
             if status == "TemporaryHold" and isinstance(next_period, str) and next_period:
                 body["HoldUntil"] = next_period
-            await self._request("PUT", self._path(device, "hold"), body)
+            await self._write_control(target, "PUT", self._path(device, "hold"), body)
 
     def _hot_water_device(self, device_id: str) -> Thermostat:
         device = self._device(device_id)
@@ -438,6 +761,7 @@ class NativeClient(ScheduleClientMixin, ScheduleModesMixin):
         The path uses the PARENT thermostat ID, not dhwZone.deviceId.
         APK 6.21.1: Ce/c.Q0, Ce/c.m, ta/h.N3 and ta/h.onActivityResult.
         """
+        target = ControlTarget(self._device(device_id), "water")
         async with self._command_lock:
             if mode not in ("auto", "on", "off"):
                 raise CommandError("Unsupported hot-water operating mode")
@@ -447,23 +771,27 @@ class NativeClient(ScheduleClientMixin, ScheduleModesMixin):
             else:
                 suffix = "dhw/systemSwitch"
                 body = {"systemSwitch": "Heat" if mode == "on" else "Off"}
-            await self._request("PUT", self._path(device, suffix, "v3/"), body)
+            await self._write_control(target, "PUT", self._path(device, suffix, "v3/"), body)
 
     async def boost_hot_water(self, device_id: str, duration: int = 30) -> None:
         """Start a timed boost; minutes are encoded as boostTime, not boostDuration."""
+        target = ControlTarget(self._device(device_id), "water")
         async with self._command_lock:
             if type(duration) is not int or duration not in DHW_BOOST_MINUTES:
                 raise CommandError("Hot-water boost duration must be 30, 60 or 90 minutes")
             device = self._hot_water_device(device_id)
-            await self._request(
+            await self._write_control(
+                target,
                 "PUT", self._path(device, "dhw/state", "v3/"),
                 {"dhwState": "On", "boostTime": duration},
             )
 
     async def cancel_hot_water_boost(self, device_id: str) -> None:
         """Send the app's turnHotWaterOff request, distinct from permanent off."""
+        target = ControlTarget(self._device(device_id), "water")
         async with self._command_lock:
             device = self._hot_water_device(device_id)
-            await self._request(
+            await self._write_control(
+                target,
                 "PUT", self._path(device, "dhw/state", "v3/"), {"dhwState": "Off"}
             )

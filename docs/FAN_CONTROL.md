@@ -1,12 +1,45 @@
-# Fan control (introduced in v0.3.6)
+# Fan control
 
-## Native protocol and scope
+## Authentication renewal
 
-Android 6.21.2 `Dd/d.c` constructs `POST api/v2/locations/{locationId}/devices/{deviceId}/fan/changeableValues` with `{"mode":"On"}` (or `Auto`, `Circulate`). `y9/u.c` applies model-specific hold handling; Jasper uses the mode-only path. Optional `HoldStatus` and `HoldUntil` are omitted here. Never use the thermostat changeableValues endpoint as fallback. No separate developer key or login is required. The existing HTTP client, lock and authentication are reused. Read-back checks the reported fan mode with the existing bounded GET retries, without replaying the write for stale state. The existing authentication retry policy is unchanged.
+For a T9 fan change, a rejected authorization can require a fresh check of the thermostat and hold. If the requested mode has already become active, the integration skips another fan command. A changed target or uncertain response requires checking current state before trying again.
 
-Home Assistant Core Lyric 2026.11.0 maps `Circulate` to `diffuse`, and aiolyric 2.2.1 sends a mode-only body to its separate public API endpoint. Resideo Native instead uses the native mobile endpoint above. `settings.fan.allowedModes` and `settings.fan.changeableValues.mode` are read from the existing locations response. Only explicitly identified Jasper with at least one recognized advertised mode receives writable climate fan modes. A generic deviceType (for example Thermostat or Unknown) may fall back to an exact Jasper deviceModel; a known conflicting family or an unrecognized non-generic deviceType blocks writes. Malformed identifiers are rejected. Unknown or malformed capabilities are ignored; `FollowSchedule` and fan speed are not writable. Other models may have different hold semantics and are intentionally not given fan-mode controls. No additional polling endpoint is introduced.
+## T9 and compatible FlyCatcher fan control (issue #16)
 
-`settings.fan.fanRunning` is used only when it is a JSON boolean. A binary sensor appears when a valid value is first observed; missing later values are unknown. `thermostat.operationStatus.fanRequest` and `circulationFanRequest` are whitelisted in diagnostics but not treated as actual motor activity. When HVAC is enabled, heating/cooling take precedence and a known idle equipment status plus explicit fanRunning=true becomes HVAC fan action. When configured HVAC is Off, explicit fanRunning=true reports Fan without changing the configured mode; otherwise Off suppresses stale operation status. Other models can expose read-only activity if the same schema is present.
+The [T9 reporter](https://github.com/Kosztyk/resideo_native/issues/16) confirmed synchronization across the app, thermostat and Home Assistant on v0.4.2b1. Compatible T10 units may report the same family. Physical T10 operation and later changes have not been separately hardware-verified. See the [v0.5.0 release notes](../RELEASE_NOTES_0.5.0.md) and [historical beta guide](../RELEASE_NOTES_0.4.2b2.md).
+
+Use the thermostat's climate entity or `climate.set_fan_mode`. Each thermostat offers only recognized modes reported by its cloud account.
+
+| Resideo | Home Assistant |
+| --- | --- |
+| Auto | `auto` |
+| On | `on` |
+| Circulate | `diffuse` |
+
+The Android 6.21.2 fan command supports Auto, On, Circulate and FollowSchedule. It has no fan Off command. A literal FlyCatcher Off appears in `fan.mode` as read-only information. The integration never translates a fan choice into HVAC Off. Fan speed and fan FollowSchedule are not supported for writes.
+
+### What happens to the thermostat hold
+
+For FlyCatcher, requesting the mode already reported by the cloud skips the write. A missing current mode blocks a change. After a command is accepted, the integration remembers the pending target in memory for up to 30 seconds. Repeated requests for that target do not resend it. A rapid reversal may need extra reads while the app and thermostat catch up. If the result remains ambiguous, check the thermostat and retry after the next refresh.
+
+When changing to a different mode, the Android 6.21.2 app includes thermostat hold information with FlyCatcher fan commands. A fan change can therefore override normal scheduled operation. Check the resulting hold in the app.
+
+| Current state | Requested hold |
+| --- | --- |
+| No schedule or schedule paused | Permanent |
+| Timed schedule with permanent hold | Permanent |
+| Timed with HoldUntil | Keep the reported expiry |
+| Timed with NoHold or TemporaryHold | Hold until the reported next period |
+| Active Geofencing | Temporary, even when the previous hold was permanent |
+| Active vacation or insufficient information to build a safe request | Command blocked |
+
+The integration reads fresh device data before a FlyCatcher write. It uses the dedicated mobile fan endpoint with `mode`, `HoldStatus` and, for a timed expiry, `HoldUntil` in local HH:MM. It does not edit weekly periods, room priority, temperature targets or vacation settings. Read-back checks the reported fan mode. Verify the resulting hold separately. The integration declines a timed change when it cannot determine the required time.
+
+## Jasper and shared behavior
+
+Jasper keeps the mode-only request introduced in v0.3.6. Both families use `POST api/v2/locations/{locationId}/devices/{deviceId}/fan/changeableValues` with the existing account. Android 6.21.2 builds the body in `Dd/d.c` and handles model-specific holds in `y9/u.c` and `y9/w`. A stale mode on read-back triggers bounded reads. The integration does not retry a write just because the old mode is still visible.
+
+The optional running sensor needs an explicit boolean `settings.fan.fanRunning`. Circulate describes the selected mode. The motor can be idle during that mode. Demand flags alone cannot establish that the motor is running. When the cloud supplies activity, actual heating or cooling takes precedence while HVAC is enabled.
 
 ## Manual test plan for issue #13
 

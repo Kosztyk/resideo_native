@@ -76,7 +76,7 @@ async def test_rounding_does_not_hide_unapplied_wire_value(client, raw):
     client._request.side_effect = [raw, None, *[response] * 5]
     monday = present(raw, client.devices["T6R-parent"], False)["days"]["Monday"]
     monday[0]["temperature"] = 21  # request sends 69.8 F, returned 70 F displays equally
-    result = await client.set_schedule("T6R-parent", {"Monday": monday}, revision(raw))
+    result = await client.set_schedule("T6R-parent", {"Monday": monday}, revision(raw, client.devices["T6R-parent"]))
     assert result["verification_status"] == "unconfirmed"
     assert result["mismatched_days"] == ["Monday"]
 

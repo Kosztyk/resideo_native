@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
-from homeassistant.components.binary_sensor import BinarySensorDeviceClass, BinarySensorEntity
+from typing import ClassVar
+
+from homeassistant.components.binary_sensor import (
+    BinarySensorDeviceClass,
+    BinarySensorEntity,
+)
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceInfo
@@ -72,7 +77,7 @@ async def async_setup_entry(
 
 
 class ResideoRoomBinary(ResideoRoomEntity, BinarySensorEntity):
-    _FIELDS = {
+    _FIELDS: ClassVar = {
         "motion": ("Motion", BinarySensorDeviceClass.MOTION),
         "occupancy": ("Occupancy", BinarySensorDeviceClass.OCCUPANCY),
         "battery_low": ("Battery low", BinarySensorDeviceClass.BATTERY),

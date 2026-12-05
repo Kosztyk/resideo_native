@@ -1,5 +1,19 @@
 # Heating and cooling runtime
 
+## Recovery after a restart or thermostat replacement
+
+Weekly and monthly sensors can reconcile restored coverage with recent Recorder samples when the entity attaches. The `covered_dates` attribute records which dates contributed to the measurement. `runtime_source` is an opaque continuity identifier. Neither field requires another cloud request. Older samples may lack exact dates. In that case the sensor can wait for enough coverage to rule out a misleading subtotal.
+
+Daily and annual recovery also use recorded period and meter information when available. If Recorder recovery fails, daily and yearly totals are withheld until a safe reset lookup succeeds, just like weekly and monthly totals. Without Recorder configured, local restore coverage is still usable. A device swap cannot be inferred when neither source identifies the previous meter. Older sparse reports may leave a total unavailable until the missing dates arrive or the period changes.
+
+When the integration identifies a replacement meter under the same public entity, it starts a new statistics boundary. This protects future sums. Previously recorded incorrect statistics need separate review. Complete cloud corrections for the same meter remain possible.
+
+## Delayed reports and recovery
+
+For completed-day charts use the series identified by `history_statistic_id`. The ordinary Today sensor can finish a day before the cloud sends its final correction. Chart updates run independently and may arrive later than live totals.
+
+All accumulated runtime sensors may remain unavailable during Recorder recovery. Version 0.5.0 shares each queued commit barrier without abandoning it after an arbitrary timeout. Independent sensor reads are limited to four concurrent jobs across accounts; a stalled read does not hold up other available slots. In-flight jobs retain ownership across entry reloads. Failed operations retry after 1, 2, 5, 10, 15 and at most 30 seconds; a genuinely stalled database may take longer. Diagnostics expose `pending_recorder_recovery`, including the current phase and attempt count. Prolonged recovery logs a sanitized warning after 30 seconds. Recovery retries do not make cloud requests. In the maintainer’s beta 8 restart on December 5, 2026, all four cumulative totals recovered about 44 seconds after cloud reports arrived and retained their reset timestamps. A warning after 30 seconds can indicate a delayed but ultimately successful recovery. A partial report is withheld until coverage recovers, preventing incorrect negative corrections. Existing historical errors are not rewritten automatically.
+
 Open **Settings → Devices & services → Resideo Native** and select a thermostat. Each eligible thermostat has its own reports. Wireless room sensors and domestic hot water have no separate runtime here. Thermostats can call for heat at the same time, so adding their hours can overstate the runtime of a shared boiler.
 
 The integration reads the dated reports that Resideo provides for compatible Jasper, FlyCatcher, Focus Pro and Houdini devices. Availability depends on the model, the internal device reference and the reports accessible to the account. A working climate entity alone does not guarantee reports. The sensors do not measure energy consumption.
@@ -52,6 +66,8 @@ This separate series can backfill late reports and update earlier points within 
 
 - Supported sensors start enabled unless the account disables new entities. Explicit user disables are preserved. Check **Settings → Devices & services → Entities** and enable any desired sensor still disabled after an upgrade. To stop all report requests for one thermostat, disable every runtime entity on it, including the report date.
 - Download integration diagnostics and inspect `thermostats → runtime`. Check `status`, `pages`, `last_success`, `retry_at` and `withheld_details`. A runtime request failure can leave climate control working. The integration remembers a report rate limit across reloads.
+- If Recorder still knows the current reset but the integration has lost its date coverage, a week or month can show `recovering_coverage`. Check the missing dates in diagnostics. The required dates stop at the first recovery report so a delayed feed can catch up. A new period starts normally.
+- After an extreme time-zone change, a new period whose UTC midnight would repeat or precede the previous reset uses a reset one second after the previous one. Existing historical statistics are left untouched.
 - When coverage shrinks or a clock change moves the calendar backward, a cumulative total can be withheld until coverage recovers. Complete reports may legitimately correct earlier readings downward.
 - Upgrading from 0.4.1b1 directly? Keep the time zone unchanged until the first complete refresh. That build lacked a saved calendar checkpoint. Recovery depends on identifiable Recorder data. Previously duplicated or ambiguous history remains untouched. Check old statistics separately if Home Assistant logs a warning.
 - For a discrepancy, report the model, Home Assistant and integration versions, selected month, both readings and coverage. Remove personal information before sharing diagnostics.

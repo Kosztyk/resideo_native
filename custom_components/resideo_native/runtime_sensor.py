@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 from collections.abc import Callable
-from dataclasses import dataclass
-from datetime import UTC, date, datetime, time, timedelta
+from dataclasses import dataclass, replace
+from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from hashlib import sha256
 from typing import Any
 
@@ -35,6 +36,7 @@ from .protocol.runtime_report import (
     prepare_runtime_page,
 )
 from .runtime_history import RuntimeHistory
+from .runtime_recovery import ResetRecoveryBatch, ResetRecoveryJobs, WARN_AFTER, retry_delay
 
 _LOGGER = logging.getLogger(__name__)
 _PERIODS = ("today", "yesterday", "week", "month", "previous_month", "year")
@@ -195,6 +197,8 @@ class RuntimeMonitor:
         self.pages: dict[str, RuntimePage] = {}
         self.status: dict[str, str] = {}
         self.incomplete: dict[str, dict[str, Any]] = {}
+        self.pending_recovery: dict[str, dict[str, Any]] = {}
+        self.reset_reader = _account_reset_reader(coordinator)
         self.last_success: dict[str, datetime] = {}
         self.last_report_date = None
         self._due: dict[str, datetime] = {}
@@ -203,6 +207,10 @@ class RuntimeMonitor:
         self._resolved_clock = None
         self._timer: Callable[[], None] | None = None
         self._task: asyncio.Task | None = None
+        self._history_task: asyncio.Task[None] | None = None
+        self._pending_history: (
+            tuple[RuntimePage, date, tzinfo, set[str], str] | None
+        ) = None
         self._closed = False
 
     @property
@@ -240,6 +248,10 @@ class RuntimeMonitor:
         if self._task:
             self._task.cancel()
             self._task = None
+        self._pending_history = None
+        if self._history_task:
+            self._history_task.cancel()
+            self._history_task = None
 
     def _notify(self) -> None:
         for listener in tuple(self.listeners.values()):
@@ -371,7 +383,7 @@ class RuntimeMonitor:
             self.status[interval] = "empty" if page.empty else "ok"
             self._due[interval] = dt_util.utcnow() + _REFRESH
             if interval == "month" and not page.empty:
-                await self.history.async_sync(
+                self._pending_history = (
                     page,
                     dt_util.now(self.zone).date(),
                     self.zone,
@@ -381,8 +393,28 @@ class RuntimeMonitor:
                     {key.split("_", 2)[1] for key in self.supported if key != _LATEST},
                     self.coordinator.data[self.device_id].name,
                 )
+                if self._history_task is None:
+                    self._history_task = (
+                        self.coordinator.config_entry.async_create_background_task(
+                            self.coordinator.hass,
+                            self._sync_history(),
+                            "Resideo daily runtime history",
+                            eager_start=False,
+                        )
+                    )
             return
         self._due[interval] = dt_util.utcnow() + _REFRESH
+
+    async def _sync_history(self) -> None:
+        """Keep chart reads off the polling path. Coalesce overlapping updates."""
+        task = asyncio.current_task()
+        try:
+            while self._history_task is task and self._pending_history is not None:
+                report, self._pending_history = self._pending_history, None
+                await self.history.async_sync(*report)
+        finally:
+            if self._history_task is task:
+                self._history_task = None
 
     def _publish(self, today: date) -> None:
         self.report_day = today
@@ -461,8 +493,20 @@ class RuntimeMonitor:
 
 
 @dataclass(frozen=True)
+class _PendingReset(ExtraStoredData):
+    """Carry an unresolved Recorder lookup across reload without inventing a reset."""
+
+    entity: str
+    cycle: _Cycle | None = None
+
+    def as_dict(self) -> dict[str, Any]:
+        data = self.cycle.as_dict() if self.cycle else {"entity": self.entity}
+        return {**data, "pending_reset": True}
+
+
+@dataclass(frozen=True)
 class _Cycle(ExtraStoredData):
-    """Remember only the reset and dates counted, never restore an old reading."""
+    """Remember the reset and required dates, never restore an old reading."""
 
     entity: str
     device: str
@@ -470,6 +514,8 @@ class _Cycle(ExtraStoredData):
     reset: datetime
     covered: frozenset[date]
     annual_points: frozenset[date] = frozenset()
+    recovering_coverage: bool = False
+    recorder_absent: bool = False
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -479,6 +525,8 @@ class _Cycle(ExtraStoredData):
             "reset": self.reset.isoformat(),
             "covered": [day.toordinal() for day in sorted(self.covered)],
             "annual_points": [day.toordinal() for day in sorted(self.annual_points)],
+            "recovering_coverage": self.recovering_coverage,
+            "recorder_absent": self.recorder_absent,
         }
 
     @classmethod
@@ -499,6 +547,7 @@ class _Cycle(ExtraStoredData):
                 frozenset(
                     date.fromordinal(day) for day in raw.get("annual_points", ())
                 ),
+                raw.get("recovering_coverage") is True,
             )
         except (KeyError, ValueError, TypeError, OverflowError):
             return None
@@ -527,9 +576,87 @@ def _legacy_boundary(reset: datetime, period: str) -> date | None:
     return candidates[0] if len(candidates) == 1 else None
 
 
-def _last_recorded_reset(hass: HomeAssistant, entity_id: str) -> datetime | None:
-    """Read only the latest compiled reset for the same native duration series."""
+@dataclass(frozen=True)
+class _RecordedReset:
+    """Recorder can contain newer observations than HA's periodic restore file."""
+
+    reset: datetime
+    source: str | None = None
+    days: frozenset[date] = frozenset()
+    expected: int | None = None
+    reported: int | None = None
+    through: date | None = None
+    start: date | None = None
+    annual_points: frozenset[date] = frozenset()
+
+
+def _last_recorded_reset(hass: HomeAssistant, entity_id: str) -> _RecordedReset | None:
+    """Check recent observations before falling back to compiled statistics."""
     from homeassistant.components.recorder import statistics
+    from homeassistant.components.recorder.db_schema import (
+        StateAttributes,
+        States,
+        StatesMeta,
+    )
+    from homeassistant.components.recorder.util import session_scope
+    from sqlalchemy import select
+
+    # Read one indexed observation, even after multiple unavailable/removal
+    # events. The public history helper limits rows *before* filtering those
+    # events. The statistics compiler may still be several minutes behind.
+    stmt = (
+        select(StateAttributes.shared_attrs)
+        .select_from(States)
+        .join(StatesMeta, States.metadata_id == StatesMeta.metadata_id)
+        .join(StateAttributes, States.attributes_id == StateAttributes.attributes_id)
+        .where(
+            StatesMeta.entity_id == entity_id,
+            States.state.not_in(("unknown", "unavailable")),
+        )
+        .order_by(States.last_updated_ts.desc())
+        .limit(1)
+    )
+    with session_scope(hass=hass, read_only=True) as session:
+        raw = session.scalar(stmt)
+    if raw:
+        attrs = json.loads(raw)
+        if (
+            attrs.get("unit_of_measurement") == UnitOfTime.HOURS
+            and "reported_buckets" in attrs
+            and attrs.get("last_reset")
+        ):
+            reset = datetime.fromisoformat(attrs["last_reset"])
+            if reset.tzinfo is not None:
+                start = (
+                    date.fromisoformat(attrs["runtime_period_start"])
+                    if attrs.get("runtime_period_start")
+                    else None
+                )
+                days = frozenset(
+                    date.fromisoformat(day) for day in attrs.get("covered_dates", ())
+                )
+                if start and attrs.get("annual_through"):
+                    end = date.fromisoformat(attrs["annual_through"])
+                    if start <= end and start.year == end.year:
+                        days = frozenset(
+                            start + timedelta(days=i)
+                            for i in range((end - start).days + 1)
+                        )
+                return _RecordedReset(
+                    reset=reset,
+                    source=attrs.get("runtime_source"),
+                    days=days,
+                    expected=attrs.get("expected_buckets"),
+                    reported=attrs.get("reported_buckets"),
+                    through=date.fromisoformat(attrs["reported_through"])
+                    if attrs.get("reported_through")
+                    else None,
+                    start=start,
+                    annual_points=frozenset(
+                        date.fromisoformat(day)
+                        for day in attrs.get("annual_report_dates", ())
+                    ),
+                )
 
     metadata = statistics.get_metadata(
         hass,
@@ -548,8 +675,54 @@ def _last_recorded_reset(hass: HomeAssistant, entity_id: str) -> datetime | None
     ):
         if rows := read(hass, 1, entity_id, False, {"last_reset"}).get(entity_id):
             stamp = rows[0].get("last_reset")
-            return datetime.fromtimestamp(stamp, UTC) if stamp is not None else None
+            return (
+                _RecordedReset(datetime.fromtimestamp(stamp, UTC))
+                if stamp is not None
+                else None
+            )
     return None
+
+
+@callback
+def _account_reset_reader(coordinator: ResideoCoordinator) -> ResetRecoveryBatch:
+    """Share recovery per account and retain running jobs across entry reloads."""
+    if (reader := getattr(coordinator, "_runtime_reset_reader", None)) is not None:
+        return reader
+    hass = coordinator.hass
+    entry = coordinator.config_entry
+
+    async def flush() -> None:
+        from homeassistant.components import recorder
+
+        await recorder.get_instance(hass).async_block_till_done()
+
+    async def read_one(entity_id: str) -> _RecordedReset | None:
+        from homeassistant.components import recorder
+
+        return await recorder.get_instance(hass).async_add_executor_job(
+            _last_recorded_reset, hass, entity_id
+        )
+
+    def start_task(coro):
+        return entry.async_create_background_task(
+            hass, coro, "Resideo shared Recorder recovery", eager_start=False
+        )
+
+    def start_owned_task(coro):
+        return hass.async_create_background_task(
+            coro, "Resideo Recorder operation", eager_start=False
+        )
+
+    # The entry lifetime is shorter than that of a running executor thread.
+    # Use one HA-lifetime guard for all entries, including overlapping reloads.
+    domain_data = hass.data.setdefault(DOMAIN, {})
+    jobs = domain_data.get("runtime_reset_jobs")
+    if jobs is None:
+        jobs = domain_data["runtime_reset_jobs"] = ResetRecoveryJobs(start_owned_task)
+    reader = ResetRecoveryBatch(flush, read_one, start_task, jobs)
+    coordinator._runtime_reset_reader = reader
+    entry.async_on_unload(reader.close)
+    return reader
 
 
 class RuntimeSensor(SensorEntity, RestoreEntity):
@@ -561,6 +734,13 @@ class RuntimeSensor(SensorEntity, RestoreEntity):
     def __init__(self, monitor: RuntimeMonitor, key: str) -> None:
         self._cycle: _Cycle | None = None
         self._restoring = False
+        self._lookup_delay: int | None = None
+        self._lookup_timer: Callable[[], None] | None = None
+        self._lookup_task: asyncio.Task[None] | None = None
+        self._lookup_since: datetime | None = None
+        self._lookup_attempts = 0
+        self._lookup_warning: asyncio.TimerHandle | None = None
+        self._lookup_warned = False
         self.monitor = monitor
         self._attr_translation_key = key
         self._attr_unique_id = f"{monitor.device_id}_{key}"
@@ -587,65 +767,271 @@ class RuntimeSensor(SensorEntity, RestoreEntity):
         if self.state_class == SensorStateClass.TOTAL and (
             stored := await self.async_get_last_extra_data()
         ):
-            self._cycle = _Cycle.restore(stored, self.unique_id)
+            data = stored.as_dict()
+            if (
+                isinstance(data, dict)
+                and data.get("entity") == self.unique_id
+                and (
+                    data.get("pending_reset") is True
+                    or (
+                        data.get("recorder_absent") is True
+                        and "recorder" in self.hass.config.components
+                    )
+                )
+            ):
+                self._cycle = (
+                    _Cycle.restore(stored, self.unique_id)
+                    if data.get("pending_reset") is True
+                    else None
+                )
+                self._lookup_delay = 0
+            elif self._lookup_delay is None:
+                self._cycle = _Cycle.restore(stored, self.unique_id)
         # Subscribe together so a slow optional lookup cannot split one device's
         # first report request or cause history discovery to miss a mode.
         self._restoring = True
         self.async_on_remove(
             self.monitor.subscribe(self.translation_key, self._updated)
         )
-        if self.state_class == SensorStateClass.TOTAL and self._cycle is None:
-            await self._restore_legacy_reset()
+        if self.state_class == SensorStateClass.TOTAL:
+            self.async_on_remove(self._cancel_lookup)
+            if self._previous_entity_id or self._lookup_delay is not None:
+                # Recorder can take seconds per restored sensor. Never hold the
+                # sensor platform setup open or publish a total before recovery.
+                self._start_lookup()
+                return
         self._restoring = False
         self._check_coverage()
 
-    async def _restore_legacy_reset(self) -> None:
-        """Beta 1 stored reset timestamps in Recorder but had no coverage snapshot."""
+    @callback
+    def _cancel_lookup(self) -> None:
+        if self._lookup_timer:
+            self._lookup_timer()
+            self._lookup_timer = None
+        if self._lookup_task:
+            self._lookup_task.cancel()
+            self._lookup_task = None
+        self._clear_lookup_status()
+
+    @callback
+    def _clear_lookup_status(self) -> None:
+        if self._lookup_warning:
+            self._lookup_warning.cancel()
+            self._lookup_warning = None
+        self._lookup_since = None
+        self._lookup_attempts = 0
+        self._lookup_warned = False
+        self.monitor.pending_recovery.pop(self.translation_key, None)
+
+    @callback
+    def _warn_lookup(self) -> None:
+        self._lookup_warning = None
+        if self._lookup_since is not None and not self._lookup_warned:
+            self._lookup_warned = True
+            _LOGGER.warning(
+                "Recorder recovery is still pending for %s after %d seconds; "
+                "the runtime total is withheld to protect historical statistics",
+                self.translation_key, WARN_AFTER,
+            )
+
+    def _lookup_status(self, phase: str, **details: Any) -> None:
+        self.monitor.pending_recovery[self.translation_key] = {
+            "reason": "recorder_lookup_pending",
+            "phase": phase,
+            "attempts": self._lookup_attempts,
+            "started_at": self._lookup_since.isoformat() if self._lookup_since else None,
+            **details,
+        }
+
+    def _defer_lookup(self) -> None:
+        """Do not create a partial coverage snapshot while prior totals are unknown."""
+        self._lookup_delay = retry_delay(self._lookup_delay)
+        self._lookup_status("retry_wait", retry_seconds=self._lookup_delay)
+        self._lookup_timer = async_track_point_in_utc_time(
+            self.hass,
+            self._retry_lookup,
+            dt_util.utcnow() + timedelta(seconds=self._lookup_delay),
+        )
+
+    @callback
+    def _retry_lookup(self, now: datetime) -> None:
+        if self._lookup_timer:
+            self._lookup_timer()
+            self._lookup_timer = None
+            self._start_lookup()
+
+    @callback
+    def _start_lookup(self) -> None:
+        if self._lookup_task is None:
+            if self._lookup_since is None:
+                self._lookup_since = dt_util.utcnow()
+                self._lookup_warning = asyncio.get_running_loop().call_later(
+                    WARN_AFTER, self._warn_lookup
+                )
+            self._lookup_attempts += 1
+            self._lookup_status("reading")
+            self._lookup_task = (
+                self.monitor.coordinator.config_entry.async_create_background_task(
+                    self.hass,
+                    self._recover_lookup(),
+                    "Resideo runtime reset recovery",
+                    eager_start=False,
+                )
+            )
+
+    async def _recover_lookup(self) -> None:
+        try:
+            await self._restore_recorded_reset()
+            if self._lookup_task is asyncio.current_task():
+                self._restoring = False
+                if self._lookup_delay is None:
+                    self._clear_lookup_status()
+                self._updated()
+        finally:
+            if self._lookup_task is asyncio.current_task():
+                self._lookup_task = None
+
+    async def _restore_recorded_reset(self) -> None:
+        """Check coverage once on attachment, and retry failed lookups locally."""
         identity = self.monitor.identity
-        if (
-            self._previous_entity_id != self.entity_id
-            or not identity
-            or "recorder" not in self.hass.config.components
-        ):
+        if not self._previous_entity_id and self._lookup_delay is None:
+            return
+        if "recorder" not in self.hass.config.components:
+            if self._lookup_delay is not None:
+                self._defer_lookup()
             return
         try:
-            from homeassistant.components import recorder
-
-            instance = recorder.get_instance(self.hass)
-            row = er.async_get(self.hass).async_get(self.entity_id)
+            registry = er.async_get(self.hass)
+            entity_id = self.entity_id
+            row = registry.async_get(entity_id)
             if (
-                not instance.enabled
+                not row
+                or row.platform != DOMAIN
+                or row.unique_id != self.unique_id
+                or row.config_entry_id != self.monitor.coordinator.config_entry.entry_id
+            ):
+                self._defer_lookup()
+                return
+            # Totals can predate an exclusion. Chart writes remain gated separately.
+            if not identity:
+                self._defer_lookup()
+                return
+            # HA re-adds the same entity object on rename. Its Recorder metadata
+            # can move during this lookup. Read the old name first, but never
+            # borrow another registered entity's reset.
+            previous = self._previous_entity_id
+            ids = (
+                (previous, entity_id)
+                if previous and previous != entity_id and not registry.async_get(previous)
+                else (entity_id,)
+            )
+            resets = await self.monitor.reset_reader.read(*ids)
+            # Registry ownership and physical identity can change while queued.
+            row = registry.async_get(entity_id)
+            if (
+                identity != self.monitor.identity
+                or entity_id != self.entity_id
                 or not row
                 or row.platform != DOMAIN
                 or row.unique_id != self.unique_id
                 or row.config_entry_id != self.monitor.coordinator.config_entry.entry_id
-                or not recorder.is_entity_recorded(self.hass, self.entity_id)
             ):
+                self._defer_lookup()
                 return
-            async with asyncio.timeout(3):
-                reset = await instance.async_add_executor_job(
-                    _last_recorded_reset, self.hass, self.entity_id
-                )
-            if (
-                reset
-                and identity == self.monitor.identity
-                and (start := _legacy_boundary(reset, self.period))
-            ):
-                self._cycle = _Cycle(
-                    self.unique_id,
-                    sha256(identity[1].encode()).hexdigest(),
-                    start,
-                    reset,
-                    frozenset(),
-                )
+            reset = resets[entity_id]
+            prior = resets.get(previous) if previous != entity_id else None
+            if not reset and prior and not registry.async_get(previous):
+                reset = prior
+            if reset:
+                self._reconcile_reset(reset, sha256(identity[1].encode()).hexdigest())
+            self._lookup_delay = None
         except Exception as err:  # noqa: BLE001 - isolate optional Recorder failures
             # Recorder can be disabled, still starting, or temporarily unavailable.
             _LOGGER.debug(
                 "Could not recover a previous runtime reset (%s)", type(err).__name__
             )
+            self._defer_lookup()
+
+    def _source_key(self, device: str) -> str:
+        """Scope continuity to the account and sensor without exposing device IDs."""
+        entry = self.monitor.coordinator.config_entry.entry_id
+        return sha256(f"{entry}:{self.unique_id}:{device}".encode()).hexdigest()
+
+    def _reconcile_reset(self, row: _RecordedReset, device: str) -> None:
+        """Prefer coverage recorded with the measurement to an older restore file."""
+        old = self._cycle
+        if old and old.reset > row.reset:
+            return
+        same = old if old and old.reset == row.reset else None
+        # An identity change can advance the reset past local midnight.
+        # Recorded calendar dates remain authoritative at the date line.
+        if same:
+            start = same.start
+        elif row.start:
+            start = row.start
+        else:
+            start = _legacy_boundary(row.reset, self.period)
+        if start is None:
+            return
+        prior_device = same.device if same else device
+        if row.source:
+            # A different physical meter must start a distinct Recorder cycle.
+            prior_device = device if row.source == self._source_key(device) else ""
+        covered = row.days
+        if (
+            same
+            and not covered
+            and self.period in ("week", "month")
+            and row.through
+            and _period_start(row.through, self.period) == start
+        ):
+            # Only infer legacy dates with a matching local cycle. A reading
+            # taken while Recorder was absent cannot establish coverage.
+            # Pre-upgrade states identify the last reported day. A single
+            # bucket pins it exactly. Otherwise require only dates through
+            # that day, never a later date the cloud had not reported yet.
+            first = row.through if row.reported == 1 else start
+            covered = frozenset(
+                first + timedelta(days=i) for i in range((row.through - first).days + 1)
+            )
+        annual_points = row.annual_points
+        recovering = self.period in ("week", "month") and not covered
+        if same and same.device == prior_device:
+            if same.recovering_coverage and not covered:
+                # Keep the original frozen recovery boundary through a reload.
+                return
+            covered |= same.covered
+            if not row.source:
+                annual_points = same.annual_points
+        if recovering:
+            # Older releases stored the number of possible days, not their
+            # identities. Require all of those dates before publishing again.
+            if type(row.expected) is int and 1 <= row.expected <= 31:
+                covered |= frozenset(
+                    start + timedelta(days=i) for i in range(row.expected)
+                )
+            else:
+                covered = frozenset()
+        self._cycle = _Cycle(
+            self.unique_id,
+            prior_device,
+            start,
+            row.reset,
+            covered,
+            annual_points,
+            recovering_coverage=recovering,
+        )
 
     @property
     def extra_restore_state_data(self) -> ExtraStoredData | None:
+        if self._lookup_delay is not None or (
+            self._restoring and self.state_class == SensorStateClass.TOTAL
+        ):
+            return _PendingReset(self.unique_id, self._cycle)
+        if self._cycle and "recorder" not in self.hass.config.components:
+            # Local coverage is useful while Recorder is absent. It cannot
+            # establish which dates contributed to an older recorded total.
+            return replace(self._cycle, recorder_absent=True)
         return self._cycle
 
     @callback
@@ -680,6 +1066,9 @@ class RuntimeSensor(SensorEntity, RestoreEntity):
             withhold("incomplete_previous_month")
         if self.state_class != SensorStateClass.TOTAL:
             return
+        if self._lookup_delay is not None:
+            withhold("recorder_lookup_pending", retry_seconds=self._lookup_delay)
+            return
         device = sha256(monitor.identity[1].encode()).hexdigest()
         start = _period_start(monitor.report_day, self.period)
         if self._cycle and start < self._cycle.start:
@@ -696,11 +1085,21 @@ class RuntimeSensor(SensorEntity, RestoreEntity):
             # Keep the original timestamp even if the same period is later
             # resolved in a different timezone, including after an HA reload.
             reset = datetime.combine(start, time.min, monitor.zone).astimezone(UTC)
+            if self._cycle and reset <= self._cycle.reset:
+                # Crossing the date line can give successive local dates the
+                # same UTC midnight (or reverse their order). Recorder needs
+                # a distinct reset to count the new day instead of a correction.
+                reset = self._cycle.reset + timedelta(seconds=1)
             self._cycle = _Cycle(self.unique_id, device, start, reset, frozenset())
         elif self._cycle.device != device:
-            # A replacement report identity must not inherit coverage checks.
+            # A replacement is a new meter even within the same calendar
+            # period. Reusing last_reset books the change as a signed correction.
             self._cycle = _Cycle(
-                self.unique_id, device, start, self._cycle.reset, frozenset()
+                self.unique_id,
+                device,
+                start,
+                self._cycle.reset + timedelta(seconds=1),
+                frozenset(),
             )
         points = self._cycle.annual_points
         if self.period == "year":
@@ -725,9 +1124,23 @@ class RuntimeSensor(SensorEntity, RestoreEntity):
                 return
         elif "month" not in monitor.pages:
             return
+        if self._cycle.recovering_coverage and not self._cycle.covered:
+            # Recorder has an earlier total but no list of contributing dates.
+            # Require every possible date through the first recovery report.
+            # Freeze this boundary across reloads so a one-day reporting lag
+            # cannot keep pushing it forward. A new cycle starts independently.
+            self._cycle = replace(
+                self._cycle,
+                covered=frozenset(
+                    start + timedelta(days=i)
+                    for i in range((monitor.report_day - start).days + 1)
+                ),
+            )
         if not self._cycle.covered <= period.covered_days:
             withhold(
-                "lost_days",
+                "recovering_coverage"
+                if self._cycle.recovering_coverage
+                else "lost_days",
                 missing_dates=sorted(
                     day.isoformat() for day in self._cycle.covered - period.covered_days
                 ),
@@ -746,7 +1159,8 @@ class RuntimeSensor(SensorEntity, RestoreEntity):
     def available(self) -> bool:
         interval = "year" if self.translation_key.endswith("_year") else "month"
         return (
-            self.translation_key in self.monitor.active
+            not self._restoring
+            and self.translation_key in self.monitor.active
             and self.monitor.report is not None
             and interval in self.monitor.pages
             and (
@@ -779,6 +1193,23 @@ class RuntimeSensor(SensorEntity, RestoreEntity):
             period = self.monitor.report.periods[self.mode][self.period]
             if series := self.monitor.history.statistic_id(self.mode):
                 attrs["history_statistic_id"] = series
+            if self._cycle and "recorder" in self.hass.config.components:
+                # Store provenance alongside the value. HA's restore file is
+                # independent and can lag Recorder after power loss.
+                cycle = self._cycle
+                attrs["runtime_source"] = self._source_key(cycle.device)
+                attrs["runtime_period_start"] = cycle.start.isoformat()
+                if self.period in ("week", "month"):
+                    attrs["covered_dates"] = [
+                        d.isoformat() for d in sorted(cycle.covered)
+                    ]
+                elif self.period == "year" and cycle.covered:
+                    # A published year has contiguous coverage. Retain the
+                    # individual report dates to detect lost monthly points.
+                    attrs["annual_through"] = max(cycle.covered).isoformat()
+                    attrs["annual_report_dates"] = [
+                        d.isoformat() for d in sorted(cycle.annual_points)
+                    ]
             if self.period == "week":
                 previous = self.monitor.report.periods[self.mode]["previous_week"]
                 attrs.update(
@@ -821,6 +1252,13 @@ def runtime_diagnostics(
         if monitor
         else {}
     )
+    recovery = (
+        {key: dict(detail) for key, detail in monitor.pending_recovery.items() if key in monitor.active}
+        if monitor else {}
+    )
+    for key, detail in recovery.items():
+        # Merge rather than discard coverage information from the report.
+        withheld[key] = {**withheld.get(key, {}), **detail}
     if status == "eligible":
         if not monitor or not monitor.listeners:
             status = "disabled"
@@ -848,6 +1286,7 @@ def runtime_diagnostics(
         "status": status,
         "withheld_totals": sorted(withheld),
         "withheld_details": withheld,
+        "pending_recorder_recovery": recovery,
         "enabled_sensors": len(monitor.listeners) if monitor else 0,
         "time_zone": str(monitor.zone)
         if monitor

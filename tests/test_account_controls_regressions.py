@@ -34,7 +34,7 @@ class AccountControlTests(unittest.IsolatedAsyncioTestCase):
         devices = self.client.devices
         devices["T10-test"].room_priority = parse_room_priority(PRIORITY)
         self.client._request.side_effect = [source, None, deepcopy(self.locations), source, None]
-        result = await self.client.set_schedule_enabled("T6-test", True, revision(source))
+        result = await self.client.set_schedule_enabled("T6-test", True, revision(source, self.client.devices["T6-test"]))
         self.assertIs(result["schedule_enabled"], True)
         self.assertIs(result["schedule_following"], False)
         self.assertEqual(result["verification_status"], "verified")
