@@ -45,7 +45,8 @@ async def profile_env(hass, raw):
     client._request = request
     coordinator = SimpleNamespace(
         client=client, data=client.devices, active=True, last_update_success=True,
-        schedule_locks=defaultdict(asyncio.Lock), ensure_active=Mock(),
+        schedule_locks=defaultdict(asyncio.Lock), initial_mode_reads={}, ensure_active=Mock(),
+        ensure_command_ready=Mock(),
         async_update_listeners=Mock(), async_request_refresh=AsyncMock(),
         async_note_schedule=Mock(), request_reauth=Mock(),
     )
@@ -197,3 +198,34 @@ async def test_profile_lifecycle_with_reconstructed_store(hass, profile_env):
     assert manager.options(*key) == ["Normal"]
     assert manager.options(DEVICE, True) == ["Normal"]
     assert writes == [False]
+
+
+async def test_profile_waiting_for_target_lock_rechecks_connectivity(profile_env):
+    """A cached UI selection cannot authorize a profile after a lock wait."""
+    from homeassistant.exceptions import HomeAssistantError
+
+    manager, _, writes = profile_env
+    c = manager.coordinator
+    key = DEVICE, False
+    async with c.schedule_locks[key]:
+        task = asyncio.create_task(manager.apply(*key, "Normal"))
+        await asyncio.sleep(0)
+        c.ensure_command_ready.side_effect = HomeAssistantError("Connectivity not confirmed")
+    with pytest.raises(HomeAssistantError, match="Connectivity not confirmed"):
+        await task
+    assert not writes
+
+
+async def test_profile_poll_defers_only_heating_with_initial_switch_read(profile_env):
+    manager, _, writes = profile_env
+    c = manager.coordinator
+    for key in manager._last_read:
+        manager._last_read[key] -= MATCH_MAX_AGE_SECONDS + 1
+    c.initial_mode_reads[DEVICE] = object()
+    await manager.poll()
+    assert manager.current(DEVICE, False) is None
+    assert manager.current(DEVICE, True) == "Normal"
+    c.initial_mode_reads.clear()
+    await manager.poll()
+    assert manager.current(DEVICE, False) == "Normal"
+    assert not writes

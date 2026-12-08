@@ -57,6 +57,7 @@
         "description": "[Deschide programele Resideo]({schedule_editor_url}). Toate termostatele folosesc aceeași actualizare a contului. Schimbările de temperatură folosesc menținerea selectată.",
         "data": {
           "poll_interval": "Interval de actualizare (secunde)",
+          "offline_grace_period": "Perioadă de grație offline (secunde; 0 = dezactivată)",
           "default_hold": "Menținere implicită la schimbarea temperaturii",
           "show_schedule_sidebar": "Afișează programele Resideo în bara laterală"
         }

@@ -15,9 +15,18 @@ from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .const import CONF_POLL_INTERVAL, DEFAULT_POLL_INTERVAL, DOMAIN, NAME
+from .const import (
+    CONF_OFFLINE_GRACE_PERIOD,
+    CONF_POLL_INTERVAL,
+    DEFAULT_OFFLINE_GRACE_PERIOD,
+    DEFAULT_POLL_INTERVAL,
+    DOMAIN,
+    MAX_OFFLINE_GRACE_PERIOD,
+    NAME,
+)
 from .protocol import (
     AuthenticationError,
+    CannotConnect,
     CommandError,
     NativeClient,
     RateLimited,
@@ -25,6 +34,7 @@ from .protocol import (
     Thermostat,
 )
 from .protocol.capabilities import DeviceCapabilities
+from .protocol.offline_grace import OfflineGrace
 
 if TYPE_CHECKING:
     from .runtime_sensor import RuntimeMonitor
@@ -46,6 +56,7 @@ class ResideoCoordinator(DataUpdateCoordinator[dict[str, Thermostat]]):
         self.client = client
         self._current_credentials = current_credentials
         client.check_active = self._check_client
+        client.check_write_ready = self._check_write_ready
         client.persist_capabilities = self._persist_capabilities
         self._capabilities = DeviceCapabilities(entry.data.get("device_capabilities"))
         registered: dict[str, set[int]] = {}
@@ -64,10 +75,21 @@ class ResideoCoordinator(DataUpdateCoordinator[dict[str, Thermostat]]):
         self.setup_durations_ms: dict[str, float] = {}
         self.schedule_locks = defaultdict(asyncio.Lock)
         self.schedule_modes: dict[str, str] = {}
+        # Initial schedule reads are entry-owned background work, not platform setup.
+        self.initial_mode_reads: dict[str, asyncio.Task[None]] = {}
         self.shared_thermostats_skipped: set[str] = set()
         self._owners: dict[str, str] = hass.data.setdefault(DOMAIN, {}).setdefault("device_owners", {})
         self.runtime_reports: dict[str, RuntimeMonitor] = {}
         self.configured_options = dict(entry.options)
+        grace_seconds = entry.options.get(CONF_OFFLINE_GRACE_PERIOD, DEFAULT_OFFLINE_GRACE_PERIOD)
+        # Do not enable grace for malformed, unvalidated stored options.
+        if (
+            type(grace_seconds) is not int
+            or not 0 <= grace_seconds <= MAX_OFFLINE_GRACE_PERIOD
+        ):
+            grace_seconds = DEFAULT_OFFLINE_GRACE_PERIOD
+        self.offline_grace = OfflineGrace(grace_seconds, clock=hass.loop.time)
+        self._grace_timer: asyncio.TimerHandle | None = None
         self._read_back_tasks: dict[str, asyncio.Task[None]] = {}
         self._read_back_requests: dict[str, object] = {}
         self._read_back_closed = False
@@ -83,6 +105,7 @@ class ResideoCoordinator(DataUpdateCoordinator[dict[str, Thermostat]]):
         )
         entry.async_on_unload(self._async_cancel_read_backs)
         entry.async_on_unload(self._release_devices)
+        entry.async_on_unload(self._clear_grace)
 
     @property
     def active(self) -> bool:
@@ -111,8 +134,119 @@ class ResideoCoordinator(DataUpdateCoordinator[dict[str, Thermostat]]):
             raise HomeAssistantError(str(err)) from err
 
     @callback
+    def _clear_grace(self) -> None:
+        if self._grace_timer is not None:
+            self._grace_timer.cancel()
+            self._grace_timer = None
+        self.offline_grace.clear()
+
+    @callback
+    def _schedule_grace_expiry(self) -> None:
+        if self._grace_timer is not None:
+            self._grace_timer.cancel()
+            self._grace_timer = None
+        if self.active and (deadline := self.offline_grace.next_deadline()) is not None:
+            self._grace_timer = self.hass.loop.call_at(deadline, self._grace_expired)
+
+    @callback
+    def _grace_expired(self) -> None:
+        self._grace_timer = None
+        if self.active:
+            # The deadline is independent of poll duration and rate limits.
+            # A late callback still expires the cache by elapsed time.
+            self.async_update_listeners()
+            self._schedule_grace_expiry()
+
+    @callback
+    def _observe_grace(self, data: dict[str, Thermostat]) -> None:
+        if self.offline_grace.seconds:
+            observed = (
+                self.client.grace_observation_devices(data)
+                if isinstance(self.client, NativeClient) else data
+            )
+            self.offline_grace.observe(observed)
+            self._schedule_grace_expiry()
+
+    @callback
+    def _observe_grace_failure(self, error: BaseException) -> None:
+        if not self.offline_grace.seconds or not self.active:
+            return
+        # The existing protocol already maps transport errors and timeouts
+        # to CannotConnect. Do not hide authentication or malformed data.
+        cause = error.__cause__ if isinstance(error, UpdateFailed) else error
+        if isinstance(cause, (CannotConnect, TimeoutError, RateLimited)):
+            self.offline_grace.fail(
+                "rate_limited" if isinstance(cause, RateLimited) else "account_poll_failed"
+            )
+            self._schedule_grace_expiry()
+        else:
+            self._clear_grace()
+        # HA suppresses listeners on consecutive failed polls. A terminal
+        # error following a transient one must still invalidate stale state.
+        if not self.last_update_success:
+            self.async_update_listeners()
+
+    @callback
+    def display_device(self, device_id: str, hot_water: bool = False) -> Thermostat | None:
+        """Use a snapshot only for climate/DHW entity presentation."""
+        if self.offline_grace.seconds and self.active:
+            if cached := self.offline_grace.cached(device_id, hot_water):
+                return cached
+        return (self.data or {}).get(device_id)
+
+    @callback
+    def grace_active(self, device_id: str, hot_water: bool = False) -> bool:
+        return bool(
+            self.offline_grace.seconds
+            and self.active
+            and self.offline_grace.cached(device_id, hot_water)
+        )
+
+    @callback
+    def target_connected(self, device_id: str, hot_water: bool = False) -> bool:
+        device = (self.data or {}).get(device_id)
+        if self.offline_grace.seconds and not self.offline_grace.fresh(device_id, hot_water):
+            return False
+        if (
+            not self.active or not self.last_update_success
+            or not device or not device.online
+        ):
+            return False
+        if hot_water:
+            zone = device.hot_water
+            return bool(zone and zone.online)
+        return bool(device.unit)
+
+    @callback
+    def grace_attributes(self, device_id: str, hot_water: bool = False) -> dict:
+        if not self.offline_grace.seconds:
+            return {}
+        return self.offline_grace.attributes(
+            device_id, hot_water, connected=self.target_connected(device_id, hot_water)
+        )
+
+    @callback
+    def _check_write_ready(self, device_id: str, hot_water: bool = False) -> None:
+        """Cached display availability never authorizes a cloud write."""
+        if self.offline_grace.seconds and not self.target_connected(device_id, hot_water):
+            raise CommandError(
+                "Resideo connectivity is not confirmed; wait for a fresh online update"
+            )
+
+    @callback
+    def ensure_command_ready(self, device_id: str, hot_water: bool = False) -> None:
+        try:
+            self._check_write_ready(device_id, hot_water)
+        except CommandError as err:
+            raise HomeAssistantError(str(err)) from err
+
+    @callback
     def request_reauth(self) -> None:
         self.ensure_active()
+        if self.offline_grace.seconds:
+            # A terminal auth error can come from an action or optional read
+            # rather than the account poll. Never retain a displayed cache.
+            self.async_set_update_error(ConfigEntryAuthFailed("Sign in to Resideo again"))
         self.config_entry.async_start_reauth(self.hass)
 
     @callback
@@ -207,7 +341,16 @@ class ResideoCoordinator(DataUpdateCoordinator[dict[str, Thermostat]]):
         if not self.active:
             return
         self._apply_capabilities(data)
+        self._observe_grace(data)
         super().async_set_updated_data(data)
+
+    @callback
+    def async_set_update_error(self, err: Exception) -> None:
+        if self.offline_grace.seconds:
+            if not self.active:
+                return
+            self._observe_grace_failure(err)
+        super().async_set_update_error(err)
 
     async def _async_update_data(self) -> dict[str, Thermostat]:
         self._refresh_generation += 1
@@ -215,11 +358,18 @@ class ResideoCoordinator(DataUpdateCoordinator[dict[str, Thermostat]]):
         try:
             data = await self.client.update()
         except AuthenticationError as err:
+            self._observe_grace_failure(err)
             if not self.active:
                 raise UpdateFailed("Resideo connection changed") from err
             raise ConfigEntryAuthFailed(str(err)) from err
         except ResideoError as err:
+            self._observe_grace_failure(err)
             raise UpdateFailed(str(err)) from err
+        except (Exception, asyncio.CancelledError) as err:
+            # Unexpected errors must not accidentally leave an earlier grace
+            # snapshot visible. Let HA keep its own exception/cancel behavior.
+            self._observe_grace_failure(err)
+            raise
         if not self.active:
             raise UpdateFailed("Resideo connection changed")
         # Native discovery already staged all devices before optional room reads.
@@ -227,7 +377,9 @@ class ResideoCoordinator(DataUpdateCoordinator[dict[str, Thermostat]]):
         if not isinstance(self.client, NativeClient) or not self.client.location_generation:
             self._apply_capabilities(data)
         self._successful_refresh_generation = generation
-        return self._owned_devices(data)
+        owned = self._owned_devices(data)
+        self._observe_grace(owned)
+        return owned
 
     async def async_command(
         self,
@@ -301,7 +453,11 @@ class ResideoCoordinator(DataUpdateCoordinator[dict[str, Thermostat]]):
             self.last_update_success
             and self._successful_refresh_generation >= minimum_generation
             and self.data
-            and confirmed(self.data)
+            and confirmed(
+                self.client.grace_observation_devices(self.data)
+                if self.offline_grace.seconds and isinstance(self.client, NativeClient)
+                else self.data
+            )
         )
 
     def _read_back_terminal_error(self, minimum_generation: int) -> bool:

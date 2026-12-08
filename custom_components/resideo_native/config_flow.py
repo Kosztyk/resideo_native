@@ -17,11 +17,14 @@ from .const import (
     CONF_COUNTRY,
     CONF_DEFAULT_HOLD,
     CONF_POLL_INTERVAL,
+    CONF_OFFLINE_GRACE_PERIOD,
     CONF_SHOW_SCHEDULE_SIDEBAR,
     CONF_TOKEN,
     DEFAULT_HOLD,
     DEFAULT_POLL_INTERVAL,
+    DEFAULT_OFFLINE_GRACE_PERIOD,
     DOMAIN,
+    MAX_OFFLINE_GRACE_PERIOD,
     NAME,
     SCHEDULE_EDITOR_PATH,
 )
@@ -205,6 +208,12 @@ class ResideoOptionsFlow(config_entries.OptionsFlow):
                             CONF_POLL_INTERVAL, DEFAULT_POLL_INTERVAL
                         ),
                     ): vol.All(vol.Coerce(int), vol.Range(min=30, max=600)),
+                    vol.Optional(
+                        CONF_OFFLINE_GRACE_PERIOD,
+                        default=self.config_entry.options.get(
+                            CONF_OFFLINE_GRACE_PERIOD, DEFAULT_OFFLINE_GRACE_PERIOD
+                        ),
+                    ): vol.All(vol.Coerce(int), vol.Range(min=0, max=MAX_OFFLINE_GRACE_PERIOD)),
                     vol.Optional(
                         CONF_SHOW_SCHEDULE_SIDEBAR,
                         default=self.config_entry.options.get(CONF_SHOW_SCHEDULE_SIDEBAR, False),

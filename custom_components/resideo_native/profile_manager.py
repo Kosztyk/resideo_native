@@ -195,6 +195,10 @@ class ProfileManager:
                     key = device_id, water
                     if not self._items(key):
                         continue
+                    # The geofencing switch publishes its initial fresh read to
+                    # this manager. Do not duplicate that request at startup.
+                    if not water and device_id in c.initial_mode_reads:
+                        continue
                     # Avoid delaying unrelated devices behind an active editor
                     # or automation. The next interval will revisit busy targets.
                     if c.schedule_locks[key].locked():
@@ -286,6 +290,8 @@ class ProfileManager:
         # A rename/delete cannot race the profile chosen by an automation.
         async with self.store.target_operation(*key), c.schedule_locks[key]:
             c.ensure_active()
+            if operation in ("create", "update", "apply"):
+                c.ensure_command_ready(*key)
             if device_id not in (c.data or {}):
                 raise HomeAssistantError("Schedule device is no longer available")
             row = (

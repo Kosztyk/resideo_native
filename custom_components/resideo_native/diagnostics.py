@@ -14,7 +14,9 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigE
         "integration_version": VERSION,
         "protocol_source": "Resideo Android 6.21.1 / 6.21.2",
         "last_update_success": coordinator.last_update_success,
+        "offline_grace_period": coordinator.offline_grace.seconds,
         "setup_durations_ms": dict(coordinator.setup_durations_ms),
+        "initial_schedule_reads_pending": len(coordinator.initial_mode_reads),
         "cloud_api_observations": (
             coordinator.client.telemetry.snapshot()
             if isinstance(coordinator.client, NativeClient) else None
@@ -24,6 +26,7 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigE
             {
                 "model": device.model,
                 "online": device.online,
+                "offline_grace": coordinator.grace_attributes(device.device_id),
                 "units": device.unit,
                 "api_temperature_units": device.wire_unit,
                 "allowed_modes": device.allowed_modes,
@@ -64,6 +67,7 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigE
                     {
                         **device.hot_water.attributes,
                         "online": device.hot_water.online,
+                        "offline_grace": coordinator.grace_attributes(device.device_id, True),
                         "control_supported": device.hot_water.can_control,
                     }
                     if device.hot_water

@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.5.1 — 2026-12-08 (stable release candidate)
+
+- Optional per-target offline grace period (0–300 s, disabled by default) for thermostat and domestic-hot-water display states; explicit stale metadata and bounded deadlines; addresses #19 and the transient availability aspect of #5.
+- Preserve real connectivity checks, authentication, rate limiting, device identity, command readback and all existing cloud-write safeguards. No extra polling and no automatic write replay.
+- Register Geofencing entities without blocking on the first schedule read. Deduplicate background reads and cancel obsolete work.
+- Defer restored runtime recovery until Home Assistant has started; retain Recorder commit synchronization, reset and coverage validation, and genuine post-start warning thresholds. Add detailed timing diagnostics.
+- Stable version metadata and backwards-compatible beta editor/launcher URLs. Retain profiles, grouped schedules, fan control, room sensors and existing settings.
+- The maintainer’s beta 2 startup was 13.54 s with no operational warnings in the inspected logs; all 13 entities recovered. See validation and release notes for exact scope. Stable publication requires all five hosted jobs to pass on the release commit.
+
+## 0.5.1b2 — Startup and Recorder recovery (manual beta)
+
+- Move the initial Geofencing cloud read out of blocking entity-platform initialization; avoid overlapping initial/poll/profile reads and cancel on removal.
+- Defer Recorder recovery and its warning clock until HA Core has started, retain reset/coverage safeguards, and expose separate commit/read timing diagnostics.
+- Preserve the offline grace period, native write payloads and all existing entity identities.
+
+## 0.5.1b1 — Optional offline grace period (manual beta)
+
+- Add bounded, per-target last-known display snapshots for brief offline observations and transient account failures (issues #19 and #5). Default disabled.
+- Retain raw connectivity for all command, readback, profile and runtime safety checks; expire grace independently of polling.
+- Expose stale-state diagnostics and integrate the new option in native HA and scheduler settings. Add regression tests and an offline-grace guide.
+
 ## 0.5.0 — Named schedules, automation and FlyCatcher fan control
 
 - Promote v0.5.0b8 without functional changes; synchronize versions and documentation.

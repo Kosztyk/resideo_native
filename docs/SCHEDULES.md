@@ -1,4 +1,4 @@
-# Schedule editor — Resideo Native 0.5.0
+# Schedule editor — Resideo Native 0.5.1
 
 ## Named profiles
 
@@ -266,3 +266,7 @@ live server errors and successful corrections. One selected parent is addressed.
 Supported scope is heating-only legacy Jasper/EMEA and its reported DHW zone.
 Recognized NA heating routines can be viewed. Cooling and partner schedule writers, phone setup and more than six periods per day are outside this build. New On/Off and retry acceptance still need live testing.
 See [VALIDATION.md](../VALIDATION.md).
+
+## Optional offline grace period (v0.5.1)
+
+The scheduler's Integration settings also exposes the offline grace period. A cached thermostat or hot-water state can remain visible in HA, but the scheduler disables opening or editing stale targets. Wait for a fresh online account update and reload the routine before saving. Sidebar-only option saves preserve the configured grace period. See [offline-grace behavior and testing](OFFLINE_GRACE.md).

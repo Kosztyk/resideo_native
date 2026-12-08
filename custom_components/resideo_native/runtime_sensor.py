@@ -18,11 +18,12 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.const import UnitOfTime
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import CoreState, HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.event import async_track_point_in_utc_time
 from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
+from homeassistant.helpers.start import async_at_started
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
@@ -738,6 +739,9 @@ class RuntimeSensor(SensorEntity, RestoreEntity):
         self._lookup_timer: Callable[[], None] | None = None
         self._lookup_task: asyncio.Task[None] | None = None
         self._lookup_since: datetime | None = None
+        self._lookup_wait_since: datetime | None = None
+        self._lookup_start_cancel: Callable[[], None] | None = None
+        self._lookup_start_marker: object | None = None
         self._lookup_attempts = 0
         self._lookup_warning: asyncio.TimerHandle | None = None
         self._lookup_warned = False
@@ -805,6 +809,11 @@ class RuntimeSensor(SensorEntity, RestoreEntity):
 
     @callback
     def _cancel_lookup(self) -> None:
+        if self._lookup_start_cancel is not None:
+            self._lookup_start_cancel()
+            self._lookup_start_cancel = None
+        self._lookup_start_marker = None
+        self._lookup_wait_since = None
         if self._lookup_timer:
             self._lookup_timer()
             self._lookup_timer = None
@@ -862,22 +871,50 @@ class RuntimeSensor(SensorEntity, RestoreEntity):
 
     @callback
     def _start_lookup(self) -> None:
-        if self._lookup_task is None:
-            if self._lookup_since is None:
-                self._lookup_since = dt_util.utcnow()
-                self._lookup_warning = asyncio.get_running_loop().call_later(
-                    WARN_AFTER, self._warn_lookup
-                )
-            self._lookup_attempts += 1
-            self._lookup_status("reading")
-            self._lookup_task = (
-                self.monitor.coordinator.config_entry.async_create_background_task(
-                    self.hass,
-                    self._recover_lookup(),
-                    "Resideo runtime reset recovery",
-                    eager_start=False,
-                )
+        if self._lookup_task is not None or self._lookup_start_cancel is not None:
+            return
+        if self.hass.is_stopping or self.hass.state is CoreState.stopped:
+            return
+        # Recorder does not process its event/commit queue until HA has
+        # finished starting. Queueing a synchronization task before then
+        # falsely counts unrelated Core startup as a slow database lookup.
+        # Keep the total withheld and start the real 30-second warning clock
+        # only when Recorder is eligible to process the barrier.
+        if "recorder" in self.hass.config.components and self.hass.state is not CoreState.running:
+            self._lookup_wait_since = dt_util.utcnow()
+            self._lookup_status(
+                "waiting_for_home_assistant_start",
+                waiting_since=self._lookup_wait_since.isoformat(),
             )
+            marker = self._lookup_start_marker = object()
+
+            @callback
+            def after_start(hass: HomeAssistant) -> None:
+                # A retired attachment must not resurrect its recovery task.
+                if self._lookup_start_marker is not marker:
+                    return
+                self._lookup_start_marker = None
+                self._lookup_start_cancel = None
+                self._lookup_wait_since = None
+                self._start_lookup()
+
+            self._lookup_start_cancel = async_at_started(self.hass, after_start)
+            return
+        if self._lookup_since is None:
+            self._lookup_since = dt_util.utcnow()
+            self._lookup_warning = asyncio.get_running_loop().call_later(
+                WARN_AFTER, self._warn_lookup
+            )
+        self._lookup_attempts += 1
+        self._lookup_status("reading")
+        self._lookup_task = (
+            self.monitor.coordinator.config_entry.async_create_background_task(
+                self.hass,
+                self._recover_lookup(),
+                "Resideo runtime reset recovery",
+                eager_start=False,
+            )
+        )
 
     async def _recover_lookup(self) -> None:
         try:
@@ -1287,6 +1324,7 @@ def runtime_diagnostics(
         "withheld_totals": sorted(withheld),
         "withheld_details": withheld,
         "pending_recorder_recovery": recovery,
+        "recorder_recovery_timing": monitor.reset_reader.diagnostics() if monitor else {},
         "enabled_sensors": len(monitor.listeners) if monitor else 0,
         "time_zone": str(monitor.zone)
         if monitor

@@ -923,3 +923,44 @@ async def test_slow_shared_recorder_flush_recovers_week_and_month_without_cloud_
         assert new.attributes["last_reset"] == old.attributes["last_reset"]
         assert new.attributes["covered_dates"] == old.attributes["covered_dates"]
     assert (await runtime_fixtures.diagnostics(hass, entry))["pending_recorder_recovery"] == {}
+
+
+async def test_cold_start_recovery_waits_for_core_started_without_false_warning(
+    recorder_mock, enable_custom_integrations, hass, entry, client, clock, fetch, caplog
+):
+    """Keep the old reset and coverage while the Recorder thread cannot drain."""
+    from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
+    from homeassistant.core import CoreState
+
+    clock.now = datetime(2026, 12, 3, 10, tzinfo=UTC)
+    await discover(hass, entry, client)
+    fetch.return_value = page(reading("2026-11-30", 10), reading("2026-12-01", 10), reading("2026-12-02", 20), reading("2026-12-03", 2))
+    await enable(hass, entry, "heating_week", "heating_month")
+    before = {key: hass.states.get(entity_id(hass, key)) for key in ("heating_week", "heating_month")}
+    assert all(s.state != "unavailable" for s in before.values())
+    # Recorder is running in this fixture; model the real Core lifecycle gate
+    # without stopping the actual Recorder thread used by the test.
+    hass.set_state(CoreState.starting)
+    try:
+        assert await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+        monitor = entry.runtime_data.runtime_reports["T6-test"]
+        for key in before:
+            sensor = monitor.listeners["runtime_" + key].__self__
+            assert sensor._lookup_task is None and sensor._lookup_warning is None
+            assert sensor._lookup_since is None and not sensor.available
+            assert sensor.extra_restore_state_data.as_dict()["pending_reset"] is True
+        diag = await runtime_fixtures.diagnostics(hass, entry)
+        assert all(d["phase"] == "waiting_for_home_assistant_start" for d in diag["pending_recorder_recovery"].values())
+        assert diag["recorder_recovery_timing"]["completed_barriers"] == 0
+    finally:
+        hass.set_state(CoreState.running)
+        hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+    await settle(hass, entry)
+    for key, old in before.items():
+        new = hass.states.get(entity_id(hass, key))
+        assert new.state == old.state
+        assert new.attributes["last_reset"] == old.attributes["last_reset"]
+        assert new.attributes["covered_dates"] == old.attributes["covered_dates"]
+    assert not (await runtime_fixtures.diagnostics(hass, entry))["pending_recorder_recovery"]
+    assert "Recorder recovery is still pending" not in caplog.text

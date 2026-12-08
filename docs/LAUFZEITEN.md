@@ -4,9 +4,13 @@ Resideo Native ab Version 0.4.1 liest die Laufzeiten für jedes unterstützte Th
 
 Für Heizung und gegebenenfalls Kühlung gibt es Werte für heute, gestern, diese Woche, diesen Monat, den Vormonat und dieses Jahr. **Datum des letzten Laufzeitberichts** zeigt den jüngsten gemeldeten Tag. Die Werte werden in Stunden angezeigt.
 
+## Neuerungen in Version 0.5.1
+
+Die optionale [Offline-Kulanzzeit](OFFLINE_GRACE.md) (0–300 Sekunden, standardmäßig deaktiviert) kann bei kurzen Verbindungsunterbrechungen den letzten bestätigten Zustand des Thermostats anzeigen. Die Laufzeitsensoren verwenden weiterhin ihre eigenen Prüfungen für vollständige Berichte und historische Daten. Nach einem Neustart wartet die Wiederherstellung kumulierter Werte zunächst auf den vollständigen Start von Home Assistant und anschließend auf die Recorder-Synchronisierung. Die Warnung bei einer tatsächlich länger als 30 Sekunden dauernden Wiederherstellung bleibt erhalten. Bitte keine Recorder-Daten löschen, um die Verfügbarkeit zu erzwingen.
+
 ## Installation
 
-1. Home Assistant sichern. In HACS **Resideo Native** auf Version 0.4.1 oder neuer aktualisieren. Bei manueller Installation den gesamten Ordner `/config/custom_components/resideo_native/` durch den gleichnamigen Ordner aus dem [Installationsarchiv](https://github.com/Kosztyk/resideo_native/releases/tag/v0.4.1) ersetzen.
+1. Home Assistant sichern. In HACS **Resideo Native** auf Version 0.4.1 oder neuer aktualisieren. Bei manueller Installation den gesamten Ordner `/config/custom_components/resideo_native/` durch den gleichnamigen Ordner aus dem [Installationsarchiv](https://github.com/Kosztyk/resideo_native/releases/latest) ersetzen.
 2. Home Assistant neu starten und die Seite neu laden. Das bestehende Konto behalten.
 3. Unter **Einstellungen → Geräte & Dienste → Resideo Native** das Thermostat öffnen. Unterstützte Laufzeitsensoren sind standardmäßig aktiviert, sofern für das Konto neue Entitäten zugelassen sind. Manuell deaktivierte Entitäten bleiben deaktiviert.
 4. Fehlende Sensoren unter **Einstellungen → Geräte & Dienste → Entitäten** suchen und bei Bedarf aktivieren. Um die Berichtsabfragen für ein Thermostat zu beenden, alle zugehörigen Laufzeitentitäten einschließlich des Berichtsdatums deaktivieren.

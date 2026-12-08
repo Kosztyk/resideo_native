@@ -18,10 +18,12 @@ from .account_limits import bind_limits
 from .const import (
     CONF_DEFAULT_HOLD,
     CONF_POLL_INTERVAL,
+    CONF_OFFLINE_GRACE_PERIOD,
     CONF_SHOW_SCHEDULE_SIDEBAR,
     CONF_TOKEN,
     DEFAULT_HOLD,
     DEFAULT_POLL_INTERVAL,
+    DEFAULT_OFFLINE_GRACE_PERIOD,
     DOMAIN,
 )
 from .coordinator import ResideoCoordinator
@@ -166,7 +168,11 @@ async def async_reload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     options = dict(entry.options)
     if coordinator.configured_options == options:
         return
-    defaults = {CONF_POLL_INTERVAL: DEFAULT_POLL_INTERVAL, CONF_DEFAULT_HOLD: DEFAULT_HOLD}
+    defaults = {
+        CONF_POLL_INTERVAL: DEFAULT_POLL_INTERVAL,
+        CONF_DEFAULT_HOLD: DEFAULT_HOLD,
+        CONF_OFFLINE_GRACE_PERIOD: DEFAULT_OFFLINE_GRACE_PERIOD,
+    }
     previous = {**defaults, **coordinator.configured_options}
     current = {**defaults, **options}
     previous.pop(CONF_SHOW_SCHEDULE_SIDEBAR, None)

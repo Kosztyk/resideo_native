@@ -33,14 +33,24 @@ class ResideoHotWaterEntity(CoordinatorEntity[ResideoCoordinator]):
 
     @property
     def zone(self) -> HotWaterZone | None:
-        device = (self.coordinator.data or {}).get(self.device_id)
+        device = self.coordinator.display_device(self.device_id, True)
         return device.hot_water if device else None
 
     @property
     def available(self) -> bool:
         zone = self.zone
-        return bool(super().available and zone and zone.online)
+        return bool(
+            (
+                (self.coordinator.target_connected(self.device_id, True)
+                 or self.coordinator.grace_active(self.device_id, True))
+                if self.coordinator.offline_grace.seconds else super().available
+            )
+            and zone and zone.online
+        )
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        return self.zone.attributes if self.zone else {}
+        return {
+            **(self.zone.attributes if self.zone else {}),
+            **self.coordinator.grace_attributes(self.device_id, True),
+        }

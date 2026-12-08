@@ -50,9 +50,10 @@ export function scheduleCardsFromStates(hass, rows) {
     const model = text(device?.model) || text(attrs.model) || text(attrs.device_model) || parentModel;
     const name = text(row.name) || text(attrs.friendly_name) || text(row.original_name) ||
       text(device?.name_by_user) || text(device?.name) || id;
-    const available = !["unknown", "unavailable"].includes(state.state);
+    const stale = attrs.data_stale === true || attrs.offline_grace_active === true;
+    const available = !stale && attrs.cloud_connected !== false && !["unknown", "unavailable"].includes(state.state);
     cards.set(id, {
-      id, name, model, kind: isWater ? "Hot water" : "Heating", available,
+      id, name, model, kind: isWater ? "Hot water" : "Heating", available, stale,
       entryId: text(row.config_entry_id), uniqueId: text(row.unique_id) || text(row.id), deviceId: text(row.device_id),
       displayTemperature: available && Number.isFinite(attrs.current_temperature) ? attrs.current_temperature : null,
       supported: scheduleSupport(isWater, attrs, model, parentModel, editors.has(row.config_entry_id + "/" + row.device_id)),
@@ -82,7 +83,7 @@ export function renderScheduleMasthead({showMenu = true} = {}) {
 function cardHTML(card) {
   const water = card.kind === "Hot water";
   const disabled = !card.available || card.supported === false;
-  const action = !card.available ? "Unavailable" : card.supported === false ? "Scheduling unsupported" : "Open schedule";
+  const action = card.stale ? "Connection unconfirmed" : !card.available ? "Unavailable" : card.supported === false ? "Scheduling unsupported" : "Open schedule";
   const temperature = Number.isFinite(card.displayTemperature) ? Math.round(card.displayTemperature * 10) / 10 + "°" : "–";
   const art = water
     ? '<span class="tank"><i class="gauge"></i><i class="pipes"></i></span>'

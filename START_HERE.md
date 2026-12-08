@@ -1,6 +1,10 @@
-# Resideo Native 0.5.0
+# Resideo Native 0.5.1
 
-For v0.5.0, follow the [release notes](RELEASE_NOTES_0.5.0.md). Read the model-specific hold behavior before changing the fan.
+Follow the [release notes](RELEASE_NOTES_0.5.1.md). Read the model-specific hold behavior before changing the fan. Keep the existing account, profiles and Recorder history when upgrading.
+
+## Offline grace period and startup recovery
+
+For brief offline interruptions, enable **Offline grace period** under **Settings → Devices & services → Resideo Native → Configure** (or the scheduler's integration settings). The default is 0 seconds (disabled). Try 90 seconds with a 30-second refresh interval. Retained values are marked stale; commands still require fresh connectivity. See the [configuration guide](docs/OFFLINE_GRACE.md). Initial schedule reads no longer block registration; cumulative runtime recovery waits for Core startup and retains its Recorder safety checks.
 
 For a first installation, follow the [setup guide](README.md#installation). To update, back up Home Assistant and use HACS or replace the complete `/config/custom_components/resideo_native/` folder from the installation ZIP. Restart Home Assistant and hard-refresh the dashboard. Keep your existing account and entities.
 

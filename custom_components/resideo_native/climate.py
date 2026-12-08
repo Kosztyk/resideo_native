@@ -84,11 +84,19 @@ class ResideoThermostat(ScheduleEntityMixin, CoordinatorEntity[ResideoCoordinato
 
     @property
     def device(self) -> Thermostat | None:
-        return (self.coordinator.data or {}).get(self.device_id)
+        return self.coordinator.display_device(self.device_id)
 
     @property
     def available(self) -> bool:
-        return bool(super().available and self.device and self.device.online and self.device.unit)
+        device = self.device
+        return bool(
+            (
+                (self.coordinator.target_connected(self.device_id)
+                 or self.coordinator.grace_active(self.device_id))
+                if self.coordinator.offline_grace.seconds else super().available
+            )
+            and device and device.online and device.unit
+        )
 
     @property
     def supported_features(self) -> ClimateEntityFeature:
@@ -268,9 +276,11 @@ class ResideoThermostat(ScheduleEntityMixin, CoordinatorEntity[ResideoCoordinato
             "hold_until": self.device.values.get("holdUntil"),
             "schedule_status": self.device.raw.get("scheduleStatus"),
             "next_period_time": self.device.values.get("nextPeriodTime"),
+            **self.coordinator.grace_attributes(self.device_id),
         }
 
     async def async_set_fan_mode(self, fan_mode: str) -> None:
+        self.coordinator.ensure_command_ready(self.device_id)
         device = self.device
         if not self.available or not device:
             raise HomeAssistantError("The thermostat is unavailable")
@@ -289,6 +299,7 @@ class ResideoThermostat(ScheduleEntityMixin, CoordinatorEntity[ResideoCoordinato
         )
 
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
+        self.coordinator.ensure_command_ready(self.device_id)
         if not self.device:
             raise HomeAssistantError("The thermostat is unavailable")
         native = {
@@ -304,6 +315,7 @@ class ResideoThermostat(ScheduleEntityMixin, CoordinatorEntity[ResideoCoordinato
         )
 
     async def async_set_temperature(self, **kwargs: Any) -> None:
+        self.coordinator.ensure_command_ready(self.device_id)
         if not self.device:
             raise HomeAssistantError("The thermostat is unavailable")
         requested_mode = kwargs.get("hvac_mode")
@@ -338,6 +350,7 @@ class ResideoThermostat(ScheduleEntityMixin, CoordinatorEntity[ResideoCoordinato
         )
 
     async def async_set_preset_mode(self, preset_mode: str) -> None:
+        self.coordinator.ensure_command_ready(self.device_id)
         if preset_mode not in HOLD_MAP:
             raise HomeAssistantError("Unsupported thermostat preset")
         await self.coordinator.async_command(
@@ -348,6 +361,7 @@ class ResideoThermostat(ScheduleEntityMixin, CoordinatorEntity[ResideoCoordinato
         await self.async_set_hvac_mode(HVACMode.OFF)
 
     async def async_turn_on(self) -> None:
+        self.coordinator.ensure_command_ready(self.device_id)
         if self.hvac_mode in self.hvac_modes and self.hvac_mode != HVACMode.OFF:
             return
         preferred = HVACMode.COOL if self._temperature_kind() == "cool" else HVACMode.HEAT

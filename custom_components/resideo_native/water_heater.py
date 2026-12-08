@@ -103,6 +103,7 @@ class ResideoHotWater(ScheduleEntityMixin, ResideoHotWaterEntity, WaterHeaterEnt
         return self.zone.operation_mode if self.zone else None
 
     async def async_set_operation_mode(self, operation_mode: str) -> None:
+        self.coordinator.ensure_command_ready(self.device_id, True)
         if operation_mode == "boost":
             await self.async_boost_hot_water()
             return
@@ -119,6 +120,7 @@ class ResideoHotWater(ScheduleEntityMixin, ResideoHotWaterEntity, WaterHeaterEnt
         await self.async_set_operation_mode("off")
 
     async def async_boost_hot_water(self, duration: int = 30) -> None:
+        self.coordinator.ensure_command_ready(self.device_id, True)
         await self.coordinator.async_command(
             self.coordinator.client.boost_hot_water(self.device_id, duration),
             self._shows(lambda mode: mode == "boost"),
@@ -126,6 +128,7 @@ class ResideoHotWater(ScheduleEntityMixin, ResideoHotWaterEntity, WaterHeaterEnt
         )
 
     async def async_cancel_hot_water_boost(self) -> None:
+        self.coordinator.ensure_command_ready(self.device_id, True)
         await self.coordinator.async_command(
             self.coordinator.client.cancel_hot_water_boost(self.device_id),
             self._shows(lambda mode: mode in ("auto", "on", "off")),

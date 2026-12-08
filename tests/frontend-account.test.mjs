@@ -21,6 +21,7 @@ function optionsForm(entry) {
 async function openFirstAccount(openFlow) {
   const editor = new HeadlessEditor();
   const requests = [];
+  const payloads = [];
   editor.hass = {
     states: {[entity]: {state: "heat", attributes: {hvac_modes: ["heat", "off"]}}},
     connection: {async sendMessagePromise(request) {
@@ -30,13 +31,14 @@ async function openFirstAccount(openFlow) {
     async callApi(method, path, data) {
       if (path === optionsPath) return openFlow(data.handler);
       requests.push([method, path]);
+      payloads.push(data);
       return {type: method === "DELETE" ? "abort" : "create_entry"};
     },
   };
   editor.setConfig({config_entry: "A"});
   await editor._fetchEntities();
   assert.equal(editor._cards[0].id, entity);
-  return {editor, requests};
+  return {editor, requests, payloads};
 }
 
 test("switching accounts discards the old settings form even when the new account fails to open", async () => {
@@ -68,4 +70,26 @@ test("a late settings response from the previous account cannot replace the curr
     ["DELETE", optionsPath + "/flow-A"],
     ["POST", optionsPath + "/flow-B"],
   ]);
+});
+
+
+test("offline grace setting is editable, validated and preserved in sidebar-only saves", async () => {
+  const {editor, requests, payloads} = await openFirstAccount(entry=>{
+    const form=optionsForm(entry);
+    form.data_schema.push({name:"offline_grace_period",default:90});
+    return form;
+  });
+  await editor._toggleSidebar();
+  assert.equal(payloads[0].offline_grace_period,90);
+  assert.equal(payloads[0].show_schedule_sidebar,true);
+  await editor._openOptions();
+  assert.equal(editor._optionsValues.offline_grace_period,90);
+  assert.match(editor._optionsHTML(),/data-option="offline_grace_period"/);
+  await editor._onChange({target:{dataset:{option:"offline_grace_period"},type:"number",value:"301"}});
+  await editor._saveOptions();
+  assert.equal(requests.length,1);
+  assert.match(editor._message,/0 to 300/);
+  await editor._onChange({target:{dataset:{option:"offline_grace_period"},type:"number",value:"120"}});
+  await editor._saveOptions();
+  assert.equal(payloads[1].offline_grace_period,120);
 });

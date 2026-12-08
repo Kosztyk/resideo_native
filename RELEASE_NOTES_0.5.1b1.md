@@ -1,0 +1,14 @@
+# Resideo Native v0.5.1b1 — Offline grace period (manual beta)
+
+Based on the released v0.5.0 code, including its Hassfest schema fix and subsequent documentation-only commits. This beta addresses [issue #19](https://github.com/Kosztyk/resideo_native/issues/19) and the related transient-availability request in [issue #5](https://github.com/Kosztyk/resideo_native/issues/5).
+
+- **Offline grace period**: an optional 0–300 second account setting (default 0, disabled). For a 30-second poll interval, 90 seconds is a reasonable starting point. Each thermostat and its DHW zone maintain independent deadlines. A successful account response reporting the target offline, a transient account timeout/connection failure or an HTTP 429 cooldown may retain the last observed display state. Repeated failures do not extend the deadline.
+- Climate entities, water heaters and the associated DHW state sensors can display their previous values during grace. `data_stale`, `cloud_connected`, `offline_grace_active`, `offline_reason`, `offline_duration_seconds`, `offline_grace_seconds` and `last_successful_update` distinguish retained from confirmed readings. These attributes are added only when grace is enabled.
+- A stale state **does not authorize a write**. The account's raw poll success, device connectivity and existing native protocol checks remain authoritative. Mode, temperature, hold, fan, room priority, DHW, schedule and profile writes remain blocked until a confirmed online account observation. Commands are not automatically queued/replayed. The scheduler disables stale targets and existing profile matching/runtime coverage safeguards remain in force.
+- Authentication/terminal response errors, a missing or incompatible device/zone identity, and unload/restart invalidate retained snapshots. A missing target in a complete locations response is not treated as offline. The integration does not add cloud requests or change rate-limit handling. Expiry uses elapsed monotonic time and an independent local timer.
+
+## Install and test
+
+Back up Home Assistant, replace the entire `custom_components/resideo_native` component using the install ZIP, and restart Home Assistant. Do not remove the integration entry or delete Recorder data. Hard-refresh the scheduler. In Settings → Devices & services → Resideo Native → Configure, set Offline grace period to 90 seconds if you want to test the feature. The same setting is in the scheduler's Integration settings. Set it back to 0 to restore the previous availability policy.
+
+Read [the offline-grace guide](docs/OFFLINE_GRACE.md) for stale-state automation examples and the physical validation plan. This is a manual beta; no stable release or GitHub push is implied. Local validation and outstanding tests are recorded in [VALIDATION.md](VALIDATION.md).

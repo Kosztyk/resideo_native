@@ -65,6 +65,7 @@ class NativeClient(ScheduleClientMixin, ScheduleModesMixin, ScheduleProfilesMixi
     def __init__(self, session: aiohttp.ClientSession, auth: ResideoAuth) -> None:
         self.session = session
         self.check_active: Callable[[], None] = lambda: None
+        self.check_write_ready: Callable[[str, bool], None] = lambda _id, _water: None
         self.auth = auth
         self.account_id: str | None = None
         self.username: str | None = None
@@ -139,6 +140,17 @@ class NativeClient(ScheduleClientMixin, ScheduleModesMixin, ScheduleProfilesMixi
             recent[1] is None
             or recent[1].location_id != device.location_id or recent[1].raw != device.raw
         ))
+
+    def grace_observation_devices(self, devices: dict[str, Thermostat]) -> dict[str, Thermostat]:
+        """Exclude snapshots retained after a conflicting newer command read.
+
+        They are not fresh observations of the published thermostat/zone and
+        must not establish or renew an offline display grace window.
+        """
+        return {
+            key: device for key, device in devices.items()
+            if not self._superseded_device(device)
+        }
 
     def observed_device(self, device_id: str) -> Thermostat:
         """Validate commands against discovery even while room reads are pending."""
@@ -296,10 +308,21 @@ class NativeClient(ScheduleClientMixin, ScheduleModesMixin, ScheduleProfilesMixi
             self.telemetry.event("api_cooldown")
             raise
 
+    def _check_grace_write(self, body: dict[str, Any] | None) -> None:
+        # All existing device mutations carry a locally pinned target. A
+        # grace-period snapshot must never be treated as control evidence.
+        if isinstance(body, ScheduleWrite):
+            self.check_write_ready(body.target.parent, body.target.hot_water)
+        elif isinstance(body, ControlWrite):
+            self.check_write_ready(body.target.device_id, body.target.kind == "water")
+        elif isinstance(body, FanWrite):
+            self.check_write_ready(body.target.device_id, False)
+
     async def _request(self, method: str, path: str, body: dict[str, Any] | None = None) -> Any:
         category = request_category(path)
         for attempt in range(2):
             self.check_active()
+            self._check_grace_write(body)
             self._check_api_limit()
             try:
                 token = await self.auth.access_token()
@@ -345,6 +368,7 @@ class NativeClient(ScheduleClientMixin, ScheduleModesMixin, ScheduleProfilesMixi
                 payload = dict(body)
             try:
                 self.check_active()
+                self._check_grace_write(body)
                 started = perf_counter()
                 async with self.session.request(
                     method,

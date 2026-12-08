@@ -78,3 +78,18 @@ test("device names and model text are escaped, IDs optionally displayed, unavail
   assert.match(renderSchedulePicker([]), /No enabled Resideo heating or hot-water devices/);
   assert.match(renderSchedulePicker([],{error:"Failed <request>"}),/Failed &lt;request&gt;/);
 });
+
+
+test("cached climate and DHW states cannot open an editable schedule", async () => {
+  const hass=fixture();
+  Object.assign(hass.states["climate.renamed"].attributes,{data_stale:true,cloud_connected:false,offline_grace_active:true});
+  Object.assign(hass.states["water_heater.zone"].attributes,{data_stale:true,cloud_connected:false});
+  let cards=await discoverScheduleCards(hass,"home");
+  assert.equal(cards.find(card=>card.id==="climate.renamed").available,false);
+  assert.equal(cards.find(card=>card.id==="water_heater.zone").available,false);
+  assert.match(renderSchedulePicker(cards),/data-open="climate.renamed" disabled/);
+  assert.match(renderSchedulePicker(cards),/Connection unconfirmed/);
+  Object.assign(hass.states["climate.renamed"].attributes,{data_stale:false,cloud_connected:true,offline_grace_active:false});
+  cards=await discoverScheduleCards(hass,"home");
+  assert.equal(cards.find(card=>card.id==="climate.renamed").available,true);
+});

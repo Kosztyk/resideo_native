@@ -22,7 +22,7 @@ const hot=()=>Object.fromEntries(DAYS.map(d=>[d,[{time:'07:00:00',state:'On'},{t
 const make=(days,kind='heating')=>({revision:'r0',days,schedule_kind:kind,schedule_type:'Timed',temperature_unit:kind==='heating'?'Celsius':null,temperature_limits:[5,35],write_supported:true,requires_full_week:false,requires_conversion:false,max_periods_per_day:6,schedule_controls_supported:kind==='heating',schedule_following:kind==='heating'?true:null,schedule_enabled:kind==='heating'?true:null,geofence_settings:null,verification_status:'verified'});
 const stores={'climate.upstairs':make(heat()),'climate.downstairs':{...make({}),schedule_type:'Geofence',requires_conversion:true,requires_full_week:true,geofence_settings:{home_temperature:20,away_temperature:16,has_sleep:false}},'water_heater.hot_water':make(hot(),'hot_water'),'climate.other_account':make(heat())};
 stores['climate.upstairs'].days.Tuesday=[];
-window.__test={stores,calls:[],optionCalls:[],failNext:false,unconfirmedNext:false,failSidebarNext:false,options:JSON.parse(sessionStorage.getItem('resideo-options') || 'null') || {poll_interval:60,default_hold:'TemporaryHold',show_schedule_sidebar:false}};
+window.__test={stores,calls:[],optionCalls:[],failNext:false,unconfirmedNext:false,failSidebarNext:false,options:JSON.parse(sessionStorage.getItem('resideo-options') || 'null') || {poll_interval:60,default_hold:'TemporaryHold',show_schedule_sidebar:false,offline_grace_period:0}};
 const states=Object.fromEntries(Object.keys(stores).map(id=>[id,{
   entity_id:id, state:id.startsWith('water_heater.')?'auto':'heat',
   attributes:{friendly_name:id.split('.')[1],hvac_modes:['off','heat'],model:'Jasper',device_type:'Jasper'}
@@ -301,15 +301,17 @@ try {
  pass('imported backup restores through explicit full-week conversion');
  await control(page,'settings').click();
  await page.getByLabel('Refresh interval',{exact:true}).fill('120');
+ await page.getByLabel('Offline grace period',{exact:true}).fill('90');
  await page.locator('[data-option=show_schedule_sidebar]').check();
  const beforeSettings=(await writeCalls(page)).length;
  await act(page,'settings-save').click();
  await page.getByText('Integration settings saved.',{exact:false}).waitFor();
  assert.equal((await writeCalls(page)).length,beforeSettings);
- assert.deepEqual(await page.evaluate(()=>window.__test.options),{poll_interval:120,default_hold:'TemporaryHold',show_schedule_sidebar:true});
+ assert.deepEqual(await page.evaluate(()=>window.__test.options),{poll_interval:120,default_hold:'TemporaryHold',show_schedule_sidebar:true,offline_grace_period:90});
  pass('account options use the HA options flow without thermostat commands');
  await act(page,'settings').click();
  assert.ok(await page.locator('[data-option=show_schedule_sidebar]').isChecked());
+ assert.equal(await page.getByLabel('Offline grace period',{exact:true}).inputValue(),'90');
  await act(page,'settings-cancel').click();
  assert.equal((await page.evaluate(()=>window.__test.optionCalls)).at(-1).method,'DELETE');
  pass('saved sidebar preference reopens and cancelling closes the options flow');
@@ -318,6 +320,7 @@ try {
  await page.getByText('Sidebar shortcut disabled for this account.',{exact:false}).waitFor();
  assert.equal(await sidebar.getAttribute('aria-checked'),'false');
  assert.equal((await writeCalls(page)).length,beforeSettings);
+ assert.equal(await page.evaluate(()=>window.__test.options.offline_grace_period),90);
  pass('standalone sidebar switch updates only this account preference');
  await page.evaluate(()=>{window.__test.failSidebarNext=true;});await sidebar.click();
  await page.getByText('Could not change the sidebar setting: Settings unavailable',{exact:true}).waitFor();

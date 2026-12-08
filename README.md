@@ -10,7 +10,20 @@ This is an independent community integration for the legacy Resideo / Honeywell 
 
 > **Hardware-tested write controls:** The maintainer confirms successful thermostat operation using this Home Assistant integration on a physical **Honeywell Home Lyric T6 Pro** thermostat (internally reported as **Jasper** by Home Assistant), including HVAC mode, target temperature and hold/preset commands. The owner reports **firmware 6.0.1.50** from the physical thermostat; Home Assistant separately reports the internal model as `Jasper` and leaves `sw_version` blank. See the compatibility table for separately reported T6R and FlyCatcher hardware tests. See [VALIDATION.md](VALIDATION.md).
 
-**Quick links:** [Installation](#installation) · [Runtime and charts](docs/RUNTIME.md) · [Room sensors and priority](#wireless-room-sensors-and-room-priority) · [Schedule profiles and automations](#schedule-profiles-and-home-assistant-automations) · [Schedule editor](#schedule-entities-and-editor) · [Validation](VALIDATION.md) · [Updating](#updating) · [Troubleshooting](#troubleshooting)
+**Quick links:** [Installation](#installation) · [Runtime and charts](docs/RUNTIME.md) · [Offline grace period](docs/OFFLINE_GRACE.md) · [Room sensors and priority](#wireless-room-sensors-and-room-priority) · [Schedule profiles and automations](#schedule-profiles-and-home-assistant-automations) · [Schedule editor](#schedule-entities-and-editor) · [Validation](VALIDATION.md) · [Updating](#updating) · [Troubleshooting](#troubleshooting)
+
+## What's new in v0.5.1
+
+**Optional offline grace period — [issue #19](https://github.com/Kosztyk/resideo_native/issues/19) and related [issue #5](https://github.com/Kosztyk/resideo_native/issues/5).** Configure **Offline grace period** in the integration options or scheduler settings (0–300 seconds, default 0). A transient account-poll failure or an explicitly offline thermostat can retain its last valid climate or domestic-hot-water display state for a bounded period. Each target has its own deadline; repeated failures do not extend it. Stale data is identified explicitly, commands still require confirmed connectivity, and authentication failures and removed/replaced devices are not hidden. No extra cloud polling is introduced. Start with 90 seconds when polling every 30 seconds. See [configuration, automation guards and testing](docs/OFFLINE_GRACE.md).
+
+- **Faster startup:** the initial Geofencing schedule read runs in an entry-owned background task rather than blocking entity registration. The switch is unavailable until its real schedule mode is observed; duplicate reads and obsolete tasks are prevented.
+- **Recorder recovery:** restored cumulative runtime sensors wait until Home Assistant has fully started before requesting Recorder synchronization. The 30-second genuine-recovery warning is retained. Reset timestamps, coverage validation and the shared commit barrier remain protected; totals may still be temporarily unavailable while Recorder catches up.
+- **Performance diagnostics:** pending initial schedule reads, Recorder barrier duration and independent read timings are now reported alongside the existing sanitized diagnostics.
+- **Upgrade compatibility:** preserves stored profiles, account options, existing entity IDs, cloud command payloads and the native temperature conversions. Previous beta editor URLs remain valid.
+
+On the maintainer's Jasper installation, v0.5.1b2 started in 13.54 seconds compared with 27.82 seconds on the preceding beta 1 restart. Entity-platform initialization fell from 26.91 to 11.05 seconds. All 13 entities were available after recovery; the four premature Recorder warnings and switch-platform warning were absent in the inspected logs. These are individual restart measurements, not guaranteed performance. The commit barrier still took 16.41 seconds; the slowest independent read took 17.9 ms. No physical outage or new fan/DHW/room-sensor write was tested in that session. See [validation evidence](VALIDATION.md).
+
+[Release notes](RELEASE_NOTES_0.5.1.md) · [Offline grace period](docs/OFFLINE_GRACE.md) · [Runtime recovery](docs/RUNTIME.md#delayed-reports-and-recovery) · [Profiles and automations](docs/PROFILES.md)
 
 ## What's new in v0.5.0
 
@@ -535,6 +548,7 @@ options; saving them does not send a Resideo schedule command.
 | Option | Default | Allowed values |
 | --- | --- | --- |
 | Refresh interval | 60 seconds | 30–600 seconds |
+| Offline grace period (v0.5.1) | 0 seconds (disabled) | 0–300 seconds |
 | Default hold for temperature changes | Temporary hold | Temporary or permanent hold |
 | Show Resideo schedules in the sidebar | Off | On/off; also available through **Add scheduler to sidebar** in the editor |
 
@@ -565,7 +579,9 @@ Keep the existing account and entities. After restarting, hard-refresh the dashb
 | Temperatures appear as `78.8 °C` or `73.4 °C` | Install version 0.1.2 or newer, replace the complete integration folder, and restart Home Assistant. |
 | Paired wireless room sensors are missing | Confirm the thermostat uses the FlyCatcher family on the legacy account and the sensor is visible in the Resideo app. Check [entity availability and reporting](docs/ROOM_SENSORS.md#troubleshooting). |
 | Room Priority returns to the scheduled rooms | Check the active hold and the selected rooms in the Resideo app. See [room priority readback](docs/ROOM_SENSORS.md#troubleshooting). |
-| Thermostat is unavailable | Check the device in the official app, its connection, and Resideo service availability. |
+| Thermostat is unavailable | Check the device in the official app, its connection, and Resideo service availability. For short interruptions, consider the [optional offline grace period](docs/OFFLINE_GRACE.md). |
+| Thermostat displays a retained reading or a command is refused | Check `cloud_connected` and `data_stale` (when grace is enabled). Wait for a fresh observation; do not assume cached activity is current. |
+| Runtime totals are temporarily unavailable during startup | Wait for Core startup and Recorder commit recovery. Check `recorder_recovery_timing` and `pending_recorder_recovery`; do not clear historical statistics. |
 | Requests are rate limited | Wait for the server's retry period. Reloading an existing account preserves API and authentication deadlines. |
 | A command times out | Check the thermostat or official app before repeating it; a timed-out write may already have reached the device. |
 

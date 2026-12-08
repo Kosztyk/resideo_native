@@ -1,4 +1,67 @@
+# Resideo Native v0.5.1 validation — December 8, 2026
+
+The production source is derived from the exact v0.5.1b2 full-source archive (SHA-256 `31d28113b9303b6db5f789d2efd14e2eb38b2c7390b1842af3a59d7a19363362`). It includes the v0.5.0 published baseline and subsequent documentation changes through main commit `80bcda3d7c25a66a2b9f7e79d22aede4eb9a1c1e`. The promotion changes only release/version metadata, frontend asset version identifiers and legacy beta aliases, documentation, release automation and compatibility tests. The native protocol, offline cache, command guards, Recorder recovery and startup lifecycle implementation are unchanged from beta 2.
+
+## Live beta 2 verification (not a new stable installation)
+
+| Observation | Result |
+| --- | --- |
+| Config entry | Loaded; 13/13 entities available |
+| Main account update | Successful; 11/11 observed session/location/schedule requests HTTP 200 |
+| Grace period | 30 s; online, fresh, no active grace or offline reason |
+| Saved profile | Matched |
+| Initial schedule reads pending | 0 |
+| Setup time | 13.536 s vs 27.815 s on the previous beta 1 restart |
+| Entity platforms | 11.046 s vs 26.906 s |
+| Recorder commit barrier | 1 completed, 16.410 s |
+| Recorder reads | 4 completed; last 17.8 ms, maximum 17.9 ms |
+| Recorder recovery pending / withheld totals | None |
+| Heating durations | Today 2.65083 h; yesterday 3.90917 h; week 6.56 h; month 27.07333 h; last month 61.11194 h; year 241.04583 h — unchanged across restart |
+| Observed operational warnings | No switch-platform or Recorder-recovery warnings in the inspected session; standard custom-component loader warnings only |
+
+These measurements describe one observed restart, not a controlled benchmark. Commit synchronization remains necessary and can delay totals. No actual offline interval, T9/T10 write, room sensor operation or DHW operation was exercised in this beta 2 session. Physical reporter confirmation for issue #19 is pending.
+
+## Production candidate local validation
+
+- 567 offline Python tests and 133 subtests passed (including 9 packaging/evidence tests and the added beta asset alias check).
+- 126 JavaScript tests passed.
+- 10 isolated profile storage/manager tests, 4 coordinator/entity grace-period boundary scenarios and 6 startup lifecycle scenarios passed using the actual integration implementation with simulated HA boundaries.
+- Local HACS packaging metadata validation, JSON/YAML, Python compilation and JavaScript syntax passed. This is not the hosted HACS action.
+- The actual embedded release gate accepted all five successful jobs and rejected failed, skipped, missing, duplicate and still-running job results (six offline gate scenarios).
+
+The full pinned HA 2026.10.2 / Recorder suite requires Python 3.14 and the pinned test harness, unavailable in the preparation environment. Browser tests require Playwright/Chromium. Hosted HACS, Hassfest and complete CI have not yet been executed for this candidate. All five hosted jobs must pass on the exact current main commit before publication. The release workflow and deployment script enforce this. No GitHub push, tag or release is claimed here; the release notes will be augmented with the actual successful run at publication. See [publication instructions](HACS_PUBLISHING.md).
+
+Historical validation follows.
+
+# v0.5.1b2 validation — December 8, 2026
+
+Baseline: exact v0.5.1b1 full-source archive (SHA-256 `793360d074858e3916e27a0c2a1d1d00c94fc47609600e35f26dcf6832eb8671`). No live changes. HA Recorder startup contract reviewed against Core 2026.10.2 and 2026.12.1 (`async_at_started`, `_wait_startup_or_shutdown`, `async_block_till_done`). The initial schedule read no longer runs in `update_before_add`; only verified mode observations are exposed. A Recorder barrier is still mandatory for restored recorded totals.
+
+Executed locally: 566 offline Python tests, 133 subtests, 126 JavaScript tests, 10 isolated profile storage/manager tests, 4 coordinator/grace boundary scenarios and 6 new startup lifecycle boundary scenarios (actual implementation with simulated HA registration, bus and I/O; real asyncio tasks/timers). Compilation, packaging, version synchronization and archives verified. The pinned real HA/Recorder suite and hosted HACS/Hassfest require separate validation. Browser tests are not claimed for this beta. Real startup performance and post-start Recorder latency must be measured after installation. No assertion of zero bugs or guaranteed warning elimination. See release notes and accompanying validation evidence.
+
+Historical validation follows.
+
 # Resideo Native validation
+
+## v0.5.1b1 manual beta — issue #19
+
+The starting repository is exactly GitHub main commit `80bcda3d7c25a66a2b9f7e79d22aede4eb9a1c1e` (Git tree `58f7b145b08fc422cc053ab5719a8009a38ab3d5`, reproduced using Git's content-addressed tree hashing on all 198 baseline files). It contains the released v0.5.0 commit `abc80192419630a8bfd46bc74960749494b46017` plus the two documentation commits. The published v0.5.0 had all five hosted jobs pass; those historical results are not beta 1 results.
+
+| Current candidate check | Result |
+| --- | --- |
+| Offline Python protocol/recovery/cache/metadata subset | 565 passed, 133 subtests passed (29 new grace tests) |
+| JavaScript unit tests | 126 passed (2 new tests) |
+| Isolated profile manager/store boundary | 9 passed |
+| Isolated coordinator and actual entity methods with simulated HA boundary | 4 scenarios passed; real asyncio expiry timer, raw state, offline commands, reconnect, auth and unload |
+| Packaging, version consistency, compileall, JS syntax, JSON/YAML/PNG integrity | Passed |
+| Full pinned Home Assistant regression suite, including new lifecycle and options tests | Blocked: Python 3.14/HA/pytest-homeassistant-custom-component unavailable; collection errors, not executed assertions |
+| Real browser acceptance suite | Attempted with installed Playwright core 1.57 and Chromium 144; local navigation blocked (`ERR_BLOCKED_BY_ADMINISTRATOR`), no browser acceptance results |
+| Hosted HACS/Hassfest and production release | Not run or published |
+| Physical beta installation/restart and reporter's brief Wi-Fi outage | Not tested |
+
+Protocol subset uses the existing offline runner, with the HA package bootstrap and unrelated HA fixture imports replaced only for the protocol tests. The isolated coordinator runner models HA listener semantics and uses actual integration methods and asyncio timers, not real HA. New actual HA tests are included for default policy, independent targets, stale command rejection, expiry between polls, auth after transient failure, unload/reload, explicit removal and options preservation. They remain to be executed in the pinned harness.
+
+Scope is availability presentation and write gating, settings and associated frontend guards, diagnostics and documentation. No thermostat command payload or runtime aggregation/recovery logic was changed. Do not remove the integration entry to test. See [offline-grace physical test plan](docs/OFFLINE_GRACE.md).
 
 ## v0.5.0 release validation
 

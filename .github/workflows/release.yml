@@ -1,4 +1,4 @@
-name: Publish Resideo Native v0.5.0
+name: Publish Resideo Native v0.5.1
 
 on:
   workflow_run:
@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: publish-resideo-native-0.5.0
+  group: publish-resideo-native-0.5.1
   cancel-in-progress: false
 
 jobs:
@@ -19,10 +19,12 @@ jobs:
     name: Release after successful main validation
     permissions:
       contents: write
+      actions: read
     if: >-
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'push' &&
-      github.event.workflow_run.head_branch == 'main'
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
@@ -32,6 +34,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VALIDATED_SHA: ${{ github.event.workflow_run.head_sha }}
+          VALIDATION_RUN_ID: ${{ github.event.workflow_run.id }}
+          GH_REPO: ${{ github.repository }}
         shell: bash
         run: |
           set -euo pipefail
@@ -41,10 +45,29 @@ jobs:
             exit 0
           fi
           VERSION="$(python -c 'import json; print(json.load(open("custom_components/resideo_native/manifest.json"))["version"])')"
-          if [[ "$VERSION" != "0.5.0" ]]; then
-            echo "Auto-publishing is restricted to the authorized v0.5.0 release."
+          if [[ "$VERSION" != "0.5.1" ]]; then
+            echo "Auto-publishing is restricted to the authorized v0.5.1 release."
             exit 0
           fi
+          # Check actual conclusions: overall success can also include skipped jobs.
+          gh api "repos/$GH_REPO/actions/runs/$VALIDATION_RUN_ID/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/resideo-jobs.json"
+          python - "$RUNNER_TEMP/resideo-jobs.json" <<'PYTHON'
+          import json, sys
+          result = json.load(open(sys.argv[1]))
+          expected = {
+              "Packaging and Python checks",
+              "Protocol and Home Assistant 2026.10.2 tests",
+              "Visual editor logic and browser tests",
+              "HACS Validation", "Hassfest Validation",
+          }
+          jobs = result["jobs"]
+          if result["total_count"] != len(jobs) or len(jobs) != len(expected):
+              raise SystemExit("Unexpected validation job count; release blocked")
+          if {j["name"] for j in jobs} != expected or any(
+              j["status"] != "completed" or j["conclusion"] != "success" for j in jobs
+          ):
+              raise SystemExit("Required validation jobs did not all succeed; release blocked")
+          PYTHON
           if gh release view "v$VERSION" >/dev/null 2>&1; then
             echo "Release already published."
             exit 0
@@ -71,6 +94,17 @@ jobs:
             sha256sum "${ARCHIVE##*/}" > "${ARCHIVE##*/}.sha256"
             sha256sum "${INSTALL##*/}" > "${INSTALL##*/}.sha256"
           )
+          # Never publish a stale commit or an existing tag pointing elsewhere.
+          CURRENT_SHA="$(git ls-remote origin refs/heads/main | cut -f1)"
+          if [[ "$CURRENT_SHA" != "$VALIDATED_SHA" ]]; then
+            echo "main advanced while packaging. Skipping a stale release."
+            exit 0
+          fi
+          EXISTING_TAG="$(git ls-remote --tags origin "refs/tags/v$VERSION" | cut -f1)"
+          if [[ -n "$EXISTING_TAG" && "$(gh api "repos/$GH_REPO/commits/v$VERSION" --jq .sha)" != "$VALIDATED_SHA" ]]; then
+            echo "Existing tag points elsewhere; release blocked." >&2
+            exit 1
+          fi
           gh release create "v$VERSION" \
             "$ARCHIVE" "$ARCHIVE.sha256" "$INSTALL" "$INSTALL.sha256" \
             --target "$VALIDATED_SHA" \

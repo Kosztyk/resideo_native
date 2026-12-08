@@ -74,11 +74,13 @@ class ScheduleEntityMixin:
         return manager
 
     async def async_apply_resideo_profile(self, profile):
+        self.coordinator.ensure_command_ready(self.device_id, self._schedule_hot_water)
         return await self._profiles().apply(
             self.device_id, self._schedule_hot_water, profile
         )
 
     async def async_manage_resideo_profile(self, **fields):
+        self.coordinator.ensure_command_ready(self.device_id, self._schedule_hot_water)
         return await self._profiles().manage(
             self.device_id, self._schedule_hot_water, **fields
         )
@@ -88,6 +90,7 @@ class ScheduleEntityMixin:
         key = self.device_id, self._schedule_hot_water
         async with c.schedule_locks[key]:
             c.ensure_active()
+            c.ensure_command_ready(self.device_id, self._schedule_hot_water)
             try:
                 result = await command(*args, **kwargs)
             except BaseException:

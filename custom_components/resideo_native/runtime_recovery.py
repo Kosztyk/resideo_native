@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable, Coroutine
+from time import monotonic
 from typing import Any
 
 RETRY_DELAYS = (1, 2, 5, 10, 15, 30)
@@ -105,6 +106,28 @@ class ResetRecoveryBatch:
         self._consumers: set[asyncio.Future] = set()
         self._tasks: set[asyncio.Task] = set()
         self._closed = False
+        self._barrier_since: float | None = None
+        self._query_starts: dict[object, float] = {}
+        self._barrier_count = self._query_count = 0
+        self._last_barrier_ms: float | None = None
+        self._last_query_ms: float | None = None
+        self._max_query_ms: float | None = None
+
+    def diagnostics(self) -> dict[str, Any]:
+        """Timing only: separate startup eligibility, barrier and SQL wait."""
+        now = monotonic()
+        return {
+            "completed_barriers": self._barrier_count,
+            "completed_reads": self._query_count,
+            "last_barrier_ms": self._last_barrier_ms,
+            "last_read_ms": self._last_query_ms,
+            "max_read_ms": self._max_query_ms,
+            "pending_barrier_ms": round((now - self._barrier_since) * 1000, 1)
+            if self._barrier_since is not None else None,
+            "pending_reads": len(self._query_starts),
+            "oldest_pending_read_ms": round((now - min(self._query_starts.values())) * 1000, 1)
+            if self._query_starts else None,
+        }
 
     async def read(self, *entity_ids: str) -> dict[str, Any]:
         if self._closed:
@@ -131,10 +154,28 @@ class ResetRecoveryBatch:
         return task
 
     async def _query(self, key: str) -> Any:
+        marker = object()
+        started = self._query_starts[marker] = monotonic()
         try:
-            return await self._jobs.run(key, lambda: self._read_one(key))
+            result = await self._jobs.run(key, lambda: self._read_one(key))
         except Exception as err:  # noqa: BLE001 - isolate an individual read failure
             return err
+        else:
+            self._query_count += 1
+            self._last_query_ms = round((monotonic() - started) * 1000, 1)
+            self._max_query_ms = max(self._max_query_ms or 0, self._last_query_ms)
+            return result
+        finally:
+            self._query_starts.pop(marker, None)
+
+    async def _commit(self) -> None:
+        started = self._barrier_since = monotonic()
+        try:
+            await self._jobs.run(None, self._flush)
+            self._barrier_count += 1
+            self._last_barrier_ms = round((monotonic() - started) * 1000, 1)
+        finally:
+            self._barrier_since = None
 
     @staticmethod
     async def _deliver(
@@ -169,7 +210,7 @@ class ResetRecoveryBatch:
                 try:
                     # No artificial deadline: a timed-out commit task can still
                     # be queued in Recorder. Do not repeatedly enqueue barriers.
-                    await self._jobs.run(None, self._flush)
+                    await self._commit()
                     ids = tuple(dict.fromkeys(
                         entity_id for keys, future in batch if not future.done()
                         for entity_id in keys

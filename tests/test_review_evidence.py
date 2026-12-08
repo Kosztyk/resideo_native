@@ -15,6 +15,29 @@ class HACSWriteVerificationTests(unittest.TestCase):
         self.assertIn(f'const EDITOR_VERSION = "{version}";', editor)
         self.assertIn(f'./schedule-editor-{version}.js', launcher)
 
+    def test_upgrade_frontend_aliases(self):
+        import ast
+        tree = ast.parse((COMP / "frontend.py").read_text())
+        assignments = {
+            node.targets[0].id: node.value.value
+            for node in tree.body
+            if isinstance(node, ast.Assign) and len(node.targets) == 1
+            and isinstance(node.targets[0], ast.Name)
+            and isinstance(node.value, ast.Constant)
+        }
+        assets = next(node.value for node in ast.walk(tree)
+                      if isinstance(node, ast.Assign)
+                      and any(isinstance(t, ast.Name) and t.id == "assets" for t in node.targets))
+        registered = {k.id: ast.unparse(v) for k, v in zip(assets.keys, assets.values)
+                      if isinstance(k, ast.Name)}
+        for version, prefix in (("0.5.0", "STABLE_050"), ("0.5.1b1", "BETA_051B1"),
+                                ("0.5.1b2", "BETA_051B2")):
+            for kind, asset in (("EDITOR", "editor"), ("ENTITY", "entity")):
+                key = f"{prefix}_{kind}_URL"
+                self.assertEqual(assignments[key], f"/resideo_native/schedule-{asset}-{version}.js")
+                self.assertEqual(registered[key], "editor" if kind == "EDITOR" else
+                                 "component / 'www' / 'schedule-entity.js'")
+
     def test_stable_release_gate_and_versioned_notes(self):
         version = json.loads((COMP / "manifest.json").read_text())["version"]
         workflow = (ROOT / ".github/workflows/release.yml").read_text()

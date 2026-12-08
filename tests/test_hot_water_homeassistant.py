@@ -69,6 +69,9 @@ async def load_entry(hass):
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
+    if entry.runtime_data.initial_mode_reads:
+        await asyncio.gather(*tuple(entry.runtime_data.initial_mode_reads.values()))
+    await hass.async_block_till_done()
     return entry
 
 

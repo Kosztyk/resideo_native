@@ -1,5 +1,6 @@
 """Native heating schedule On/Off switches, independent of thermostat holds."""
 
+import asyncio
 import logging
 from datetime import timedelta
 
@@ -31,17 +32,14 @@ async def async_setup_entry(hass, entry, async_add_entities):
     @callback
     def add_devices():
         added = []
-        modes = []
         for device_id, device in (coordinator.data or {}).items():
             if device_id not in known and supports_schedule(device):
                 known.add(device_id)
                 added.append(ResideoScheduleSwitch(coordinator, device_id))
                 added.append(ResideoSidebarSwitch(coordinator, device_id))
-                modes.append(ResideoGeofencingSwitch(coordinator, device_id))
+                added.append(ResideoGeofencingSwitch(coordinator, device_id))
         if added:
             async_add_entities(added)
-        if modes:
-            async_add_entities(modes, update_before_add=True)
 
     add_devices()
     entry.async_on_unload(coordinator.async_add_listener(add_devices))
@@ -82,6 +80,7 @@ class ResideoScheduleSwitch(CoordinatorEntity, SwitchEntity):
         key = self.device_id, False
         async with c.schedule_locks[key]:
             c.ensure_active()
+            c.ensure_command_ready(self.device_id)
             try:
                 await self._set_enabled_locked(enabled)
             except BaseException:
@@ -175,6 +174,54 @@ class ResideoGeofencingSwitch(CoordinatorEntity, SwitchEntity):
         self.device_id = device_id
         self._attr_unique_id = f"{device_id}_geofencing"
         self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, device_id)})
+        self._initial_task: asyncio.Task | None = None
+        self._attachment = 0
+        self._attached = False
+        self._reading = False
+        self._mode_observed = False
+
+    async def async_added_to_hass(self):
+        await super().async_added_to_hass()
+        self._attachment += 1
+        self._attached = True
+        self._mode_observed = False
+        self.async_on_remove(self._cancel_initial_read)
+        c = self.coordinator
+        if not c.active:
+            return
+        # A cloud schedule read can take the full HTTP timeout. Register the
+        # switch first; a disabled entity never starts this optional request.
+        task = c.config_entry.async_create_background_task(
+            self.hass, self._read_initial_mode(),
+            "Resideo initial schedule mode", eager_start=False,
+        )
+        self._initial_task = task
+        c.initial_mode_reads[self.device_id] = task
+        task.add_done_callback(self._initial_read_done)
+
+    @callback
+    def _initial_read_done(self, task):
+        if self._initial_task is task:
+            self._initial_task = None
+        reads = self.coordinator.initial_mode_reads
+        if reads.get(self.device_id) is task:
+            reads.pop(self.device_id)
+
+    @callback
+    def _cancel_initial_read(self):
+        self._attached = False
+        self._attachment += 1
+        if self._initial_task is not None:
+            task = self._initial_task
+            self._initial_read_done(task)
+            task.cancel()
+
+    async def _read_initial_mode(self):
+        attachment = self._attachment
+        await self.async_update()
+        if self._attached and self._attachment == attachment and self.coordinator.active:
+            # Even an unchanged shared mode must publish the first observation.
+            self.async_write_ha_state()
 
     @property
     def should_poll(self):
@@ -190,7 +237,7 @@ class ResideoGeofencingSwitch(CoordinatorEntity, SwitchEntity):
         device = (self.coordinator.data or {}).get(self.device_id)
         return bool(
             super().available and device and device.online
-            and supports_schedule(device) and self.is_on is not None
+            and self._mode_observed and supports_schedule(device) and self.is_on is not None
         )
 
     @property
@@ -203,16 +250,34 @@ class ResideoGeofencingSwitch(CoordinatorEntity, SwitchEntity):
 
     async def async_update(self):
         c = self.coordinator
-        async with c.schedule_locks[self.device_id, False]:
-            try:
-                result = await c.client.get_schedule(self.device_id)
-            except ResideoError as err:
-                # Keep an unavailable switch so the next normal poll can recover.
-                result = {}
-                _LOGGER.debug("Geofencing schedule read unavailable (%s)", type(err).__name__)
-            c.async_note_schedule(self.device_id, result)
-            if c.profiles is not None and c.active:
-                c.profiles.observe(self.device_id, False, result)
+        # The platform poll may overlap the initial background read. Never
+        # enqueue a second identical read while one is already in progress.
+        if self._reading or not self._attached or not c.active:
+            return
+        attachment = self._attachment
+        self._reading = True
+        try:
+            async with c.schedule_locks[self.device_id, False]:
+                if not self._attached or self._attachment != attachment or not c.active:
+                    return
+                device = (c.data or {}).get(self.device_id)
+                if not c.last_update_success or not device or not device.online or not supports_schedule(device):
+                    result = {}
+                else:
+                    try:
+                        result = await c.client.get_schedule(self.device_id)
+                    except ResideoError as err:
+                        # Keep an unavailable switch; the next normal poll can recover.
+                        result = {}
+                        _LOGGER.debug("Geofencing schedule read unavailable (%s)", type(err).__name__)
+                if not self._attached or self._attachment != attachment or not c.active:
+                    return
+                self._mode_observed = True
+                c.async_note_schedule(self.device_id, result)
+                if c.profiles is not None:
+                    c.profiles.observe(self.device_id, False, result)
+        finally:
+            self._reading = False
 
     async def _request_setup(self, mode):
         # An automation has no browser in which to collect temperatures/periods.

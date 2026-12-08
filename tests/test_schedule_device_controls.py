@@ -1,5 +1,6 @@
 """Visible device controls use real HA switch/button services and scoped data."""
 
+import asyncio
 from unittest.mock import AsyncMock, patch
 from urllib.parse import parse_qs, urlsplit
 
@@ -116,3 +117,50 @@ async def test_cooling_disables_both_heating_switches_until_eligibility_returns(
     coordinator.async_set_updated_data(client.devices)
     await hass.async_block_till_done()
     assert all(hass.states.get(entity).state != "unavailable" for entity in switches)
+
+
+async def test_slow_initial_mode_read_does_not_block_platform_setup(hass, entry, client):
+    """The mode is unavailable until confirmed; climate loads independently."""
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def delayed(*args, **kwargs):
+        started.set()
+        await release.wait()
+        return {"schedule_type": "Geofence"}
+
+    client.get_schedule = AsyncMock(side_effect=delayed)
+    try:
+        assert await asyncio.wait_for(hass.config_entries.async_reload(entry.entry_id), 5)
+        await asyncio.wait_for(started.wait(), 2)
+        await hass.async_block_till_done()
+        entity = control(hass, "switch", "geofencing")
+        assert hass.states.get(entity).state == "unavailable"
+        assert all(state.state == "heat" for state in hass.states.async_all("climate"))
+        tasks = tuple(entry.runtime_data.initial_mode_reads.values())
+        assert tasks and any(not task.done() for task in tasks)
+    finally:
+        release.set()
+    await asyncio.gather(*tasks)
+    await hass.async_block_till_done()
+    assert hass.states.get(entity).state == "on"
+    assert not entry.runtime_data.initial_mode_reads
+    client.set_hold.assert_not_awaited()
+
+
+async def test_unload_cancels_pending_initial_schedule_read(hass, entry, client):
+    started = asyncio.Event()
+
+    async def delayed(*args, **kwargs):
+        started.set()
+        await asyncio.Future()
+
+    client.get_schedule = AsyncMock(side_effect=delayed)
+    assert await asyncio.wait_for(hass.config_entries.async_reload(entry.entry_id), 5)
+    await asyncio.wait_for(started.wait(), 2)
+    coordinator = entry.runtime_data
+    tasks = tuple(coordinator.initial_mode_reads.values())
+    assert tasks
+    assert await asyncio.wait_for(hass.config_entries.async_unload(entry.entry_id), 5)
+    await hass.async_block_till_done()
+    assert all(task.cancelled() for task in tasks)
+    assert not coordinator.initial_mode_reads

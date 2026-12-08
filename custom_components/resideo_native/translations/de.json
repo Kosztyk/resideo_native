@@ -1,4 +1,13 @@
 {
+  "options": {
+    "step": {
+      "init": {
+        "data": {
+          "offline_grace_period": "Offline-Toleranzzeit (Sekunden; 0 = deaktiviert)"
+        }
+      }
+    }
+  },
   "entity": {
     "sensor": {
       "runtime_heating_today": {

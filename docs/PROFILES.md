@@ -1,6 +1,10 @@
-# Named schedule profiles and automations (v0.5.0)
+# Named schedule profiles and automations (v0.5.1)
 
 Keep several versions of a routine in Home Assistant and apply one when the weather or your plans change. Resideo still runs a single routine for the target. Saving a profile leaves that routine alone. **Applying a profile can replace the whole active routine**, including days you did not recently edit.
+
+## Issue #18 — Ability to automate the schedule
+
+**Implemented in v0.5.0.** [Issue #18](https://github.com/Kosztyk/resideo_native/issues/18) requests weather-based schedule changes.
 
 The new implementation directly addresses this request through:
 
@@ -141,3 +145,7 @@ The integration checks known target identity on application. If the thermostat, 
 Home Assistant stores profiles locally with the integration entry. Keep that entry when upgrading or reloading. Include Home Assistant configuration and its storage in your backups. **Removing the integration entry deletes its saved profiles.** Another Home Assistant instance signed into the same cloud account does not automatically receive those names.
 
 The existing timed JSON export remains useful for portable schedule data. It does not export the profile collection. Keep a Home Assistant backup if you need to restore all names and device-specific settings together.
+
+## Offline grace period
+
+Since v0.5.1, the [optional grace period](OFFLINE_GRACE.md) can retain a climate or hot-water display state during a transient outage. It does not authorize applying a saved profile or editing a schedule on stale data. Wait for a fresh observation; do not automatically replay an uncertain write.

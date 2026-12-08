@@ -1,5 +1,6 @@
 """Regressions for temporary schedule and wireless group outages."""
 
+import asyncio
 from copy import deepcopy
 from datetime import timedelta
 from unittest.mock import AsyncMock
@@ -20,6 +21,9 @@ async def test_geofencing_recovers_after_first_schedule_read_fails(hass, entry, 
     client.devices[device.device_id] = device
     client.get_schedule.side_effect = CannotConnect("Temporary outage")
     entry.runtime_data.async_set_updated_data(client.devices)
+    await hass.async_block_till_done()
+    if entry.runtime_data.initial_mode_reads:
+        await asyncio.gather(*tuple(entry.runtime_data.initial_mode_reads.values()))
     await hass.async_block_till_done()
 
     entity = er.async_get(hass).async_get_entity_id(

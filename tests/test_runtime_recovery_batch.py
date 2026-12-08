@@ -276,3 +276,45 @@ def test_retry_delays_are_short_and_capped():
         actual.append(previous)
     assert actual == [1, 2, 5, 10, 15, 30, 30, 30, 30, 30]
     assert recovery.retry_delay(0) == 1
+
+
+async def test_diagnostics_distinguish_commit_and_read_waits():
+    commit_started, commit_release = asyncio.Event(), asyncio.Event()
+    read_started, read_release = asyncio.Event(), asyncio.Event()
+
+    async def flush():
+        commit_started.set()
+        await commit_release.wait()
+
+    async def read(key):
+        read_started.set()
+        await read_release.wait()
+        return key
+
+    batch = reader(flush, read)
+    pending = asyncio.create_task(batch.read("private_sensor_name"))
+    try:
+        await commit_started.wait()
+        timing = batch.diagnostics()
+        assert timing["pending_barrier_ms"] >= 0
+        assert timing["pending_reads"] == 0
+        assert timing["completed_barriers"] == 0
+        commit_release.set()
+        await read_started.wait()
+        timing = batch.diagnostics()
+        assert timing["completed_barriers"] == 1
+        assert timing["last_barrier_ms"] >= 0
+        assert timing["pending_barrier_ms"] is None
+        assert timing["pending_reads"] == 1
+        assert timing["oldest_pending_read_ms"] >= 0
+        assert "private_sensor_name" not in repr(timing)
+    finally:
+        commit_release.set()
+        read_release.set()
+    assert await pending == {"private_sensor_name": "private_sensor_name"}
+    timing = batch.diagnostics()
+    assert timing["completed_reads"] == 1
+    assert timing["last_read_ms"] >= 0
+    assert timing["max_read_ms"] == timing["last_read_ms"]
+    assert timing["pending_reads"] == 0
+    batch.close()
