@@ -1,5 +1,53 @@
 # Changelog
 
+## [0.5.2](RELEASE_NOTES_0.5.2.md) — Stable
+
+- Extend offline grace to incomplete or missing thermostat observations. Restore compatible Jasper hot-water schedules and add optional identity diagnostics.
+- Verify FlyCatcher mode, temperature and preset commands. Check Permanent Hold twice. Physical persistence across the next T10 schedule transition remains unverified.
+- Reject conflicting identities and stale Auto ranges. Preserve existing settings, profiles and scheduler URLs, including v0.5.2b8.
+
+## [0.5.2b8](RELEASE_NOTES_0.5.2b8.md) — Manual beta
+
+- Verify FlyCatcher Permanent Hold twice. Block ambiguous family changes and stale Auto ranges. Share hold planning across fan and climate commands.
+- Reject conflicting discovery records for fan writes and schedule confirmation. Tighten hot-water connectivity, grace identity and editor validation. Preserve earlier frontend URLs.
+
+## 0.5.2b7 — APK-backed hold semantics and incomplete observations (manual beta)
+
+- Restore native FlyCatcher preset-only hold requests; use Timed HoldUntil and HH:mm expiry, Geofencing TemporaryHold, and schedule-aware temperature changes. Carry native AutoHeat/AutoCool direction in range writes. Confirm mode, targets, status and applicable expiry without replay.
+- Require literal online status and complete essential heating observations; preserve bounded display grace independently of valid DHW data. Reject commands on incomplete observations even with grace disabled.
+- Retain the beta 6 DHW identity fix, optional diagnostics, existing sequencing, startup and Recorder recovery. Hardware confirmation of issue #20 remains pending.
+
+## 0.5.2b6 — Legacy DHW root metadata compatibility (manual beta)
+
+- Address Ryan’s confirmed nonempty, unmatched root deviceID response when only the DHW internal ID is unavailable. Use the existing parent-scoped legacy DHW endpoint and live identity guards; never promote the response identifier to a hardware identity or command address.
+- Pin opaque metadata across readback and bind reviewed schedules and profiles to it; reject known foreign identities and contradictory assignment metadata. Retain all beta 5 corrections and opt-in diagnostics. No additional polling.
+- Hardware confirmation is pending.
+
+## 0.5.2b5 — FlyCatcher hold and command sequencing (manual beta)
+
+- Request permanent hold with current active setpoints on FlyCatcher, after fresh target and settings validation; preserve existing holds during temperature writes.
+- Confirm mode, temperature and preset from fresh discovery before completing the action. Serialize dependent operations per device; reject queued actions after failure; share verification reads and respect account cooldown.
+- Retain all beta 4 DHW, optional diagnostic, availability and startup changes; preserve beta 4 editor URLs.
+- Hardware confirmation of issue #20 is pending. Jasper command format and refresh behavior are unchanged.
+
+## 0.5.2b4 — Optional DHW identity diagnostics (manual beta)
+
+- Retain beta 3 DHW compatibility, beta 1 availability, command safety and startup corrections.
+- Restore opt-in, per-account DHW identity diagnostics; disabled by default, bounded to 32 rejections, no raw identities or additional requests.
+- Expose the option in native HA and scheduler settings, preserve it across other option saves, and retain prior frontend URLs.
+
+## 0.5.2b3 — DHW schedule compatibility (manual beta)
+
+- Restore acceptance of unassigned/default DHW response metadata and independently known internal-ID aliases, retaining target-scoped reads, revision and readback validation. Heating checks are unchanged.
+- Preserve beta 1 availability fixes; omit beta 2 diagnostic-only DHW instrumentation. Keep older beta editor URLs working.
+
+## 0.5.2b1 — Issue #19 follow-up (manual beta)
+
+- Retain bounded display grace for omitted or incomplete previously observed thermostat records and omitted heating temperature units. Explicit conflicts, terminal failures and ownership changes invalidate the old snapshot.
+- Preserve independent heating/DHW availability, reject writes and readback based on retained observations, and classify GET HTTP 408 as a transient timeout without replaying writes.
+- Record anonymous per-target availability transitions, bounded diagnostics history and explicit reason codes; add regression tests for missing-device responses and overlapping reads.
+- Preserve the v0.5.1 startup, Recorder and schedule logic. Retain the stable editor URLs.
+
 ## 0.5.1 — 2026-12-08 (stable release candidate)
 
 - Optional per-target offline grace period (0–300 s, disabled by default) for thermostat and domestic-hot-water display states; explicit stale metadata and bounded deadlines; addresses #19 and the transient availability aspect of #5.

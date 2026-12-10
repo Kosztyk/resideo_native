@@ -15,10 +15,15 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigE
         "protocol_source": "Resideo Android 6.21.1 / 6.21.2",
         "last_update_success": coordinator.last_update_success,
         "offline_grace_period": coordinator.offline_grace.seconds,
+        "availability_observations": coordinator.offline_grace.diagnostics(),
         "setup_durations_ms": dict(coordinator.setup_durations_ms),
         "initial_schedule_reads_pending": len(coordinator.initial_mode_reads),
         "cloud_api_observations": (
             coordinator.client.telemetry.snapshot()
+            if isinstance(coordinator.client, NativeClient) else None
+        ),
+        "dhw_schedule_identity": (
+            coordinator.client.telemetry.dhw_identity_snapshot()
             if isinstance(coordinator.client, NativeClient) else None
         ),
         "shared_thermostats_skipped": len(coordinator.shared_thermostats_skipped),

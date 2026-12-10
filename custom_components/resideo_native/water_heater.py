@@ -144,6 +144,8 @@ class ResideoHotWater(ScheduleEntityMixin, ResideoHotWaterEntity, WaterHeaterEnt
             return bool(
                 zone
                 and zone.online
+                and (not self.coordinator.offline_grace.seconds
+                     or self.coordinator.target_connected(self.device_id, True))
                 and zone.operation_mode in DHW_MODES
                 and want(zone.operation_mode)
             )

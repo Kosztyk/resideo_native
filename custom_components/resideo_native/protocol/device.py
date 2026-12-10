@@ -25,8 +25,8 @@ HA_TO_NATIVE_FAN_MODE = {ha: native for native, ha in FAN_MODE_MAP.items()}
 COOLING_MODES = frozenset({"Cool", "Auto", "AutoHeat", "AutoCool"})
 _HEATING_MODES = frozenset({"Off", "Heat", "EmergencyHeat"})
 _COOLING_SIGNALS = {mode.casefold() for mode in COOLING_MODES} | {"cooling"}
-_FLYCATCHER_MODEL_NAMES = frozenset({"t9", "t10", "t10 pro"})
-_MARKETING_NAMES = _FLYCATCHER_MODEL_NAMES | {"t5", "t5+", "t6", "t6r", "t6 pro", "t6h700rw4011"}
+FLYCATCHER_MODEL_NAMES = frozenset({"t9", "t10", "t10 pro"})
+_MARKETING_NAMES = FLYCATCHER_MODEL_NAMES | {"t5", "t5+", "t6", "t6r", "t6 pro", "t6h700rw4011"}
 GENERIC_DEVICE_TYPES = frozenset({"", "thermostat", "stat", "unknown", "lcc", "tcc"})
 
 
@@ -64,6 +64,7 @@ class Thermostat:
     trusted_retained_modes: bool = False
     retained_internal_hash: str | None = None
     retained_zone_internal_hash: str | None = None
+    retained_control_family: str | None = None
 
     @property
     def supports_rooms(self) -> bool:
@@ -95,7 +96,7 @@ class Thermostat:
 
     @property
     def values(self) -> dict[str, Any]:
-        return self.thermostat.get("changeableValues") or {}
+        return _mapping(self.thermostat.get("changeableValues"))
 
     @property
     def unit(self) -> str | None:
@@ -156,8 +157,32 @@ class Thermostat:
 
     @property
     def online(self) -> bool:
-        # Missing status is not interpreted as explicitly disconnected.
-        return self.raw.get("isAlive") is not False
+        # Android DeviceResponse defaults isAlive to false. Only a literal
+        # true is evidence of connectivity; null, missing and malformed are not.
+        return self.raw.get("isAlive") is True
+
+    @property
+    def heating_observation_reason(self) -> str | None:
+        """Classify a heating observation without inventing missing values.
+
+        The DHW zone has its own data and must not become stale merely because
+        the parent's *heating* setpoints are missing. Optional room, humidity,
+        demand and fan telemetry do not participate in this check.
+        """
+        alive = self.raw.get("isAlive")
+        if alive is not True:
+            return "device_offline" if alive is False else "connectivity_unconfirmed"
+        if self.unit is None:
+            return "temperature_units_missing"
+        raw_mode = self.values.get("mode")
+        if not isinstance(raw_mode, str) or raw_mode not in _HEATING_MODES | COOLING_MODES:
+            return "incomplete_device_data"
+        mode = self.mode
+        if mode in ("Heat", "EmergencyHeat", "Auto", "AutoHeat", "AutoCool") and self.setpoint("heat") is None:
+            return "incomplete_device_data"
+        if mode in ("Cool", "Auto", "AutoHeat", "AutoCool") and self.setpoint("cool") is None:
+            return "incomplete_device_data"
+        return None
 
     @property
     def hot_water(self) -> HotWaterZone | None:
@@ -283,8 +308,8 @@ class Thermostat:
 
     @property
     def supports_temperature_range(self) -> bool:
-        # The APK's combined-setpoint command requests Auto. A directional
-        # operating state alone does not grant that writable capability.
+        # HA Auto capability must be advertised even when the native
+        # combined-setpoint request carries the current direction.
         return self.in_auto_mode and "Auto" in self.allowed_modes
 
     @property
@@ -332,15 +357,38 @@ class Thermostat:
             if (
                 (model in FAHRENHEIT_WIRE_MODELS and model != "jasper")
                 or model.startswith("flycatcher")
-                or model in _FLYCATCHER_MODEL_NAMES
+                or model in FLYCATCHER_MODEL_NAMES
             ):
                 return None
             return "jasper"
         if device_type == "flycatcher" and (
-            model in GENERIC_DEVICE_TYPES or model == "flycatcher" or model in _FLYCATCHER_MODEL_NAMES
+            model in GENERIC_DEVICE_TYPES or model == "flycatcher" or model in FLYCATCHER_MODEL_NAMES
         ):
             return "flycatcher"
         return None
+
+    @property
+    def has_flycatcher_evidence(self) -> bool:
+        """A marketing label alone can veto legacy writes but cannot enable T10 controls."""
+        return self.supports_rooms or any(
+            name in FLYCATCHER_MODEL_NAMES for name in self.model_identifiers
+        )
+
+    @property
+    def climate_family_confirmed(self) -> bool:
+        """A missing or inconsistent T9/T10 label must never select legacy writes."""
+        if self.fan_family == "flycatcher":
+            return True
+        if self.retained_control_family == "flycatcher" or self.has_flycatcher_evidence:
+            return False
+        if any(
+            self.raw.get(key) is not None and not isinstance(self.raw[key], str)
+            for key in ("deviceType", "deviceModel")
+        ):
+            return False
+        # Older Jasper and other legacy models can omit both labels on a
+        # partial poll. Preserve their existing route only with identity evidence.
+        return bool(self.model_identifiers or self.retained_control_family == "legacy")
 
     @property
     def can_control_fan(self) -> bool:
@@ -409,11 +457,33 @@ class Thermostat:
         return value
 
 
-def parse_locations(payload: Any) -> dict[str, Thermostat]:
+@dataclass
+class DiscoveryEvidence:
+    """Identity-only use of filtered records from one full discovery response.
+
+    Never publish these as devices, and never use them for commands. Keep
+    explicit contradictions distinct from a genuinely absent record.
+    """
+
+    rejected: dict[str, tuple[str | None, dict[str, Any]]] = field(default_factory=dict)
+    conflicts: set[str] = field(default_factory=set)
+
+
+def _discovery_identifier(value: Any) -> str | None:
+    if isinstance(value, str):
+        return value.strip() or None
+    return str(value) if type(value) is int else None
+
+
+def parse_locations(
+    payload: Any, *, evidence: DiscoveryEvidence | None = None,
+) -> dict[str, Thermostat]:
     """Parse api/v4/locations (a top-level array), ignoring other products."""
     if not isinstance(payload, list):
         raise InvalidResponse("Resideo returned an unexpected locations response")
     result: dict[str, Thermostat] = {}
+    seen: dict[str, tuple[str | None, dict[str, Any]]] = {}
+    conflicts: set[str] = set()
     for location in payload:
         if not isinstance(location, dict):
             raise InvalidResponse("Resideo returned an invalid location")
@@ -425,15 +495,29 @@ def parse_locations(payload: Any) -> dict[str, Thermostat]:
         if isinstance(zone, dict):
             zone = zone.get("ianaTimeZone") or zone.get("ianaTimeZoneId") or zone.get("id")
         for raw in devices:
-            if not isinstance(raw, dict) or str(raw.get("deviceClass", "")).lower() != "thermostat":
+            if not isinstance(raw, dict):
+                continue
+            if evidence is not None:
+                aliases = {
+                    _discovery_identifier(value) for key, value in raw.items()
+                    if key.casefold() == "deviceid" and value is not None
+                }
+                identifiers = aliases - {None}
+                for identifier in identifiers:
+                    if (identifier in seen or len(aliases) > 1
+                        or (location_id is not None and _discovery_identifier(location_id) is None)):
+                        conflicts.add(identifier)
+                    seen[identifier] = (_discovery_identifier(location_id), raw)
+            if str(raw.get("deviceClass", "")).lower() != "thermostat":
                 continue
             device_id = raw.get("deviceID")
             thermostat = raw.get("thermostat")
             if location_id is None or not device_id or not isinstance(thermostat, dict):
                 # Do not expose devices routed to the newer Titan schema.
                 continue
-            if not isinstance(thermostat.get("changeableValues", {}), dict):
-                raise InvalidResponse("Resideo returned invalid thermostat values")
+            # A null/truncated/malformed changeableValues record is incomplete
+            # for this thermostat only. Keep the identity and independent DHW
+            # data, but never treat it as a valid heating observation.
             identifier = str(device_id)
             result[identifier] = Thermostat(
                 str(location_id), str(location.get("name", "")), identifier, raw,
@@ -441,4 +525,10 @@ def parse_locations(payload: Any) -> dict[str, Thermostat]:
                     value for value in (location.get("ianaTimeZone"), zone) if isinstance(value, str) and value
                 ),
             )
+    if evidence is not None:
+        evidence.rejected = {key: value for key, value in seen.items() if key not in result}
+        evidence.conflicts = conflicts
+        # Never use conflicting rows for discovery, command dispatch or confirmation.
+        for key in conflicts:
+            result.pop(key, None)
     return result

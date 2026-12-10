@@ -1,4 +1,4 @@
-# Schedule editor — Resideo Native 0.5.1
+# Schedule editor — Resideo Native 0.5.2
 
 ## Named profiles
 
@@ -270,3 +270,13 @@ See [VALIDATION.md](../VALIDATION.md).
 ## Optional offline grace period (v0.5.1)
 
 The scheduler's Integration settings also exposes the offline grace period. A cached thermostat or hot-water state can remain visible in HA, but the scheduler disables opening or editing stale targets. Wait for a fresh online account update and reload the routine before saving. Sidebar-only option saves preserve the configured grace period. See [offline-grace behavior and testing](OFFLINE_GRACE.md).
+
+In v0.5.2b1 a temporarily missing/incomplete device observation can retain the climate or DHW display, but does not permit schedule/profile edits or commands. The scheduler continues to use live target information. See [offline-grace diagnostics](OFFLINE_GRACE.md).
+
+### Legacy hot-water identity compatibility (v0.5.2b3)
+
+The DHW routine is scoped by the live parent thermostat and nested DHW zone, not by a required shared-schedule assignment list. For a recognized timed DHW response, optional empty/blank/zero assignment metadata is treated as unassigned; an internal identifier alias must match independently known parent or zone evidence. Other non-default identifier mismatches and malformed metadata retain the existing checks. Heating schedule validation, raw revisions, write payloads and cloud readback rules are unchanged. This restores legacy response compatibility without removing live target validation.
+
+### Optional hot-water identity diagnostics (v0.5.2b4)
+
+Enable the optional diagnostics in Integration settings to investigate rejected DHW reads. Disabled by default; enabling or disabling reloads the account and clears the session history. The reporter confirmed a reversible edit in the official app on b7. In b8, conflicting rows cannot verify a schedule status change. See [DHW identity diagnostics](DHW_IDENTITY_DIAGNOSTICS.md).

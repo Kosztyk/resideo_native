@@ -201,6 +201,10 @@ class HotWaterProtocolTests(unittest.IsolatedAsyncioTestCase):
         for level, key, value in (
             ("parent", "isAlive", False),
             ("zone", "isAlive", False),
+            ("zone", "isAlive", "false"),
+            ("zone", "isAlive", None),
+            ("zone", "isAlive", 0),
+            ("zone", "isAlive", 1),
             ("parent", "deviceType", "Titan"),
         ):
             original = deepcopy(device.raw)

@@ -19,16 +19,18 @@ async def test_editor_options_form_defaults_and_write_use_native_api(hass, entry
     assert schema["show_schedule_sidebar"]["default"] is False
     assert schema["poll_interval"]["default"] == 60
     assert schema["offline_grace_period"]["default"] == 0
+    assert schema["dhw_identity_diagnostics"]["default"] is False
     assert schema["default_hold"]["default"] == "TemporaryHold"
     with patch.object(hass.config_entries, "async_reload", new_callable=AsyncMock):
         saved = await client.post(f'/api/config/config_entries/options/flow/{flow["flow_id"]}', json={
             "poll_interval": 120, "default_hold": "PermanentHold", "show_schedule_sidebar": True,
-            "offline_grace_period": 90,
+            "offline_grace_period": 90, "dhw_identity_diagnostics": True,
         })
         assert saved.status == 200
         assert (await saved.json())["type"] == "create_entry"
         assert entry.options["show_schedule_sidebar"] is True
         assert entry.options["offline_grace_period"] == 90
+        assert entry.options["dhw_identity_diagnostics"] is True
         await hass.async_block_till_done()
 
 
@@ -85,3 +87,30 @@ async def test_older_options_client_keeps_the_current_grace_setting(hass, entry,
         assert (await result.json())["type"] == "create_entry"
         assert entry.options["offline_grace_period"] == 90
         await hass.async_block_till_done()
+
+
+async def test_dhw_diagnostics_option_preserved_by_older_client_and_can_disable(hass, entry, hass_client):
+    assert await async_setup_component(hass, "config", {})
+    http_client = await hass_client()
+    path = "/api/config/config_entries/options/flow"
+    async def open_form():
+        flow = await (await http_client.post(path, json={"handler": entry.entry_id})).json()
+        return flow, {field["name"]: field["default"] for field in flow["data_schema"]}
+    async def save(flow, fields):
+        result = await http_client.post(f'{path}/{flow["flow_id"]}', json=fields)
+        assert result.status == 200
+        assert (await result.json())["type"] == "create_entry"
+        await hass.async_block_till_done()
+    with patch.object(hass.config_entries, "async_reload", new_callable=AsyncMock) as reload:
+        flow, fields = await open_form()
+        assert fields["dhw_identity_diagnostics"] is False
+        await save(flow, {**fields, "dhw_identity_diagnostics": True})
+        assert entry.options["dhw_identity_diagnostics"] is True
+        reload.assert_awaited()
+        flow, fields = await open_form()
+        assert fields.pop("dhw_identity_diagnostics") is True
+        await save(flow, fields)
+        assert entry.options["dhw_identity_diagnostics"] is True
+        flow, fields = await open_form()
+        await save(flow, {**fields, "dhw_identity_diagnostics": False})
+        assert entry.options["dhw_identity_diagnostics"] is False

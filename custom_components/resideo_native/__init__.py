@@ -17,13 +17,15 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from .account_limits import bind_limits
 from .const import (
     CONF_DEFAULT_HOLD,
-    CONF_POLL_INTERVAL,
+    CONF_DHW_IDENTITY_DIAGNOSTICS,
     CONF_OFFLINE_GRACE_PERIOD,
+    CONF_POLL_INTERVAL,
     CONF_SHOW_SCHEDULE_SIDEBAR,
     CONF_TOKEN,
+    DEFAULT_DHW_IDENTITY_DIAGNOSTICS,
     DEFAULT_HOLD,
-    DEFAULT_POLL_INTERVAL,
     DEFAULT_OFFLINE_GRACE_PERIOD,
+    DEFAULT_POLL_INTERVAL,
     DOMAIN,
 )
 from .coordinator import ResideoCoordinator
@@ -102,6 +104,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             return False
 
     client = NativeClient(session, auth)
+    client.telemetry.set_dhw_identity_enabled(entry.options.get(
+        CONF_DHW_IDENTITY_DIAGNOSTICS, DEFAULT_DHW_IDENTITY_DIAGNOSTICS
+    ))
     coordinator = ResideoCoordinator(hass, entry, client, current_credentials)
     entry.runtime_data = coordinator
 
@@ -172,6 +177,7 @@ async def async_reload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
         CONF_POLL_INTERVAL: DEFAULT_POLL_INTERVAL,
         CONF_DEFAULT_HOLD: DEFAULT_HOLD,
         CONF_OFFLINE_GRACE_PERIOD: DEFAULT_OFFLINE_GRACE_PERIOD,
+        CONF_DHW_IDENTITY_DIAGNOSTICS: DEFAULT_DHW_IDENTITY_DIAGNOSTICS,
     }
     previous = {**defaults, **coordinator.configured_options}
     current = {**defaults, **options}

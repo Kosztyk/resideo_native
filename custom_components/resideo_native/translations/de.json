@@ -3,7 +3,8 @@
     "step": {
       "init": {
         "data": {
-          "offline_grace_period": "Offline-Toleranzzeit (Sekunden; 0 = deaktiviert)"
+          "offline_grace_period": "Offline-Toleranzzeit (Sekunden; 0 = deaktiviert)",
+          "dhw_identity_diagnostics": "Identitätsdiagnose für Warmwasser-Zeitpläne aktivieren (optional)"
         }
       }
     }

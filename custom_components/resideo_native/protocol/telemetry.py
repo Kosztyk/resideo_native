@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import logging
-from collections import Counter
+from collections import Counter, deque
 from copy import deepcopy
+from datetime import UTC, datetime
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -31,6 +32,9 @@ class RequestTelemetry:
     def __init__(self) -> None:
         self._http: dict[str, dict] = {}
         self._events: Counter[str] = Counter()
+        self._dhw_identity_enabled = False
+        self._dhw_identity_counts: Counter[str] = Counter()
+        self._dhw_identity_rejections: deque[dict] = deque(maxlen=32)
 
     def response(self, category: str, method: str, status: int, elapsed: float) -> None:
         label = f"{category}:{method}"
@@ -50,6 +54,40 @@ class RequestTelemetry:
         # Only internal constant labels are supplied by the request path.
         self._events[name] += 1
         _LOGGER.debug("Resideo request event: %s", name)
+
+    @property
+    def dhw_identity_enabled(self) -> bool:
+        return self._dhw_identity_enabled
+
+    def set_dhw_identity_enabled(self, enabled: bool) -> None:
+        """Collect only by explicit opt-in; discard history when disabled."""
+        self._dhw_identity_enabled = enabled is True
+        if not self._dhw_identity_enabled:
+            self._dhw_identity_counts.clear()
+            self._dhw_identity_rejections.clear()
+
+    def dhw_identity(self, evidence: dict | None = None) -> None:
+        """Record only sanitized evidence emitted by ScheduleTarget.
+
+        Keep rejections separately so successful polls cannot erase the evidence.
+        No raw response, exception, URL, device identifier or hash is retained.
+        """
+        if not self._dhw_identity_enabled:
+            return
+        if evidence is None:
+            self._dhw_identity_counts["accepted"] += 1
+            return
+        self._dhw_identity_counts["rejected"] += 1
+        row = {"at": datetime.now(UTC).isoformat(), **evidence}
+        self._dhw_identity_rejections.append(deepcopy(row))
+        _LOGGER.debug("Resideo DHW schedule identity rejected: %s", row)
+
+    def dhw_identity_snapshot(self) -> dict:
+        return {
+            "enabled": self._dhw_identity_enabled,
+            "counts": dict(self._dhw_identity_counts),
+            "recent_rejections": deepcopy(list(self._dhw_identity_rejections)),
+        }
 
     def snapshot(self) -> dict:
         return {"http": deepcopy(self._http), "events": dict(self._events)}

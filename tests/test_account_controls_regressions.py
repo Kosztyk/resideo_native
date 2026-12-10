@@ -87,7 +87,7 @@ class AccountControlTests(unittest.IsolatedAsyncioTestCase):
         device.thermostat.update(minCoolSetpoint=60.8, maxCoolSetpoint=95, deadband=2)
         for mode in ("AutoHeat", "AutoCool"):
             with self.subTest(mode=mode):
-                device.values["mode"] = mode
+                device.values.update(mode=mode, coolSetpoint=77)
                 device.thermostat["allowedModes"] = ["Off", "Heat", "Cool", "Auto"]
                 self.assertTrue(device.supports_temperature_range)
                 await self.client.set_temperature(device.device_id, heat=20, cool=24)

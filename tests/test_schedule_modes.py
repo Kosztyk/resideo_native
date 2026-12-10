@@ -267,3 +267,24 @@ async def test_new_cooling_evidence_during_schedule_read_blocks_write(client, ra
         else:
             await client.set_schedule_enabled(key, False, revision(raw, client.devices[key]))
     assert client._request.await_count == 1
+
+
+@pytest.mark.parametrize("conflict_first", [False, True])
+async def test_duplicate_schedule_status_never_confirms(client, raw, conflict_first):
+    locations = dhw_locations()
+    rows = locations[0]["devices"]
+    parent = next(d for d in rows if d.get("deviceID") == "T6R-parent")
+    parent["scheduleStatus"] = "Resume"
+    conflict = {**parent, "deviceInternalID": 999, "scheduleStatus": "Pause"}
+    rows.insert(0 if conflict_first else len(rows), conflict)
+    client._request.side_effect = [raw, None, *[locations for _ in range(5)], raw]
+
+    result = await client.set_schedule_enabled(
+        "T6R-parent", True, revision(raw, client.devices["T6R-parent"])
+    )
+
+    assert result["verification_status"] == "unconfirmed"
+    assert result["schedule_enabled"] is None
+    assert sum(c.args[0] == "PUT" for c in client._request.call_args_list) == 1
+    with pytest.raises(CommandError):
+        client.observed_device("T6R-parent")

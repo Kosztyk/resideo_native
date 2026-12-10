@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Awaitable, Callable, Coroutine
 from time import monotonic
 from typing import Any
+
+_LOGGER = logging.getLogger(__name__)
 
 RETRY_DELAYS = (1, 2, 5, 10, 15, 30)
 COALESCE_SECONDS = 0.05
@@ -53,8 +56,11 @@ class ResetRecoveryJobs:
             if (previous := self._jobs.get(key)) is not None:
                 try:
                     await asyncio.shield(previous)
-                except Exception:  # noqa: BLE001 - a new caller still needs a fresh read
-                    pass
+                except Exception as err:  # noqa: BLE001 - a new caller still needs a fresh read
+                    _LOGGER.debug(
+                        "Previous Recorder recovery failed (%s), starting a fresh read",
+                        type(err).__name__,
+                    )
                 # The done callback can be queued behind a returning waiter.
                 if previous.done():
                     self._finished(key, previous)

@@ -311,6 +311,38 @@ async def test_diagnostics_include_dhw_without_account_material(hass, entry):
         assert private not in text
 
 
+async def test_opt_in_dhw_identity_diagnostics_export(hass, entry, client, monkeypatch):
+    from custom_components.resideo_native.protocol.client import NativeClient
+    from custom_components.resideo_native.protocol.schedule_target import ScheduleTargetChanged
+
+    native = NativeClient(None, None)
+    native.devices = client.devices
+    legacy = {"scheduleType": "Timed", "deviceIDs": [],
+              "timedSchedule": {"days": [{"day": "Monday", "periods": []}]}}
+    foreign = {**legacy, "deviceID": "private-unrelated-target"}
+    native._request = AsyncMock(return_value=foreign)
+    with pytest.raises(ScheduleTargetChanged):
+        await native.get_schedule("T6R-parent", hot_water=True)
+    with monkeypatch.context() as isolated:
+        isolated.setattr(entry.runtime_data, "client", native)
+        data = await async_get_config_entry_diagnostics(hass, entry)
+        assert data["dhw_schedule_identity"] == {"enabled": False, "counts": {}, "recent_rejections": []}
+        native.telemetry.set_dhw_identity_enabled(True)
+        native._request.return_value = legacy
+        await native.get_schedule("T6R-parent", hot_water=True)
+        native._request.return_value = foreign
+        with pytest.raises(ScheduleTargetChanged):
+            await native.get_schedule("T6R-parent", hot_water=True)
+        data = await async_get_config_entry_diagnostics(hass, entry)
+    identity = data["dhw_schedule_identity"]
+    assert identity["enabled"] is True
+    assert identity["counts"] == {"accepted": 1, "rejected": 1}
+    assert identity["recent_rejections"][0]["rejected_field"] == "deviceID"
+    assert "T6R-parent" not in json.dumps(identity)
+    assert "private-unrelated-target" not in json.dumps(identity)
+    assert native._request.await_count == 3
+
+
 async def test_unload_and_reload_leave_one_set_of_entities(hass, entry, client):
     coordinator = entry.runtime_data
     assert await hass.config_entries.async_unload(entry.entry_id)

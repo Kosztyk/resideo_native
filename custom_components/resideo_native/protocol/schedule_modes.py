@@ -2,7 +2,6 @@
 
 from urllib.parse import quote
 
-from .device import parse_locations
 from .errors import CommandError, ResideoError
 from .schedule_readback import verification_result, verify_readback
 from .schedule_rules import (
@@ -101,7 +100,7 @@ class ScheduleModesMixin:
             async def read():
                 generation = self.location_generation
                 sequence = self.begin_location_read()
-                devices = parse_locations(await self._request("GET", "api/v4/locations"))
+                devices = await self._read_command_locations(sequence)
                 observed = devices.get(device_id)
                 try:
                     if not observed or not observed.online or observed.location_id != device.location_id:

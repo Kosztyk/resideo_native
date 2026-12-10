@@ -990,7 +990,7 @@ class ProtocolTests(unittest.IsolatedAsyncioTestCase):
                 "deadband": 2,
             }
         )
-        raw["changeableValues"]["autoChangeoverActive"] = True
+        raw["changeableValues"].update(autoChangeoverActive=True, coolSetpoint=77)
         await self.client.update()
         with self.assertRaises(CommandError):
             await self.client.set_temperature("T6-test", heat=22, cool=23)
@@ -1081,7 +1081,7 @@ class ProtocolTests(unittest.IsolatedAsyncioTestCase):
                 "deadband": 2,
             }
         )
-        raw["changeableValues"]["autoChangeoverActive"] = True
+        raw["changeableValues"].update(autoChangeoverActive=True, coolSetpoint=77)
         await self.client.update()
         baseline = len(self.calls)
         with self.assertRaises(CommandError):

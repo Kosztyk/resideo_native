@@ -16,6 +16,24 @@ VERSIONED_STATIC_URL = f"/resideo_native/schedule-editor-{EDITOR_VERSION}.js"
 PANEL_ELEMENT = f"resideo-schedule-panel-{EDITOR_VERSION.replace('.', '-')}"
 ENTITY_MODULE_URL = f"/resideo_native/schedule-entity-{EDITOR_VERSION}.js"
 # Keep dashboard resource URLs working across the stable and beta releases.
+BETA_052B1_EDITOR_URL = "/resideo_native/schedule-editor-0.5.2b1.js"
+BETA_052B1_ENTITY_URL = "/resideo_native/schedule-entity-0.5.2b1.js"
+BETA_052B2_EDITOR_URL = "/resideo_native/schedule-editor-0.5.2b2.js"
+BETA_052B2_ENTITY_URL = "/resideo_native/schedule-entity-0.5.2b2.js"
+BETA_052B3_EDITOR_URL = "/resideo_native/schedule-editor-0.5.2b3.js"
+BETA_052B3_ENTITY_URL = "/resideo_native/schedule-entity-0.5.2b3.js"
+BETA_052B4_EDITOR_URL = "/resideo_native/schedule-editor-0.5.2b4.js"
+BETA_052B4_ENTITY_URL = "/resideo_native/schedule-entity-0.5.2b4.js"
+BETA_052B5_EDITOR_URL = "/resideo_native/schedule-editor-0.5.2b5.js"
+BETA_052B5_ENTITY_URL = "/resideo_native/schedule-entity-0.5.2b5.js"
+BETA_052B6_EDITOR_URL = "/resideo_native/schedule-editor-0.5.2b6.js"
+BETA_052B6_ENTITY_URL = "/resideo_native/schedule-entity-0.5.2b6.js"
+BETA_052B7_EDITOR_URL = "/resideo_native/schedule-editor-0.5.2b7.js"
+BETA_052B7_ENTITY_URL = "/resideo_native/schedule-entity-0.5.2b7.js"
+BETA_052B8_EDITOR_URL = "/resideo_native/schedule-editor-0.5.2b8.js"
+BETA_052B8_ENTITY_URL = "/resideo_native/schedule-entity-0.5.2b8.js"
+STABLE_051_EDITOR_URL = "/resideo_native/schedule-editor-0.5.1.js"
+STABLE_051_ENTITY_URL = "/resideo_native/schedule-entity-0.5.1.js"
 BETA_051B1_EDITOR_URL = "/resideo_native/schedule-editor-0.5.1b1.js"
 BETA_051B1_ENTITY_URL = "/resideo_native/schedule-entity-0.5.1b1.js"
 BETA_051B2_EDITOR_URL = "/resideo_native/schedule-editor-0.5.1b2.js"
@@ -94,6 +112,24 @@ async def async_setup_editor(hass: HomeAssistant, entry_id: str, *, show_in_side
             assets = {
                 STATIC_URL: editor,
                 VERSIONED_STATIC_URL: editor,
+                BETA_052B1_EDITOR_URL: editor,
+                BETA_052B1_ENTITY_URL: component / "www" / "schedule-entity.js",
+                BETA_052B2_EDITOR_URL: editor,
+                BETA_052B2_ENTITY_URL: component / "www" / "schedule-entity.js",
+                BETA_052B3_EDITOR_URL: editor,
+                BETA_052B3_ENTITY_URL: component / "www" / "schedule-entity.js",
+                BETA_052B4_EDITOR_URL: editor,
+                BETA_052B4_ENTITY_URL: component / "www" / "schedule-entity.js",
+                BETA_052B5_EDITOR_URL: editor,
+                BETA_052B5_ENTITY_URL: component / "www" / "schedule-entity.js",
+                BETA_052B6_EDITOR_URL: editor,
+                BETA_052B6_ENTITY_URL: component / "www" / "schedule-entity.js",
+                BETA_052B7_EDITOR_URL: editor,
+                BETA_052B7_ENTITY_URL: component / "www" / "schedule-entity.js",
+                BETA_052B8_EDITOR_URL: editor,
+                BETA_052B8_ENTITY_URL: component / "www" / "schedule-entity.js",
+                STABLE_051_EDITOR_URL: editor,
+                STABLE_051_ENTITY_URL: component / "www" / "schedule-entity.js",
                 BETA_051B1_EDITOR_URL: editor,
                 BETA_051B1_ENTITY_URL: component / "www" / "schedule-entity.js",
                 BETA_051B2_EDITOR_URL: editor,

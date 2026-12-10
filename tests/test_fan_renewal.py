@@ -216,3 +216,26 @@ async def test_renewal_skips_active_geofence_mode_without_changing_permanent_hol
     await account.select()
     assert account.posts == [{"mode": "On", "HoldStatus": "TemporaryHold"}]
     assert not account.api._pending_fan
+
+
+@pytest.mark.parametrize("conflict_first", [False, True])
+async def test_conflicting_fan_preflight_never_writes(conflict_first):
+    account = Account()
+    conflict = {**account.device, "deviceInternalID": 999}
+    rows = account.data[0]["devices"]
+    rows.insert(0 if conflict_first else len(rows), conflict)
+
+    with pytest.raises(CommandError):
+        await account.select()
+
+    assert account.posts == []
+    with pytest.raises(CommandError):
+        account.api.observed_device("T9-test")
+
+
+async def test_fan_preflight_requires_explicit_connectivity():
+    account = Account()
+    account.device.pop("isAlive")
+    with pytest.raises(CommandError):
+        await account.select()
+    assert account.posts == []

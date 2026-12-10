@@ -1,0 +1,16 @@
+# Resideo Native v0.5.2b5 — FlyCatcher hold and command sequencing
+
+Manual beta for [issue #20](https://github.com/Kosztyk/resideo_native/issues/20), based on v0.5.2b4. Retains the extended offline grace period, startup fixes, DHW compatibility and optional DHW diagnostics.
+
+## Functional changes
+
+- On recognized FlyCatcher thermostats, selecting Permanent Hold in Heat, Cool or Auto now uses the existing setpoint request with `thermostatSetpointStatus: PermanentHold` and the currently observed active setpoint(s), rather than a separate hold-only request. A fresh device-scoped discovery check must agree with the previously validated target and settings. The command keeps exact validated wire temperatures, does not change the schedule and cannot enable HVAC when Off. Off retains the standalone hold route. Already confirmed permanent holds need no additional write. Unknown setpoints, vacation holds, changed identities, authorization or preflight evidence fail safely.
+- FlyCatcher mode, temperature and preset actions now wait for actual cloud confirmation before reporting success. Temperature confirmation includes both requested limits in Auto, the mode and hold. Permanent hold confirmation includes the existing active setpoints and mode; HoldUntil is not equivalent to PermanentHold. Existing permanent holds are preserved during temperature changes.
+- The per-device sequence lock covers payload selection, write and verification. A queued action is rejected if the preceding action fails or is unconfirmed. Different devices do not share the command-sequence lock; account verification reads can be reused. No automatic replay of accepted mutations and no periodic forced hold. Verification uses only fresh live observations, never the display grace cache, and stops on authentication failure or rate limiting.
+- The immediate verification read and at most three follow-up account reads (5, 10 and 15 second delays; 75-second total verification budget) replace silent success. Existing account discovery may also read optional room/priority endpoints. Permanent Hold adds one fresh discovery preflight. Jasper keeps its existing request payloads and original refresh behavior. Fan, room-priority and schedule programming are unchanged.
+
+## Scope and testing
+
+The existing source documents the native setpoint endpoints; the original FlyCatcher APK's standalone hold logic was not available for independent reinspection. The combined permanent-hold command is a functional compatibility candidate, not an APK-verified or hardware-confirmed correction. The reported failure was reproduced with synthetic responses; delayed and ignored responses were exercised through the real integration code with simulated cloud and HA boundaries. No new diagnostic subsystem or settings were added.
+
+See [FlyCatcher hold and retest guide](docs/FLYCATCHER_HOLD.md) and [validation](VALIDATION.md). Full hosted HA, HACS, Hassfest, Playwright and physical T10 confirmation are still required. Back up the integration, replace the complete component folder, restart HA and hard-refresh the browser. Do not remove the account entry or its saved profiles. Earlier versioned editor URLs remain valid. Stable publication remains pinned to v0.5.1.

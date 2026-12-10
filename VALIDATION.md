@@ -1,3 +1,140 @@
+# Resideo Native v0.5.2 verification
+
+The stable package retains the thermostat, scheduling, availability and Recorder logic of v0.5.2b8. Changes for promotion cover version identifiers, frontend compatibility, tests, documentation and the release workflow.
+
+- The local Python 3.14 and Home Assistant 2026.10.2 suite passed 1,337 tests and 133 subtests, including the FlyCatcher reversal tests. The socket harness reported 12 IPv6 loopback warnings. Local packaging, compilation and component Ruff checks passed.
+- All 127 JavaScript tests and 94 Chromium checks passed using simulated Home Assistant responses.
+- A read-only check on a Jasper installation running b8 and Home Assistant 2026.12.1 found fresh readings and healthy runtime recovery. The [#19 reporter](https://github.com/Kosztyk/resideo_native/issues/19) separately verified grace and hot-water behavior on b7.
+- [Issue #20](https://github.com/Kosztyk/resideo_native/issues/20) still needs a physical T10 test through a schedule change. No physical T10 claim follows from the Jasper check or simulated responses.
+
+Hosted HACS and Hassfest results belong to the exact GitHub commit. Check the validation run linked from the published release. The sections below document earlier builds.
+
+---
+
+# Resideo Native v0.5.2b8 verification
+
+10 December 2026 · Manual beta based on the supplied b7 source (SHA-256 `36509c2522ad76332d79311286d75ebfd5c68fad2d64eb52e70478a4a37a8b31`).
+
+| Local check | Result |
+| --- | --- |
+| Python 3.14.10, Home Assistant 2026.10.2, pinned custom-component harness | 1,337 tests and 133 subtests passed |
+| JavaScript | 127 tests passed |
+| Chromium 153, simulated Home Assistant | 94 checks passed |
+| Ruff 0.17.2 on the installed integration | Passed |
+| Compilation, local packaging and metadata | Passed |
+
+The Python suite emitted 12 loopback warnings. The socket test harness blocked IPv6 localhost attempts while permitting IPv4 localhost. The two b7 failures are covered. An unavailable entity with grace disabled can be skipped by Home Assistant. Tests assert that no write occurs and that direct authorization fails. Frontend tests include the older b6 and b7 aliases.
+
+Additional timing checks used the actual 15-second delay in the Home Assistant harness with simulated T10 responses. After Auto and a 63–85°F range, a stable permanent request passed. A reversal on the second observation raised a service error without repeating the write. Regression tests also cover an intervening downgrade, late first match, missing family evidence, Auto limit changes during authorization, conflicting records in either order, zone connectivity, readdressed identities and grace input validation.
+
+Reproduce the automated checks with the pinned requirements, `python -m pytest -q`, `ruff check custom_components`, `python tools/check_repository.py`, `npm ci`, `npm test`, `npx playwright install chromium` and `npm run test:browser`.
+
+## Remaining verification
+
+The [#19 reporter](https://github.com/Kosztyk/resideo_native/issues/19) verified the b7 grace and hot-water behavior. No physical device was changed during this b8 build. [Issue #20](https://github.com/Kosztyk/resideo_native/issues/20) remains open pending the [T10 hardware retest](docs/FLYCATCHER_HOLD.md), including the next scheduled transition. Hosted HACS and Hassfest have not run for this manual beta. Earlier results below describe their respective builds.
+
+---
+
+# Resideo Native v0.5.2b7 — Verification
+
+Baseline: exact v0.5.2b6 source ZIP SHA-256 `048643acfdcbae01eb67894cd80161e0bdd993bc8217bc8ee3d3f332dca6ead8`. Supplied Android 6.21.2 APK SHA-256 `07ebff6f684f49df74c3ffe5dfd86ecbdfd820674b06a3eb3cb1d5a5a9d2b6b8`.
+
+- Direct DEX inspection of `y9/u.E`, `y9/u.o`, `y9/w.a,d,f,g,i,j`, `Dd/d.f`, `DeviceResponse.<init>` and the DHW response model/consumer informed the request and observation changes. Preset-only commands use the dedicated native route; the HA explicit permanent temperature preference and bounded verification are integration-specific. Ambiguous expiration, vacation, schedule, identity or connectivity is rejected, not fabricated. No claim that the original cloud failure is fixed on hardware.
+- Local offline regression: 916 Python tests and 133 subtests passed; 127 JavaScript tests passed. 13 command-sequencing scenarios and 6 grace lifecycle scenarios passed with actual component code and simulated HA boundaries. Permanent-to-temporary downgrade and wrong expiry produce errors without write replay. Updated earlier combined-request tests reflect the superseding APK-backed protocol; valid Auto fixtures now report both existing setpoints. Existing deadband and capability assertions are retained.
+- Beta 6 DHW identity handling, optional diagnostics, startup, runtime and Recorder modules unchanged. Strict connectivity and heating completeness now apply even when grace is disabled. Normal Jasper command payload and refresh logic remain unchanged.
+- Full pinned HA/Recorder/browser harness and hosted HACS/Hassfest are not validated here. Permanent hold still requires T10 hardware testing and verification after the next schedule transition; DHW requires reporter comparison. No server or GitHub changes.
+
+---
+
+# Resideo Native v0.5.2b6 — Verification
+
+Baseline: exact v0.5.2b5 full-source archive (SHA-256 `457dfcc50a373609647ae0778e805a601d58f8481b95702afc1472d4de1a6718`). No files or services changed on GitHub or Home Assistant.
+
+## Reported symptom and correction
+
+Ryan's beta 4 diagnostic for issue #19 at 09:02 UTC shows a populated response rejected on root deviceID, nonblank nonzero string, no known match; known parent internal ID and public DHW zone ID, missing DHW internal ID. The real value and remaining response were not supplied. Earlier hardware-tested v0.3.1/v0.4.1 accepted the device-scoped legacy DHW route without interpreting root metadata as a hardware assignment. The new compatibility rule treats the unmatched root value as opaque response metadata, not a discovered module identity, and only allows it for compatible timed Jasper DHW responses, with pinned live target and no current/retained identity conflict. No write routing or payload changes. Raw revisions cover the response, the same opaque value is required through readback, and saved profiles bind a digest of it. Explicit conflicts and stale commands remain blocked. If the cloud actually misroutes an unknown device ID, the identifier alone cannot independently prove identity. The real account still needs read-only comparison with the official app before a reversible write test. Optional diagnostics remain unchanged and opt-in. No new settings, extra polls, or automatic write retries. An old saved profile from a different identity observation may require recreation from a fresh read rather than being silently re-bound.
+
+## Executed local tests
+
+- Exact beta 5 fails the new reporter-shaped HTTP 200 reproduction with the same ScheduleTargetChanged exception. Expected baseline failure only; beta 6 passes the identical test with diagnostics on and off.
+- 809 pure Python tests, 133 subtests passed (39 new cases). 166 focused DHW tests passed, including full real-client mocked read/modify/readback, known foreign identities, conflicting nested metadata, revision/profile changes, token-boundary conflicts, explicit empty schedule and opt-in privacy.
+- 127 JavaScript tests passed. Ten retained FlyCatcher sequence scenarios passed; six retained grace lifecycle scenarios passed with simulated Home Assistant boundaries and real asyncio. These are not physical hardware tests.
+- Nine packaging/evidence unittest cases and standalone packaging validation passed. Python compilation, JSON/YAML, frontend syntax, versioned editor aliases, archive CRC and exact source/install entry consistency checked.
+- Three functional installed files changed; five version/asset compatibility files changed; 55 of 63 component files byte-for-byte unchanged. No change to beta 5 set_mode, set_temperature, set_hold, grace, optional diagnostic instrumentation, native command bodies, startup or Recorder logic.
+- The full pinned HA harness, browser automation, hosted HACS/Hassfest and real T6R/T10 tests remain unexecuted. No assertion about actual cloud acceptance or the identity of the DHW module is made.
+
+See the historical validation notes for the maintainer's Jasper / Lyric T6 Pro firmware 6.0.1.50 and blank sw_version evidence. Prior hardware and simulated results are not fresh beta 6 hardware validation.
+
+---
+
+# Resideo Native v0.5.2b5 — Verification
+
+Baseline: exact v0.5.2b4 source archive, SHA-256 `f410acb5b3f6b11a35b5958d26eee4d6018b9d6426bff241feadd14ba4e92b8b`.
+
+## Scope
+
+Functional candidate for issue #20. FlyCatcher Permanent Hold in Heat/Cool/Auto is sent with the current active setpoint(s) via the already implemented native temperature endpoint. A fresh discovery read, pinned identity/units/settings and authorization/generation checks protect against stale setpoint replay; original wire temperatures are preserved. Off keeps the standalone hold route. The client preserves an existing PermanentHold on temperature changes. Jasper payloads and refresh behavior are unchanged. No new setting or diagnostic subsystem. The original FlyCatcher APK's standalone hold logic was not available for independent reinspection. The alternative command is not hardware-confirmed; no claim that the actual T10 backend accepts it is made.
+
+FlyCatcher mode, temperature and preset commands wait for actual post-write observations. They share per-target sequence locks, reuse account readback observations, reject queued calls following failure, and report unconfirmed outcomes as errors. No automatic replay of accepted writes, no cached readback, no recurring enforcement or forced schedule mode changes. The verification budget is 75 seconds after acceptance, with up to four full account reads; permanent hold adds a fresh preflight. Existing cooldown and global native write lock remain. Other controls and app-side operations can still independently change a hold after confirmation.
+
+## Local validation
+
+- 770 Python tests and 133 subtests passed (48 new protocol/matching cases, retained all 722 previous pure tests). Runner bypasses the HA-dependent initializer and selects pure modules; synthetic HTTP and existing loopback fixtures, not a physical thermostat.
+- 127 JavaScript tests passed.
+- Ten isolated real coordinator/climate/client scenarios passed with simulated HA boundaries and delayed/ignored cloud observations. Includes the issue #20 sequence, preservation of permanent hold, all three ignored actions, rejection of queued dependencies, independent thermostats, replacement, stale grace display, rate limits and matching but non-fresh data.
+- Six previous coordinator grace lifecycle scenarios passed.
+- Nine packaging/evidence unittest cases and standalone packaging validation passed. Python compilation, JSON/YAML, frontend syntax and versioned editor aliases checked.
+- The intermediate packaging test detected missing beta 5 release notes; after adding them, the final suite is green.
+
+## Outstanding
+
+Four new pinned Home Assistant service regression tests are included, but the pinned HA harness is unavailable in this container; these and all other HA-dependent tests, browser tests, hosted HACS/Hassfest and real T10 tests remain unexecuted. In particular, actual PermanentHold acceptance and persistence across a scheduled transition remain unverified. DHW reporter confirmation remains pending. No changes were made to GitHub or the user's Home Assistant server.
+
+---
+
+# Resideo Native v0.5.2b4 — Opt-in DHW identity diagnostics
+
+Based on the exact beta 3 source archive (`56c164215719daa8c38b2ee1f222fb25ba8908d1534e806c6b45380e9324bbf7`). Restored the sanitized identity evidence from beta 2, using beta 3's existing validator logic. New per-account option `dhw_identity_diagnostics` defaults to false. Both native and scheduler settings expose it; ordinary account reload applies the change, discarding the old in-memory history. With diagnostics off, the DHW evidence helper is not called, no identity observations are counted or logged, and the previous regular request and availability observations remain intact.
+
+## Executed locally
+
+- 722 offline Python tests, including 44 restored/adapted/new opt-in diagnostic tests and all 83 beta 3 legacy compatibility cases, plus 133 subtests. Focused DHW run: 127 passed.
+- 127 JavaScript tests, including settings persistence and disabling the diagnostic toggle.
+- 9,744 direct comparisons against the exact beta 3 validator: both opt-in settings yield identical acceptance/rejection, exception messages, target evidence and revisions for the tested responses and sequential reads. No matching conditions changed.
+- Six isolated coordinator/client lifecycle scenarios; grace expiry, recovery and command protection preserved.
+- Local HACS packaging checks, 9 packaging/evidence unittest cases, Python compilation, JavaScript syntax, JSON/YAML parsing. No actual hosted check executed.
+
+The local runner bypasses the HA-dependent initializer and uses the existing mock HTTP response helper without loading HA fixtures. The isolated coordinator probes use minimal simulated HA boundaries. The full pinned HA harness, native options-flow/diagnostics-export tests, Playwright browser, and hosted HACS/Hassfest have not run here. Hardware confirmation of Ryan's persistent DHW read failure is pending. No changes were made to GitHub or the user's server.
+
+---
+
+# Resideo Native v0.5.2b3 — DHW functional compatibility correction
+
+## Baseline and comparison
+
+Based on v0.5.2b1 source (SHA-256 `62bdf118567a9311690f8eabe7d37b87895eb4a44f0ce59444ee0bc838a70f11`). The actual v0.3.1 and v0.4.1 tagged `protocol/schedules.py` were inspected: both use the same parent-scoped DHW endpoint and validate schedule structure without requiring assignment metadata. Ryan reported successful real DHW reads, Sunday edits, restoration and ten-minute granularity in [issue #4](https://github.com/Kosztyk/resideo_native/issues/4#issuecomment-6451958914). This does not establish which response metadata is currently rejected on his account.
+
+## Correction and evidence
+
+A synthetic populated DHW routine with `deviceIDs: []` reproduced the exact ScheduleTargetChanged error on beta 1 before the fix. For recognized DHW timed responses only, the functional patch allows absent/default assignment metadata and internal-ID aliases independently known from the parent/zone. Existing accepted assignment-list behavior remains; the new fallback does not accept a foreign non-default identifier. Heating validation is unchanged. The live parent/zone checks, target revision, exact GET/PUT address, payload construction and bounded readback are unchanged. No diagnostic-only DHW additions from beta 2, no extra requests, no new control paths.
+
+- 83 new parameterized regression cases (root/nested metadata, read/edit/readback, known aliases, malformed/foreign scope, profile application, replacement and heating isolation).
+- 149 focused tests passed, including existing schedule-scope tests. The before/after failure/pass logs are included.
+- 678 offline Python tests and 133 subtests passed; 126 JavaScript tests passed. Six isolated coordinator/client lifecycle scenarios passed using real asyncio timers and simulated HA boundaries.
+- Local HACS packaging checker and nine packaging/evidence unittest cases passed; Python compilation and JSON/YAML syntax validation passed. Archive integrity and source/install consistency checked.
+
+The local runner bypasses the HA-dependent package initializer and loads the original mock HTTP response helper without importing HA fixtures; it does not execute the full pinned Home Assistant harness. The physical T6R, Playwright browser, and hosted HACS/Hassfest checks remain outstanding. Ryan's exact response is unknown, so the patch corrects the reproduced compatibility failures, not an independently verified hardware incident. No changes were made to GitHub or the user's server.
+
+---
+
+# Resideo Native v0.5.2b1 — issue #19 follow-up validation
+
+- Baseline: published v0.5.1 commit `66f0ea097b63fa2ae0e0025809c0f4072672a6bb`. The extracted full-source archive's 205 Git blob hashes/path set match the retrieved Git tree fingerprint (`d40cf2ef`).
+- Locally executed 595 pure/offline Python tests and 133 unittest subtests, plus 126 JavaScript tests. The local pure-test runner skips the HA-dependent package initializer, uses the original mock HTTP response helper without importing its HA fixtures, and does not install the pinned HA harness. Loopback protocol tests execute real local HTTP calls; other protocol tests use simulated responses.
+- Six isolated coordinator/client lifecycle scenarios passed using real asyncio timers and a minimal HA publication/registry boundary double. Covered missing parent, no stale writes, independent devices, expiry without polling, filtered identity conflict, missing units, GET 408, terminal authentication and registry ownership changes. This is not a full HA runtime test.
+- Added permanent Home Assistant lifecycle tests for omission/expiry/recovery/diagnostic slots and omitted units, updated the previous immediate-removal expectation, and retained the existing test for absent DHW zones. These HA-dependent tests have not executed locally because the pinned Python 3.14/HA harness is unavailable. The actual Playwright browser suite and hosted HACS/Hassfest are also outstanding. No live hardware test was performed for this beta.
+- The original reporter's 31-second outage has not been conclusively attributed to a particular response. The corrected paths are synthetic reproductions; no physical success claim is made. Startup and Recorder logic from beta 2 is unchanged. The separate hot-water identity issue is not fixed.
+
 # Resideo Native v0.5.1 validation — December 8, 2026
 
 The production source is derived from the exact v0.5.1b2 full-source archive (SHA-256 `31d28113b9303b6db5f789d2efd14e2eb38b2c7390b1842af3a59d7a19363362`). It includes the v0.5.0 published baseline and subsequent documentation changes through main commit `80bcda3d7c25a66a2b9f7e79d22aede4eb9a1c1e`. The promotion changes only release/version metadata, frontend asset version identifiers and legacy beta aliases, documentation, release automation and compatibility tests. The native protocol, offline cache, command guards, Recorder recovery and startup lifecycle implementation are unchanged from beta 2.

@@ -16,13 +16,15 @@ from .account_limits import initial_limits, setup_attempt
 from .const import (
     CONF_COUNTRY,
     CONF_DEFAULT_HOLD,
-    CONF_POLL_INTERVAL,
+    CONF_DHW_IDENTITY_DIAGNOSTICS,
     CONF_OFFLINE_GRACE_PERIOD,
+    CONF_POLL_INTERVAL,
     CONF_SHOW_SCHEDULE_SIDEBAR,
     CONF_TOKEN,
+    DEFAULT_DHW_IDENTITY_DIAGNOSTICS,
     DEFAULT_HOLD,
-    DEFAULT_POLL_INTERVAL,
     DEFAULT_OFFLINE_GRACE_PERIOD,
+    DEFAULT_POLL_INTERVAL,
     DOMAIN,
     MAX_OFFLINE_GRACE_PERIOD,
     NAME,
@@ -214,6 +216,12 @@ class ResideoOptionsFlow(config_entries.OptionsFlow):
                             CONF_OFFLINE_GRACE_PERIOD, DEFAULT_OFFLINE_GRACE_PERIOD
                         ),
                     ): vol.All(vol.Coerce(int), vol.Range(min=0, max=MAX_OFFLINE_GRACE_PERIOD)),
+                    vol.Optional(
+                        CONF_DHW_IDENTITY_DIAGNOSTICS,
+                        default=self.config_entry.options.get(
+                            CONF_DHW_IDENTITY_DIAGNOSTICS, DEFAULT_DHW_IDENTITY_DIAGNOSTICS
+                        ),
+                    ): bool,
                     vol.Optional(
                         CONF_SHOW_SCHEDULE_SIDEBAR,
                         default=self.config_entry.options.get(CONF_SHOW_SCHEDULE_SIDEBAR, False),

@@ -21,8 +21,10 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import CONF_DEFAULT_HOLD, DEFAULT_HOLD, DOMAIN, SCHEDULE_EDITOR_PATH
 from .coordinator import ResideoCoordinator
-from .protocol import Thermostat
+from .protocol import CommandError, Thermostat
+from .protocol.control import active_setpoints, normalized_mode, temperature_matches
 from .protocol.device import FAN_MODE_MAP, HA_TO_NATIVE_FAN_MODE
+from .protocol.thermostat_hold import flycatcher_hold, native_hold_matches
 from .schedule_entity import ScheduleEntityMixin, register_schedule_actions
 
 MODE_MAP = {
@@ -95,7 +97,7 @@ class ResideoThermostat(ScheduleEntityMixin, CoordinatorEntity[ResideoCoordinato
                  or self.coordinator.grace_active(self.device_id))
                 if self.coordinator.offline_grace.seconds else super().available
             )
-            and device and device.online and device.unit
+            and device and device.heating_observation_reason is None
         )
 
     @property
@@ -293,69 +295,117 @@ class ResideoThermostat(ScheduleEntityMixin, CoordinatorEntity[ResideoCoordinato
             confirmed=lambda data: (
                 (current := data.get(device_id)) is not None
                 and current.online and current.fan_mode == native
+                and (not self.coordinator.offline_grace.seconds
+                     or self.coordinator.target_connected(device_id))
             ),
             read_back_key=f"{device_id}:fan_mode",
             unconfirmed_warning="Resideo fan command was accepted but the requested mode was not confirmed",
         )
 
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
-        self.coordinator.ensure_command_ready(self.device_id)
-        if not self.device:
-            raise HomeAssistantError("The thermostat is unavailable")
-        native = {
-            HVACMode.OFF: "Off",
-            HVACMode.HEAT: "Heat",
-            HVACMode.COOL: "Cool",
-            HVACMode.HEAT_COOL: "Auto",
-        }.get(hvac_mode)
-        if native not in self.device.allowed_modes:
-            raise HomeAssistantError("This operating mode is not supported by the thermostat")
-        await self.coordinator.async_command(
-            self.coordinator.client.set_mode(self.device_id, native)
-        )
+        async with self.coordinator.async_climate_sequence(self.device_id) as target:
+            if not self.device:
+                raise HomeAssistantError("The thermostat is unavailable")
+            native = {
+                HVACMode.OFF: "Off",
+                HVACMode.HEAT: "Heat",
+                HVACMode.COOL: "Cool",
+                HVACMode.HEAT_COOL: "Auto",
+            }.get(hvac_mode)
+            if native not in self.device.allowed_modes:
+                raise HomeAssistantError("This operating mode is not supported by the thermostat")
+            command = self.coordinator.client.set_mode(self.device_id, native)
+            if target is None:
+                await self.coordinator.async_command(command)
+                return
+            await self.coordinator.async_climate_command(
+                command,
+                target, lambda current: normalized_mode(current) == native,
+                "HVAC mode",
+            )
 
     async def async_set_temperature(self, **kwargs: Any) -> None:
-        self.coordinator.ensure_command_ready(self.device_id)
-        if not self.device:
-            raise HomeAssistantError("The thermostat is unavailable")
-        requested_mode = kwargs.get("hvac_mode")
-        if requested_mode is not None and requested_mode != self.hvac_mode:
-            raise HomeAssistantError(
-                "Set the thermostat's HVAC mode before changing its temperature"
-            )
-        hold = (
-            "PermanentHold"
-            if self.preset_mode == "permanent_hold"
-            else self.coordinator.config_entry.options.get(CONF_DEFAULT_HOLD, DEFAULT_HOLD)
-        )
-        if self.hvac_mode == HVACMode.HEAT_COOL:
-            heat = kwargs.get("target_temp_low", self.native_target_temperature_low)
-            cool = kwargs.get("target_temp_high", self.native_target_temperature_high)
-            if ATTR_TEMPERATURE in kwargs:
-                raise HomeAssistantError("Set the low and high temperatures in automatic mode")
-            await self.coordinator.async_command(
-                self.coordinator.client.set_temperature(
-                    self.device_id, heat=heat, cool=cool, hold=hold
+        async with self.coordinator.async_climate_sequence(self.device_id) as target:
+            device = self.device
+            if not device:
+                raise HomeAssistantError("The thermostat is unavailable")
+            requested_mode = kwargs.get("hvac_mode")
+            if requested_mode is not None and requested_mode != self.hvac_mode:
+                raise HomeAssistantError(
+                    "Set the thermostat's HVAC mode before changing its temperature"
                 )
+            hold = self.coordinator.config_entry.options.get(CONF_DEFAULT_HOLD, DEFAULT_HOLD)
+            if self.hvac_mode == HVACMode.HEAT_COOL:
+                heat = kwargs.get("target_temp_low", self.native_target_temperature_low)
+                cool = kwargs.get("target_temp_high", self.native_target_temperature_high)
+                if ATTR_TEMPERATURE in kwargs:
+                    raise HomeAssistantError("Set the low and high temperatures in automatic mode")
+                values = {"heat": heat, "cool": cool}
+            else:
+                temperature = kwargs.get(ATTR_TEMPERATURE)
+                kind = self._temperature_kind()
+                if temperature is None or kind is None:
+                    raise HomeAssistantError("Set a temperature in heating or cooling mode")
+                values = {kind: temperature}
+
+            if target is None:
+                if self.preset_mode == "permanent_hold":
+                    hold = "PermanentHold"
+                await self.coordinator.async_command(
+                    self.coordinator.client.set_temperature(self.device_id, **values, hold=hold)
+                )
+                return
+            try:
+                expected = flycatcher_hold(device, hold, temperature=True)
+            except CommandError as err:
+                raise HomeAssistantError(str(err)) from err
+            mode = normalized_mode(device)
+
+            def confirmed(current):
+                return native_hold_matches(current, expected) and temperature_matches(
+                    current, mode=mode, **values
+                )
+
+            await self.coordinator.async_climate_command(
+                self.coordinator.client.set_temperature(self.device_id, **values, hold=hold),
+                target, confirmed, "temperature and hold",
+                verify_persistence=expected.status == "PermanentHold",
             )
-            return
-        temperature = kwargs.get(ATTR_TEMPERATURE)
-        kind = self._temperature_kind()
-        if temperature is None or kind is None:
-            raise HomeAssistantError("Set a temperature in heating or cooling mode")
-        await self.coordinator.async_command(
-            self.coordinator.client.set_temperature(
-                self.device_id, **{kind: temperature}, hold=hold
-            )
-        )
 
     async def async_set_preset_mode(self, preset_mode: str) -> None:
-        self.coordinator.ensure_command_ready(self.device_id)
-        if preset_mode not in HOLD_MAP:
-            raise HomeAssistantError("Unsupported thermostat preset")
-        await self.coordinator.async_command(
-            self.coordinator.client.set_hold(self.device_id, HOLD_MAP[preset_mode])
-        )
+        async with self.coordinator.async_climate_sequence(self.device_id) as target:
+            if preset_mode not in HOLD_MAP:
+                raise HomeAssistantError("Unsupported thermostat preset")
+            device = self.device
+            if not device:
+                raise HomeAssistantError("The thermostat is unavailable")
+            status = HOLD_MAP[preset_mode]
+            if target is None:
+                await self.coordinator.async_command(
+                    self.coordinator.client.set_hold(self.device_id, status)
+                )
+                return
+            mode = normalized_mode(device)
+            heat, cool = active_setpoints(device)
+            try:
+                expected = flycatcher_hold(device, status, temperature=False)
+            except CommandError as err:
+                raise HomeAssistantError(str(err)) from err
+
+            def confirmed(current):
+                if not native_hold_matches(current, expected):
+                    return False
+                # Resume may apply the scheduled targets; a hold-only override
+                # must leave mode and active setpoints untouched.
+                return status == "NoHold" or temperature_matches(
+                    current, mode=mode, heat=heat, cool=cool,
+                )
+
+            await self.coordinator.async_climate_command(
+                self.coordinator.client.set_hold(self.device_id, status),
+                target, confirmed, "preset/hold",
+                verify_persistence=expected.status == "PermanentHold",
+            )
 
     async def async_turn_off(self) -> None:
         await self.async_set_hvac_mode(HVACMode.OFF)

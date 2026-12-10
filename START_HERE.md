@@ -1,12 +1,16 @@
-# Resideo Native 0.5.1
+# Resideo Native 0.5.2
 
-Follow the [release notes](RELEASE_NOTES_0.5.1.md). Read the model-specific hold behavior before changing the fan. Keep the existing account, profiles and Recorder history when upgrading.
+Follow the [release notes](RELEASE_NOTES_0.5.2.md). The optional [DHW identity diagnostics](docs/DHW_IDENTITY_DIAGNOSTICS.md) are disabled by default. Read the model-specific hold behavior before changing the fan. Keep the existing account, profiles and Recorder history when upgrading.
+
+## FlyCatcher hold and mode sequencing
+
+For T9/T10, see the [hold and command-confirmation guide](docs/FLYCATCHER_HOLD.md). Mode, temperature and preset actions now wait for fresh confirmation before returning success. Standalone preset changes use the APK-backed hold-only endpoint; temperature writes use native schedule-dependent hold semantics. Permanent Hold requires two matching observations. Test through a schedule change before relying on it for unattended use. Jasper normal request payloads and refresh behavior are unchanged; stricter fresh-data safety applies to all models.
 
 ## Offline grace period and startup recovery
 
-For brief offline interruptions, enable **Offline grace period** under **Settings → Devices & services → Resideo Native → Configure** (or the scheduler's integration settings). The default is 0 seconds (disabled). Try 90 seconds with a 30-second refresh interval. Retained values are marked stale; commands still require fresh connectivity. See the [configuration guide](docs/OFFLINE_GRACE.md). Initial schedule reads no longer block registration; cumulative runtime recovery waits for Core startup and retains its Recorder safety checks.
+For brief offline interruptions, enable **Offline grace period** under **Settings → Devices & services → Resideo Native → Configure** (or the scheduler's integration settings). The default is 0 seconds (disabled). Try 90 seconds with a 30-second refresh interval. Retained values are marked stale; commands still require fresh connectivity. This release extends the window to previously known parent records that are temporarily absent or incomplete, including missing temperature units, malformed connectivity and essential heating data. An independently valid DHW zone stays fresh when only heating values are incomplete. Retain your existing account and settings. See the [configuration guide](docs/OFFLINE_GRACE.md). Initial schedule reads no longer block registration; cumulative runtime recovery waits for Core startup and retains its Recorder safety checks.
 
-For a first installation, follow the [setup guide](README.md#installation). To update, back up Home Assistant and use HACS or replace the complete `/config/custom_components/resideo_native/` folder from the installation ZIP. Restart Home Assistant and hard-refresh the dashboard. Keep your existing account and entities.
+For a first installation, follow the [setup guide](README.md#installation). To update, back up Home Assistant and replace the complete `/config/custom_components/resideo_native/` folder from the installation ZIP. Restart Home Assistant and hard-refresh the dashboard. Keep your existing account and entities.
 
 ## Named schedules and automations
 
@@ -32,6 +36,8 @@ setpoints and system mode before and after a fan-only change. If the cloud
 reports a boolean `fanRunning`, a separate Fan running binary sensor appears. The v0.3.6b1 tester confirmed fan control and Permanent Hold preservation on three Jasper thermostats; fan-running telemetry was not available on those devices. The T9 reporter confirmed fan mode synchronization on v0.4.2b1; changing a FlyCatcher fan mode can change its hold, and T10 physical fan writes remain unverified. See the [fan guide](docs/FAN_CONTROL.md) for model-specific behavior and test scope.
 
 ## Schedule editor and hot water
+
+Beta 6 addresses the reported unmatched root identifier on legacy T6R DHW schedules. First read the schedule and compare with the official app; then make and verify a single reversible change. Keep the existing optional diagnostics preference. See [DHW compatibility and retest](docs/DHW_IDENTITY_DIAGNOSTICS.md).
 
 1. After installing the update, restart Home Assistant and refresh the browser.
 2. Open **Resideo schedules** and select the thermostat or hot-water card. You can also open a thermostat directly through its **Schedule editor** entity under **Settings → Devices & services → Resideo Native**.

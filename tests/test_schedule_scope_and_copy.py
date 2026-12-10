@@ -212,7 +212,8 @@ async def test_empty_dhw_exception_is_narrow(client, change):
     )
 
 
-async def test_empty_assignment_list_only_for_absent_schedule(client):
+async def test_empty_assignment_list_is_optional_for_device_scoped_dhw(client, raw):
+    heating = raw
     raw = _water()
     empty = {
         "scheduleType": "None",
@@ -225,9 +226,10 @@ async def test_empty_assignment_list_only_for_absent_schedule(client):
         DEVICE, {"Monday": []}, revision(raw, client.devices[DEVICE], hot_water=True), hot_water=True
     )
     assert result["verification_status"] == "verified"
-    client._request.side_effect = [{**raw, "DeviceIDs": []}]
+    client._request.side_effect = [{**raw, "DeviceIDs": []}, {**heating, "DeviceIDs": []}]
+    assert (await client.get_schedule(DEVICE, hot_water=True))["write_supported"]
     with pytest.raises(InvalidResponse, match="requested device"):
-        await client.get_schedule(DEVICE, hot_water=True)
+        await client.get_schedule(DEVICE)
 
 
 @pytest.mark.parametrize("zone_id", [[], {}, ["other"], {"id": "other"}, 123])

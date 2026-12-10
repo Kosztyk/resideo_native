@@ -1,4 +1,4 @@
-# Named schedule profiles and automations (v0.5.1)
+# Named schedule profiles and automations (v0.5.2)
 
 Keep several versions of a routine in Home Assistant and apply one when the weather or your plans change. Resideo still runs a single routine for the target. Saving a profile leaves that routine alone. **Applying a profile can replace the whole active routine**, including days you did not recently edit.
 
@@ -149,3 +149,5 @@ The existing timed JSON export remains useful for portable schedule data. It doe
 ## Offline grace period
 
 Since v0.5.1, the [optional grace period](OFFLINE_GRACE.md) can retain a climate or hot-water display state during a transient outage. It does not authorize applying a saved profile or editing a schedule on stale data. Wait for a fresh observation; do not automatically replay an uncertain write.
+
+In v0.5.2b1 a temporarily missing/incomplete device observation can retain the climate or DHW display, but does not permit schedule/profile edits or commands. The scheduler continues to use live target information. See [offline-grace diagnostics](OFFLINE_GRACE.md).

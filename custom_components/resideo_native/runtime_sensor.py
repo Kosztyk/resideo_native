@@ -37,7 +37,12 @@ from .protocol.runtime_report import (
     prepare_runtime_page,
 )
 from .runtime_history import RuntimeHistory
-from .runtime_recovery import ResetRecoveryBatch, ResetRecoveryJobs, WARN_AFTER, retry_delay
+from .runtime_recovery import (
+    WARN_AFTER,
+    ResetRecoveryBatch,
+    ResetRecoveryJobs,
+    retry_delay,
+)
 
 _LOGGER = logging.getLogger(__name__)
 _PERIODS = ("today", "yesterday", "week", "month", "previous_month", "year")

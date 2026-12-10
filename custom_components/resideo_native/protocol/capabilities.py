@@ -9,6 +9,7 @@ from typing import Any
 from .device import (
     COOLING_MODES,
     FAHRENHEIT_WIRE_MODELS,
+    FLYCATCHER_MODEL_NAMES,
     GENERIC_DEVICE_TYPES,
     Thermostat,
 )
@@ -18,6 +19,9 @@ from .schedule_target import ScheduleTargetChanged, internal_hash
 # Older snapshots already contain hashed identity fields. Ignore generic
 # placeholders on either side of identity comparisons, including on upgrade.
 _GENERIC_HASHES = {sha256(value.encode()).hexdigest() for value in GENERIC_DEVICE_TYPES}
+_FLYCATCHER_HASHES = {
+    sha256(value.encode()).hexdigest() for value in FLYCATCHER_MODEL_NAMES | {"flycatcher"}
+}
 _FAHRENHEIT_HASHES = {
     sha256(value.encode()).hexdigest() for value in FAHRENHEIT_WIRE_MODELS
 }
@@ -119,6 +123,10 @@ class DeviceCapabilities:
             known = {}
             record = self._records[key] = {"identity": known}
         else:
+            # Upgrade older identity snapshots before changed labels replace
+            # their hashes. This can only veto a legacy write, never grant one.
+            if any(known.get(field) in _FLYCATCHER_HASHES for field in ("type", "model")):
+                record["requires_flycatcher_controls"] = True
             # Import even a single historical group before replacing the
             # routes or discarding permissions after a model label change.
             for field in ("groups", "registered_groups"):
@@ -150,6 +158,13 @@ class DeviceCapabilities:
                 known.pop("type", None)
                 known.pop("model", None)
         known.update(observed)
+        if device.has_flycatcher_evidence:
+            record["requires_flycatcher_controls"] = True
+        if record.get("requires_flycatcher_controls") is True:
+            device.retained_control_family = "flycatcher"
+        else:
+            has_label = known.get("type") or known.get("model")
+            device.retained_control_family = "legacy" if has_label else None
         if zone := device.hot_water:
             zone_id = (zone.raw.get("deviceId") or zone.raw["deviceID"]).strip()
             digest = sha256(zone_id.encode()).hexdigest()

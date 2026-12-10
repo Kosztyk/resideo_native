@@ -33,7 +33,9 @@ class HotWaterZone:
 
     @property
     def online(self) -> bool:
-        return self.thermostat.online and self.raw.get("isAlive") is not False
+        # Legacy Jasper zones omit this field and share the parent's connection.
+        # When the zone reports its own status, require an explicit boolean.
+        return self.thermostat.online and self.raw.get("isAlive", True) is True
 
     @property
     def can_control(self) -> bool:

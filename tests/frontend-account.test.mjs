@@ -93,3 +93,22 @@ test("offline grace setting is editable, validated and preserved in sidebar-only
   await editor._saveOptions();
   assert.equal(payloads[1].offline_grace_period,120);
 });
+
+
+test("optional DHW diagnostics checkbox preserves grace and account settings", async () => {
+  const {editor, requests, payloads} = await openFirstAccount(entry=>{
+    const form=optionsForm(entry);
+    form.data_schema.push({name:"offline_grace_period",default:120},{name:"dhw_identity_diagnostics",default:true});
+    return form;
+  });
+  await editor._toggleSidebar();
+  assert.equal(payloads[0].dhw_identity_diagnostics,true);
+  assert.equal(payloads[0].offline_grace_period,120);
+  await editor._openOptions();
+  assert.match(editor._optionsHTML(),/data-option="dhw_identity_diagnostics" checked/);
+  await editor._onChange({target:{dataset:{option:"dhw_identity_diagnostics"},type:"checkbox",checked:false}});
+  await editor._saveOptions();
+  assert.equal(payloads[1].dhw_identity_diagnostics,false);
+  assert.equal(payloads[1].offline_grace_period,120);
+  assert.equal(payloads[1].poll_interval,90);
+});

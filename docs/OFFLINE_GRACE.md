@@ -1,26 +1,33 @@
-# Optional offline grace period (v0.5.1)
+# Optional offline grace period (v0.5.2)
 
 [Issue #19](https://github.com/Kosztyk/resideo_native/issues/19) describes brief Wi-Fi reconnects that can cause a thermostat to become unavailable even when the account poll succeeds. The related [issue #5](https://github.com/Kosztyk/resideo_native/issues/5) describes failed account polls affecting several entities. The feature is opt-in; it does not repair Wi-Fi or change the cloud polling interval.
 
 ## Configuration
 
-Open **Settings → Devices & services → Resideo Native → Configure**, or **Resideo schedules → Integration settings**. Set **Offline grace period (seconds; 0 = disabled)** to an integer from 0 through 300. Changes to this option reload the account. Start with 90 seconds for a 30-second polling interval, or 120 seconds for a 60-second polling interval. The deadline is measured from the first observed transient failure, not from the unobservable physical Wi-Fi disconnection. Existing entries have a default of 0; they need no migration.
+Open **Settings → Devices & services → Resideo Native → Configure**, or **Resideo schedules → Integration settings**. Set **Offline grace period (seconds; 0 = disabled)** to an integer from 0 through 300. Changes to this option reload the account. Start with 90 seconds for a 30-second polling interval, or 120 seconds for a 60-second polling interval. The deadline is measured from the first observed transient failure, not from the unobservable physical Wi-Fi disconnection. Existing entries have a default of 0; they need no migration. Disabling grace disables snapshot retention, not the new requirement for explicit online status and complete essential heating observations. Optional humidity, fan, room and demand telemetry are not required.
 
 | Observation | Result when grace is enabled |
 | --- | --- |
 | Previously online target reports offline | Retain its last valid display snapshot for the configured window |
-| Transient account connection failure/timeout or rate limit | Independently retain eligible last-known states, respecting existing cooldown |
+| Transient account connection failure/timeout (including GET HTTP 408) or rate limit | Independently retain eligible last-known states, respecting existing cooldown |
+| Previously known parent omitted from a successful poll | Retain eligible previous heating/DHW display snapshots until the original deadline |
+| Parent record filtered because its legacy thermostat/class information is absent | Retain only if explicit identity evidence is consistent |
+| Connectivity missing, null or malformed | Retain eligible previous snapshots; do not treat as online |
+| Heating changeableValues missing, malformed, missing recognized mode or active setpoint(s) | Retain eligible heating snapshot; a valid separate DHW zone remains fresh |
+| Previously valid heating temperature units omitted | Retain the previous heating display snapshot; never guess units |
 | More offline observations | No deadline extension |
 | Confirmed online account observation | Immediately use fresh values and end the grace period |
 | Deadline reached even without another poll | Mark the target unavailable |
-| Authentication rejected, malformed/terminal response, device or zone removed, conflicting identity | Immediately invalidate the relevant snapshot |
+| Authentication rejected, malformed/terminal response, explicit conflicting identity/ownership, or missing/invalid DHW zone on a published parent | Immediately invalidate the relevant snapshot |
 | Restart or integration reload | No persisted grace snapshot; wait for fresh data |
 
-Grace applies to climate and water-heater entities and their DHW state sensors. Each target has its own deadline. Independent devices remain live when only one target is offline. An absent target in a successful response (including a response that omits its required device or zone structure) is treated as removed/unknown, not as evidence it is still the same device. Room sensors, fan-running binary sensors, schedule switch/selector availability and runtime reporting continue to reflect actual raw observations. The scheduler blocks editing stale targets; a successful retained UI display does not grant cloud writes. There is no automatic command queue. Existing polling and cloud cooldown handling are retained, and this feature adds no cloud requests.
+Grace applies to climate and water-heater entities and their DHW state sensors. Each target has its own deadline. Independent devices remain live when only one target is offline. Starting with v0.5.2b1, an omitted parent in a successful poll is treated as unconfirmed rather than immediately removed: it may be a temporary omission or a real removal. A prior snapshot is retained only for the existing bounded grace window; a persistent omission expires without any additional poll. A record with contradictory location, identity, model or units is not eligible. Missing DHW zone data on a successfully published parent still invalidates that zone, and an account transfer or explicitly readdressed physical device cannot retain the old snapshot. Room sensors, fan-running binary sensors, schedule switch/selector availability and runtime reporting continue to reflect actual raw observations. The scheduler blocks editing stale targets; a successful retained UI display does not grant cloud writes. There is no automatic command queue. Existing polling and cloud cooldown handling are retained, and this feature adds no cloud requests.
 
 ## Distinguishing fresh from retained data
 
 When enabled, climate and DHW entities expose `cloud_connected` (confirmed by the latest account observation, not a real-time ping), `data_stale`, `offline_grace_active`, `offline_grace_seconds`, `offline_duration_seconds`, `last_successful_update` (UTC ISO timestamp) and `offline_reason`. The duration is calculated at state/diagnostic publication, not updated every second. If unavailable, HA may omit state attributes. The raw integration diagnostics still report actual device online status and account poll success separately.
+
+With grace enabled, `availability_target_slot` is an anonymous number for that observed heating or hot-water target, scoped to this integration instance. Slots are not persistent identifiers and can change after expiry, replacement or reload. The integration diagnostics section `availability_observations` lists current tracked targets (including temporarily absent devices), counts of transitions, and the most recent 32 transitions with UTC timestamps, anonymous slots, target kind, event and reason. Debug logging emits the same bounded transition details without names, IDs, response bodies or tokens. Reasons include `device_missing_from_poll`, `incomplete_device_data`, `temperature_units_missing`, `connectivity_unconfirmed`, `device_offline`, `account_poll_failed` and `rate_limited`. A separately reported schedule GET timeout is not a reason to mark an otherwise healthy climate target offline.
 
 During grace, a Heating or Idle reading is the last report, not a guarantee of current equipment activity. A target temperature may also be stale. Use explicit `from`/`to` state triggers or check the freshness attribute in automations. Attributes (including the timestamp) can change even when the climate state string stays the same. Never use retained readings for safety-critical control.
 
@@ -39,7 +46,7 @@ This guard intentionally requires the option to be enabled, because disabled ent
 
 ## Physical test plan (issue #19)
 
-1. Install v0.5.1 over v0.5.0 or an earlier beta, retaining the account, profiles and Recorder history. Restart HA and confirm the integration version, all existing entities and controls, and the saved grace setting (0 for entries that have never enabled it).
+1. Install v0.5.2 over v0.5.1 or an earlier beta, retaining the account, profiles and Recorder history. Restart HA and confirm the integration version, all existing entities and controls, and the saved grace setting (0 for entries that have never enabled it).
 2. Set 90 seconds with the existing 30-second poll interval. Confirm the thermostat reports `data_stale: false` and `cloud_connected: true` when online. Capture sanitized diagnostics and relevant timestamps; do not share raw tokens or device/account IDs.
 3. Observe one natural brief reconnect. Verify the last target, current temperature, mode and action remain displayed with stale metadata. If the device recovers within 90 seconds of the first observation, verify it never transitions to unavailable. A second thermostat should remain fresh. If applicable, check DHW separately.
 4. Observe a prolonged outage only if safe to do so. Verify unavailability after the configured deadline even without another successful poll, and no new deadline from repeated offline responses. Test an action in a controlled environment and verify it rejects while stale rather than queueing a command. Do not intentionally interrupt heating or safety equipment.
@@ -48,4 +55,10 @@ This guard intentionally requires the option to be enabled, because disabled ent
 
 ## Known limitations
 
-This feature cannot determine the physical equipment state during cloud or Wi-Fi loss. It does not conceal authentication errors, fabricate sensor measurements, bypass rate limits or replace Recorder recovery safeguards. Version 0.5.1 also addresses premature Recorder startup warnings; a slow Recorder can still delay verified totals. The maintainer verified normal online operation and the 30-second configured option on beta 2. A real offline/recovery event on the reporter’s hardware has not yet been confirmed. See [validation scope](../VALIDATION.md).
+During an outage, retained values show the last known state. The equipment can change while disconnected. Enter an explicit zero to disable grace. A blank field cannot be saved.
+
+## Field verification
+
+On December 9 the [issue #19 reporter](https://github.com/Kosztyk/resideo_native/issues/19) observed a successful cloud response that omitted Upstairs. With b7, polling every 30 seconds and 120 seconds of grace, Upstairs remained visible and recovered on the next poll. Downstairs and hot water stayed fresh. A deliberate disconnection also confirmed expiry.
+
+If another interruption occurs, record its timestamp, the affected entity’s availability attributes and whether other zones stayed fresh. Avoid sharing raw cloud responses or credentials. See [validation](../VALIDATION.md).

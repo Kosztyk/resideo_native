@@ -1,9 +1,9 @@
-/* Resideo Native 0.5.1. Local UI; all account access stays in HA. */
-import {discoverScheduleCards, scheduleRegistryRows, scheduleCardsFromStates, pickerStyle, renderScheduleMasthead, renderSchedulePicker} from "./schedule-picker.js?v=0.5.1";
-import {renderWeek, handleWeekClick, hotWaterWeekError, retainedKey, precisionKey, copyDayValues} from "./schedule-week.js?v=0.5.1";
+/* Resideo Native 0.5.2. Local UI; all account access stays in HA. */
+import {discoverScheduleCards, scheduleRegistryRows, scheduleCardsFromStates, pickerStyle, renderScheduleMasthead, renderSchedulePicker} from "./schedule-picker.js?v=0.5.2";
+import {renderWeek, handleWeekClick, hotWaterWeekError, retainedKey, precisionKey, copyDayValues} from "./schedule-week.js?v=0.5.2";
 
 export const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
-export const EDITOR_VERSION = "0.5.1";
+export const EDITOR_VERSION = "0.5.2";
 export const PANEL_ELEMENT = `resideo-schedule-panel-${EDITOR_VERSION.replaceAll(".", "-")}`;
 const clone = (v) => JSON.parse(JSON.stringify(v));
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -348,6 +348,7 @@ export class ResideoScheduleEditor extends ElementBase {
     this.shadowRoot.addEventListener("click", e => this._onClick(e));
     this.shadowRoot.addEventListener("change", e => this._onChange(e));
     this.shadowRoot.addEventListener("input", e => {
+      if (e.target.dataset.option && e.target.type==="number") this._readOption(e.target);
       if (e.target.dataset.field) this._updatePeriod(e.target);
       if (e.target.dataset.geo) this._geoDraft[e.target.dataset.geo]=e.target.value.trim()===""?null:Number(e.target.value);
       if (e.target.dataset.sleep) this._updateSleep(e.target);
@@ -1157,6 +1158,13 @@ export class ResideoScheduleEditor extends ElementBase {
     };
     dialog.showModal();
   }
+  _readOption(input) {
+    // An empty or malformed number must never become an explicit zero.
+    let value=input.value;
+    if(input.type==="checkbox")value=input.checked;
+    else if(input.type==="number")value=input.value.trim()===""?null:Number(input.value);
+    this._optionsValues[input.dataset.option]=value;
+  }
   async _onChange(e) {
     const t = e.target;
     if(t.hasAttribute?.("data-profile-picker") && !this._busy){this._profileName=t.value;this.render();this.shadowRoot.querySelector("[data-profile-picker]")?.focus({preventScroll:true});return;}
@@ -1164,7 +1172,7 @@ export class ResideoScheduleEditor extends ElementBase {
       this._showIds=t.checked;this.shadowRoot.querySelector(".cards")?.classList.toggle("with-ids",t.checked);return;
     }
     if(t.dataset.geo && !this._busy)this._geoDraft[t.dataset.geo]=t.value.trim()===""?null:Number(t.value);
-    if(t.dataset.option){this._optionsValues[t.dataset.option]=t.type==="checkbox"?t.checked:["poll_interval","offline_grace_period"].includes(t.dataset.option)?Number(t.value):t.value;return;}
+    if(t.dataset.option){this._readOption(t);return;}
     if (t.id === "file") {await this._importFile(t.files?.[0]); return;}
     if (t.id === "confirm-conversion") {this._conversionConfirmed=t.checked; this.render(); this.shadowRoot.getElementById("confirm-conversion")?.focus({preventScroll:true}); return;}
     if (t.dataset.copy) {t.checked ? this._targets.add(t.dataset.copy) : this._targets.delete(t.dataset.copy); this.render(); return;}
@@ -1453,6 +1461,7 @@ export class ResideoScheduleEditor extends ElementBase {
     // Older HA installations expose only the original fields. Retain the
     // grace setting in both full saves and sidebar-only writes if advertised.
     if(Object.hasOwn(fields,"offline_grace_period"))names.push("offline_grace_period");
+    if(Object.hasOwn(fields,"dhw_identity_diagnostics"))names.push("dhw_identity_diagnostics");
     if(flow.type!=="form" || !flow.flow_id || Object.keys(fields).some(k=>!names.includes(k)) || names.some(k=>!Object.hasOwn(fields,k))){
       await this._deleteFlow(hass,flow);
       throw new Error("Integration settings differ from this editor. Reload after updating the integration.");
@@ -1502,7 +1511,8 @@ export class ResideoScheduleEditor extends ElementBase {
   _optionsHTML() {
     const v=this._optionsValues,disabled=this._busy?"disabled":"";
     const grace=Object.hasOwn(v,"offline_grace_period")?`<label class="field"><span>Offline grace period (seconds; 0 = disabled)</span><input type="number" min="0" max="300" step="1" data-option="offline_grace_period" aria-label="Offline grace period" value="${esc(v.offline_grace_period)}" ${disabled}><small>Retain the last known thermostat and hot-water states briefly, marked stale. Commands require a fresh connection.</small></label>`:"";
-    return `<section class="panel"><h2>Integration settings</h2><div class="toolbar"><label class="field"><span>Refresh interval (seconds)</span><input type="number" min="30" max="600" step="1" data-option="poll_interval" aria-label="Refresh interval" value="${esc(v.poll_interval)}" ${disabled}></label>${grace}<label class="field"><span>Default hold for temperature changes</span><select data-option="default_hold" aria-label="Default hold" ${disabled}><option value="TemporaryHold" ${v.default_hold==="TemporaryHold"?"selected":""}>Until the next period</option><option value="PermanentHold" ${v.default_hold==="PermanentHold"?"selected":""}>Permanent hold</option></select></label></div><label class="confirm"><input type="checkbox" data-option="show_schedule_sidebar" ${v.show_schedule_sidebar?"checked":""} ${disabled}><span>Show Resideo schedules in the sidebar</span></label><div class="actions"><button data-action="settings-cancel" ${disabled}>Cancel settings</button><button class="primary" data-action="settings-save" ${disabled}>Save integration settings</button></div></section>`;
+    const dhwDiagnostics=Object.hasOwn(v,"dhw_identity_diagnostics")?`<label class="confirm"><input type="checkbox" data-option="dhw_identity_diagnostics" ${v.dhw_identity_diagnostics?"checked":""} ${disabled}><span>Enable hot-water schedule identity diagnostics (optional; sanitized, cleared on reload)</span></label>`:"";
+    return `<section class="panel"><h2>Integration settings</h2><div class="toolbar"><label class="field"><span>Refresh interval (seconds)</span><input type="number" min="30" max="600" step="1" data-option="poll_interval" aria-label="Refresh interval" value="${esc(v.poll_interval)}" ${disabled}></label>${grace}<label class="field"><span>Default hold for temperature changes</span><select data-option="default_hold" aria-label="Default hold" ${disabled}><option value="TemporaryHold" ${v.default_hold==="TemporaryHold"?"selected":""}>Until the next period</option><option value="PermanentHold" ${v.default_hold==="PermanentHold"?"selected":""}>Permanent hold</option></select></label></div><label class="confirm"><input type="checkbox" data-option="show_schedule_sidebar" ${v.show_schedule_sidebar?"checked":""} ${disabled}><span>Show Resideo schedules in the sidebar</span></label>${dhwDiagnostics}<div class="actions"><button data-action="settings-cancel" ${disabled}>Cancel settings</button><button class="primary" data-action="settings-save" ${disabled}>Save integration settings</button></div></section>`;
   }
   async _cancelOptions() {
     if(!this._optionsForm || this._busy)return;
@@ -1518,6 +1528,7 @@ export class ResideoScheduleEditor extends ElementBase {
     const values=clone(this._optionsValues);
     if(!Number.isInteger(values.poll_interval) || values.poll_interval<30 || values.poll_interval>600 || !["TemporaryHold","PermanentHold"].includes(values.default_hold) || typeof values.show_schedule_sidebar!=="boolean"){this._message="Choose a refresh interval from 30 to 600 seconds and valid hold/sidebar settings.";this._messageType="error";this.render();return;}
     if(Object.hasOwn(values,"offline_grace_period") && (!Number.isInteger(values.offline_grace_period) || values.offline_grace_period<0 || values.offline_grace_period>300)){this._message="Choose an offline grace period from 0 to 300 seconds.";this._messageType="error";this.render();return;}
+    if(Object.hasOwn(values,"dhw_identity_diagnostics") && typeof values.dhw_identity_diagnostics!=="boolean"){this._message="Choose a valid hot-water diagnostics setting.";this._messageType="error";this.render();return;}
     this._optionsForm=null;this._busy=true;this.render();
     try{
       const result=await context.hass.callApi("POST",`config/config_entries/options/flow/${flow.flow_id}`,values);

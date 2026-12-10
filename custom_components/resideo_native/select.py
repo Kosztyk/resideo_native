@@ -144,6 +144,7 @@ class ResideoRoomPriority(CoordinatorEntity[ResideoCoordinator], SelectEntity):
             if self.current_option == option:
                 return
             raise HomeAssistantError("This priority can only be set in the Resideo app")
+        self.coordinator.ensure_command_ready(self.device_id)
         choices = self._choices()
         if not self.available or option not in choices:
             raise HomeAssistantError("Choose a supported FlyCatcher priority option")
@@ -154,6 +155,8 @@ class ResideoRoomPriority(CoordinatorEntity[ResideoCoordinator], SelectEntity):
             if (
                 device is None
                 or not device.online
+                or (self.coordinator.offline_grace.seconds
+                    and not self.coordinator.target_connected(self.device_id))
                 or (priority := device.room_priority) is None
                 or priority.priority_type != mode
             ):

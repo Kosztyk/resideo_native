@@ -12,6 +12,14 @@ This is an independent community integration for the legacy Resideo / Honeywell 
 
 **Quick links:** [Installation](#installation) · [Runtime and charts](docs/RUNTIME.md) · [Offline grace period](docs/OFFLINE_GRACE.md) · [Room sensors and priority](#wireless-room-sensors-and-room-priority) · [Schedule profiles and automations](#schedule-profiles-and-home-assistant-automations) · [Schedule editor](#schedule-entities-and-editor) · [Validation](VALIDATION.md) · [Updating](#updating) · [Troubleshooting](#troubleshooting)
 
+## What's new in v0.5.2
+
+**Offline grace and hot water.** Set **Offline grace period** under **Settings → Devices & services → Resideo Native → Configure**. A briefly omitted thermostat can keep its last known display for the configured [grace period](docs/OFFLINE_GRACE.md). Stale values cannot authorize commands. The [#19 reporter](https://github.com/Kosztyk/resideo_native/issues/19) confirmed recovery, expiry and a reversible hot-water schedule edit. Grace defaults to zero and existing settings carry over.
+
+**T9/T10 Permanent Hold.** Home Assistant waits for two matching cloud observations at least 15 seconds apart. An unconfirmed request raises an error without another write. [Issue #20](https://github.com/Kosztyk/resideo_native/issues/20) remains open. Verify persistence through the next schedule change on your thermostat using the [T10 test sequence](docs/FLYCATCHER_HOLD.md).
+
+See the [release notes](RELEASE_NOTES_0.5.2.md), [upgrade instructions](#updating) and [validation results](VALIDATION.md).
+
 ## What's new in v0.5.1
 
 **Optional offline grace period — [issue #19](https://github.com/Kosztyk/resideo_native/issues/19) and related [issue #5](https://github.com/Kosztyk/resideo_native/issues/5).** Configure **Offline grace period** in the integration options or scheduler settings (0–300 seconds, default 0). A transient account-poll failure or an explicitly offline thermostat can retain its last valid climate or domestic-hot-water display state for a bounded period. Each target has its own deadline; repeated failures do not extend it. Stale data is identified explicitly, commands still require confirmed connectivity, and authentication failures and removed/replaced devices are not hidden. No extra cloud polling is introduced. Start with 90 seconds when polling every 30 seconds. See [configuration, automation guards and testing](docs/OFFLINE_GRACE.md).
@@ -159,7 +167,7 @@ requests these reads occur roughly 5, 15 and 30 seconds after the immediate
 read. The loop stops as soon as a successful fresh response confirms a known
 mode on an online zone. It repeats GETs only; the command is sent once.
 
-Heating commands retain their single immediate refresh. The configured account
+Jasper heating commands retain their single immediate refresh. FlyCatcher mode, temperature and preset actions use [separate confirmation checks](docs/FLYCATCHER_HOLD.md). The configured account
 poll interval and the once-per-minute schedule-mode reads remain unchanged.
 An accepted newer command replaces verification for that hot-water zone only;
 another zone's commands do not cancel it. A normal poll can also provide the
@@ -529,7 +537,7 @@ Each discovered thermostat appears as a Home Assistant `climate` entity. Its nam
 | Temporary hold | Requests a temporary manual temperature override |
 | Permanent hold | Requests a manual override that remains until cleared |
 
-Manual temperature changes use **Temporary hold** by default. An active permanent hold remains permanent. Choose a different default under **Integration settings** on the schedule editor page.
+The default temperature-change preference is **Temporary hold**. Jasper retains the existing command behavior. FlyCatcher uses the native schedule-dependent hold type: timed holds use an actual expiration and retain an existing timed/permanent override, geofencing uses TemporaryHold, and paused schedules or an explicit `None` schedule type use PermanentHold. If required schedule information is missing, the integration rejects the request. Selecting an explicit permanent temperature-change preference still requests PermanentHold. See the [FlyCatcher hold guide](docs/FLYCATCHER_HOLD.md).
 
 In automatic heat/cool mode, set the low and high targets together. The integration validates device limits and deadband before sending them. When changing both HVAC mode and temperature, set the mode first, then set the temperature in a separate action.
 
@@ -583,6 +591,8 @@ Keep the existing account and entities. After restarting, hard-refresh the dashb
 | Thermostat displays a retained reading or a command is refused | Check `cloud_connected` and `data_stale` (when grace is enabled). Wait for a fresh observation; do not assume cached activity is current. |
 | Runtime totals are temporarily unavailable during startup | Wait for Core startup and Recorder commit recovery. Check `recorder_recovery_timing` and `pending_recorder_recovery`; do not clear historical statistics. |
 | Requests are rate limited | Wait for the server's retry period. Reloading an existing account preserves API and authentication deadlines. |
+| T9/T10 Permanent Hold is unconfirmed | Check the actual preset and both targets in the app before retrying. Confirmation needs two fresh readings at least 15 seconds apart. See the [T10 verification guide](docs/FLYCATCHER_HOLD.md). |
+| Hot-water schedule identity is rejected | Enable [optional identity diagnostics](docs/DHW_IDENTITY_DIAGNOSTICS.md), repeat the read and disable diagnostics after collecting the result. |
 | A command times out | Check the thermostat or official app before repeating it; a timed-out write may already have reached the device. |
 
 For an issue report, include the integration version, Home Assistant version, thermostat model, country code, and the error text. Use **Download diagnostics** from the integration's menu when available. The diagnostic report deliberately omits account details, tokens, device/location names, addresses, MAC addresses, and device IDs.

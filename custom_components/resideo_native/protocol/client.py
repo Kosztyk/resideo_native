@@ -23,9 +23,12 @@ import aiohttp
 
 from .auth import TIMEOUT, USER_AGENT, ResideoAuth, retry_seconds
 from .capabilities import DeviceCapabilities
-from .control import ControlTarget, ControlWrite
+from .control import (
+    ControlTarget,
+    ControlWrite,
+)
 from .cooldown import Cooldown
-from .device import Thermostat, number, parse_locations
+from .device import DiscoveryEvidence, Thermostat, number, parse_locations
 from .errors import (
     AuthenticationError,
     CannotConnect,
@@ -46,9 +49,10 @@ from .rooms import (
     room_group_hints,
 )
 from .schedule_modes import ScheduleModesMixin
-from .schedule_target import ScheduleWrite
+from .schedule_target import ScheduleTargetChanged, ScheduleWrite
 from .schedules import ScheduleClientMixin
 from .telemetry import RequestTelemetry, request_category
+from .thermostat_hold import auto_setpoint_mode, flycatcher_hold, native_hold_matches
 from .validation_error import schedule_validation_detail
 
 _LOGGER = logging.getLogger(__name__)
@@ -76,6 +80,8 @@ class NativeClient(ScheduleClientMixin, ScheduleModesMixin, ScheduleProfilesMixi
         self._command_observations: dict[str, tuple[int, Thermostat | None]] = {}
         self.location_generation = 0
         self._staged_devices: dict[str, Thermostat] | None = None
+        self.discovery_evidence = DiscoveryEvidence()
+        self._retained_poll_devices: set[str] = set()
         self._initialized = False
         self._session_lock = asyncio.Lock()
         self._command_lock = asyncio.Lock()
@@ -106,6 +112,18 @@ class NativeClient(ScheduleClientMixin, ScheduleModesMixin, ScheduleProfilesMixi
         self._poll_sequence += 1
         return self._poll_sequence
 
+    async def _read_command_locations(self, sequence: int) -> dict[str, Thermostat]:
+        """Reject ambiguous identities even when a command reads only one target."""
+        evidence = DiscoveryEvidence()
+        devices = parse_locations(
+            await self._request("GET", "api/v4/locations"), evidence=evidence,
+        )
+        # parse_locations removes conflicting rows. Record the rejection too,
+        # so an older published device cannot authorize another command.
+        for key in evidence.conflicts:
+            self.note_location_read(sequence, {}, rejected=key)
+        return devices
+
     def note_location_read(
         self, sequence: int, devices: dict[str, Thermostat], *, rejected: str | None = None
     ) -> None:
@@ -131,6 +149,12 @@ class NativeClient(ScheduleClientMixin, ScheduleModesMixin, ScheduleProfilesMixi
                 continue
             self.capabilities.apply_modes(device)
             self._command_observations[key] = (sequence, device)
+        if rejected is not None and rejected not in devices and (
+            rejected in self.devices or rejected in (self._staged_devices or {})
+        ):
+            previous = self._command_observations.get(rejected)
+            if previous is None or previous[0] <= sequence:
+                self._command_observations[rejected] = (sequence, None)
         self.persist_capabilities()
 
     def _superseded_device(self, device: Thermostat) -> bool:
@@ -141,16 +165,17 @@ class NativeClient(ScheduleClientMixin, ScheduleModesMixin, ScheduleProfilesMixi
             or recent[1].location_id != device.location_id or recent[1].raw != device.raw
         ))
 
-    def grace_observation_devices(self, devices: dict[str, Thermostat]) -> dict[str, Thermostat]:
-        """Exclude snapshots retained after a conflicting newer command read.
-
-        They are not fresh observations of the published thermostat/zone and
-        must not establish or renew an offline display grace window.
-        """
-        return {
-            key: device for key, device in devices.items()
-            if not self._superseded_device(device)
+    def grace_blocked_devices(self, devices: dict[str, Thermostat]) -> set[str]:
+        """Explicit conflicts are not missing devices eligible for grace."""
+        return self.discovery_evidence.conflicts | self._retained_poll_devices | {
+            key for key in self._command_observations
+            if key not in devices or self._superseded_device(devices[key])
         }
+
+    def grace_observation_devices(self, devices: dict[str, Thermostat]) -> dict[str, Thermostat]:
+        """Exclude snapshots retained after a conflicting newer command read."""
+        blocked = self.grace_blocked_devices(devices)
+        return {key: device for key, device in devices.items() if key not in blocked}
 
     def observed_device(self, device_id: str) -> Thermostat:
         """Validate commands against discovery even while room reads are pending."""
@@ -176,7 +201,10 @@ class NativeClient(ScheduleClientMixin, ScheduleModesMixin, ScheduleProfilesMixi
         await self.initialize()
         generation = self.begin_location_read()
         pending = self._pending_fan.copy()
-        devices = parse_locations(await self._request("GET", "api/v4/locations"))
+        evidence = DiscoveryEvidence()
+        devices = parse_locations(
+            await self._request("GET", "api/v4/locations"), evidence=evidence
+        )
         self.check_active()
         if generation < self.location_generation:
             return self._superseded_poll()
@@ -219,14 +247,18 @@ class NativeClient(ScheduleClientMixin, ScheduleModesMixin, ScheduleProfilesMixi
                     return self._superseded_poll()
         # A newer command read has no complete room data. Preserve the last
         # published entities until the next full poll, without granting writes.
+        retained = set()
         for key in self._command_observations:
             if key in devices and not self._superseded_device(devices[key]):
                 continue
             if key in self.devices:
+                retained.add(key)
                 devices[key] = self.devices[key]
             else:
                 devices.pop(key, None)
         self.devices = devices
+        self.discovery_evidence = evidence
+        self._retained_poll_devices = retained
         self._staged_devices = None
         self.persist_capabilities()
         return devices
@@ -357,6 +389,11 @@ class NativeClient(ScheduleClientMixin, ScheduleModesMixin, ScheduleProfilesMixi
                 payload = dict(body)
             elif isinstance(body, ControlWrite):
                 self._check_control(body.target)
+                if body.generation is not None and (
+                    body.generation != self.location_generation
+                    or body.token is not getattr(self.auth, "token", None)
+                ):
+                    raise CommandError("Thermostat information changed. Refresh before retrying")
                 payload = dict(body)
             elif isinstance(body, FanWrite):
                 self._check_fan_target(body.target)
@@ -393,6 +430,10 @@ class NativeClient(ScheduleClientMixin, ScheduleModesMixin, ScheduleProfilesMixi
                             raise
                         if isinstance(body, ProfileWrite):
                             raise RecheckProfile(unauthorized=True)
+                        if isinstance(body, ControlWrite) and body.generation is not None:
+                            # The hold plan is bound to a specific authorized
+                            # read. Do not replay it after token renewal.
+                            raise CommandError("Authorization renewed. Refresh before retrying the hold")
                         if isinstance(body, FanWrite):
                             # A fan payload includes hold information. Re-read it
                             # before deciding whether any command is still needed.
@@ -407,6 +448,11 @@ class NativeClient(ScheduleClientMixin, ScheduleModesMixin, ScheduleProfilesMixi
                         raise InteractionRequired(
                             "Resideo denied access; check sign-in and pending terms in the app"
                         )
+                    if response.status == 408 and method == "GET":
+                        # An HTTP request timeout is transient for a read only.
+                        # Do not replay a possibly delivered write.
+                        self.telemetry.event("http_read_timeout")
+                        raise CannotConnect("Resideo API request timed out (HTTP 408)")
                     if response.status >= 500:
                         raise CannotConnect("Resideo API is temporarily unavailable")
                     try:
@@ -653,7 +699,7 @@ class NativeClient(ScheduleClientMixin, ScheduleModesMixin, ScheduleProfilesMixi
             generation = self.location_generation
             sequence = self.begin_location_read()
             token = getattr(self.auth, "token", None)
-            devices = parse_locations(await self._request("GET", "api/v4/locations"))
+            devices = await self._read_command_locations(sequence)
             self._check_fan_target(target)
             try:
                 current = target.check(
@@ -710,63 +756,108 @@ class NativeClient(ScheduleClientMixin, ScheduleModesMixin, ScheduleProfilesMixi
         target = ControlTarget(self._device(device_id), "temperature")
         async with self._command_lock:
             device = self._device(device_id)
-            if hold not in ("TemporaryHold", "PermanentHold"):
-                raise CommandError("Unsupported temperature hold type")
-            if heat is None and cool is None:
-                raise CommandError("A temperature is required")
-            if heat is not None:
-                heat = device.validate_temperature(heat, "heat")
-                if not any(mode in device.allowed_modes for mode in ("Heat", "Auto", "AutoHeat")):
-                    raise CommandError("The thermostat does not support heating")
-            if cool is not None:
-                cool = device.validate_temperature(cool, "cool")
-                if not any(mode in device.allowed_modes for mode in ("Cool", "Auto", "AutoCool")):
-                    raise CommandError("The thermostat does not support cooling")
-            if device.in_auto_mode and (heat is None or cool is None):
-                raise CommandError("Both temperature limits are required in automatic mode")
-            if heat is not None and cool is not None:
-                if not device.supports_temperature_range:
-                    raise CommandError(
-                        "A temperature range requires automatic heating/cooling mode"
-                    )
-                gap = number(device.thermostat.get("deadband"))
-                if gap is None or gap < 0:
-                    raise CommandError("Resideo did not report a valid heating/cooling deadband")
-                if heat >= cool or cool - heat < gap:
-                    raise CommandError(
-                        "Heating and cooling limits violate the thermostat's deadband"
-                    )
-                body = {
-                    "autoChangeoverActive": True,
-                    "heatSetPoint": device.temperature_to_wire(heat),
-                    "coolSetPoint": device.temperature_to_wire(cool),
-                    "mode": "Auto",
-                    "thermostatSetpointStatus": hold,
-                    "unit": device.unit,
-                }
-                await self._write_control(target, "POST", self._path(device, "thermostat/changeableValues"), body)
-                return
+            method, path, body = self._temperature_command(device, heat, cool, hold)
+            await self._write_control(target, method, path, body)
+
+    def _temperature_command(self, device, heat, cool, hold):
+        """Build the validated temperature request; FlyCatcher uses native holds."""
+        if hold not in ("TemporaryHold", "PermanentHold"):
+            raise CommandError("Unsupported temperature hold type")
+        flycatcher = device.fan_family == "flycatcher"
+        plan = flycatcher_hold(device, hold, temperature=True) if flycatcher else None
+        hold_fields = plan.fields(temperature=True) if plan is not None else {"thermostatSetpointStatus": hold}
+        if heat is None and cool is None:
+            raise CommandError("A temperature is required")
+        if heat is not None:
+            heat = device.validate_temperature(heat, "heat")
+            if not any(mode in device.allowed_modes for mode in ("Heat", "Auto", "AutoHeat")):
+                raise CommandError("The thermostat does not support heating")
+        if cool is not None:
+            cool = device.validate_temperature(cool, "cool")
+            if not any(mode in device.allowed_modes for mode in ("Cool", "Auto", "AutoCool")):
+                raise CommandError("The thermostat does not support cooling")
+        if device.in_auto_mode and (heat is None or cool is None):
+            raise CommandError("Both temperature limits are required in automatic mode")
+        if heat is not None and cool is not None:
+            if not device.supports_temperature_range:
+                raise CommandError(
+                    "A temperature range requires automatic heating/cooling mode"
+                )
+            gap = number(device.thermostat.get("deadband"))
+            if gap is None or gap < 0:
+                raise CommandError("Resideo did not report a valid heating/cooling deadband")
+            if heat >= cool or cool - heat < gap:
+                raise CommandError(
+                    "Heating and cooling limits violate the thermostat's deadband"
+                )
             body = {
-                "thermostatSetpoint": device.temperature_to_wire(
-                    heat if heat is not None else cool
-                ),
-                "thermostatSetpointStatus": hold,
+                "autoChangeoverActive": True,
+                "heatSetPoint": device.temperature_to_wire(heat),
+                "coolSetPoint": device.temperature_to_wire(cool),
+                "mode": auto_setpoint_mode(device) if flycatcher else "Auto",
+                **hold_fields,
                 "unit": device.unit,
             }
-            suffix = "thermostat/HeatSetpoint" if heat is not None else "thermostat/Coolsetpoint"
-            await self._write_control(target, "PUT", self._path(device, suffix, "v2/"), body)
+            return "POST", self._path(device, "thermostat/changeableValues"), body
+        body = {
+            "thermostatSetpoint": device.temperature_to_wire(
+                heat if heat is not None else cool
+            ),
+            **hold_fields,
+            "unit": device.unit,
+        }
+        suffix = "thermostat/HeatSetpoint" if heat is not None else "thermostat/Coolsetpoint"
+        return "PUT", self._path(device, suffix, "v2/"), body
 
     async def set_hold(self, device_id: str, status: str) -> None:
-        target = ControlTarget(self._device(device_id), "hold")
+        device = self._device(device_id)
+        flycatcher = device.fan_family == "flycatcher"
+        target = ControlTarget(device, "flycatcher_hold" if flycatcher else "hold")
         async with self._command_lock:
             if status not in ("NoHold", "PermanentHold", "TemporaryHold"):
                 raise CommandError("Unsupported hold status")
             device = self._device(device_id)
+            if flycatcher:
+                await self._set_flycatcher_hold(target, status)
+                return
             body = {"Status": status}
             next_period = device.values.get("nextPeriodTime")
             if status == "TemporaryHold" and isinstance(next_period, str) and next_period:
                 body["HoldUntil"] = next_period
             await self._write_control(target, "PUT", self._path(device, "hold"), body)
+
+    async def _set_flycatcher_hold(self, target: ControlTarget, status: str) -> None:
+        """Use the APK's dedicated hold-only route, with beta 5's fresh guard."""
+        self._check_control(target)
+        self.check_write_ready(target.device_id, False)
+        generation = self.location_generation
+        sequence = self.begin_location_read()
+        devices = await self._read_command_locations(sequence)
+        self.check_active()
+        if generation != self.location_generation:
+            raise CommandError("Thermostat information changed. Refresh before retrying")
+        current = devices.get(target.device_id)
+        try:
+            if (
+                current is None or current.heating_observation_reason is not None
+                or current.fan_family != "flycatcher"
+            ):
+                raise CommandError("Cannot confirm the thermostat for hold change")
+            target.target.check_device(current, capabilities=self.capabilities)
+        except (CommandError, ScheduleTargetChanged):
+            self.note_location_read(sequence, {}, rejected=target.device_id)
+            raise CommandError("Thermostat information changed. Refresh before retrying") from None
+        self.note_location_read(sequence, {target.device_id: current})
+        self._check_control(target)
+        plan = flycatcher_hold(current, status, temperature=False)
+        if native_hold_matches(current, plan):
+            return
+        # Never resend setpoints, turn on HVAC or modify the schedule for a
+        # preset. Recheck the authorization/discovery generation at dispatch.
+        await self._request("PUT", self._path(current, "hold"), ControlWrite(
+            plan.fields(temperature=False), target, generation=generation,
+            token=getattr(self.auth, "token", None),
+        ))
 
     def _hot_water_device(self, device_id: str) -> Thermostat:
         device = self._device(device_id)

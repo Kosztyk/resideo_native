@@ -2,6 +2,7 @@
 
 import asyncio
 import time
+from contextlib import nullcontext
 
 import pytest
 from homeassistant.exceptions import HomeAssistantError
@@ -164,12 +165,98 @@ async def test_reload_drops_cached_states_and_cancelled_timer(hass, client, load
     assert entry.runtime_data is not c
 
 
-async def test_complete_poll_removal_and_new_zone_are_not_masked(hass, client, load_grace):
+async def test_missing_parent_enters_grace_but_missing_zone_is_not_masked(hass, client, load_grace):
     entry = await load_grace(90)
     client.devices.pop("T6-test")
     client.devices["T6R-parent"].raw.pop("dhwZone")
     await poll(hass, entry)
-    assert heat(hass).state == "unavailable"
+    assert heat(hass).state == "heat"
+    assert heat(hass).attributes["offline_reason"] == "device_missing_from_poll"
+    assert not entry.runtime_data.target_connected("T6-test")
     assert heat(hass, "T6R-parent").state == "heat"
     assert water(hass).state == "unavailable"
     assert dhw_sensor(hass).state == "unavailable"
+
+
+async def test_omitted_thermostat_expiry_recovery_and_diagnostic_slot(hass, client, load_grace):
+    """Use the HA entity lifecycle, not only the pure snapshot implementation."""
+    from custom_components.resideo_native.diagnostics import async_get_config_entry_diagnostics
+
+    entry = await load_grace(1)
+    coordinator = entry.runtime_data
+    old = client.devices.pop("T6-test")
+    slot = heat(hass).attributes["availability_target_slot"]
+    await poll(hass, entry)
+    state = heat(hass)
+    assert state.state == "heat"
+    assert state.attributes["data_stale"] is True
+    assert state.attributes["offline_reason"] == "device_missing_from_poll"
+    assert state.attributes["availability_target_slot"] == slot
+    assert "T6-test" not in coordinator.data
+    assert not coordinator.target_connected("T6-test")
+    assert heat(hass, "T6R-parent").attributes["cloud_connected"] is True
+    assert water(hass).attributes["cloud_connected"] is True
+    diag = await async_get_config_entry_diagnostics(hass, entry)
+    assert any(row["availability_target_slot"] == slot and row["data_stale"]
+               for row in diag["availability_observations"]["targets"])
+    with pytest.raises(HomeAssistantError):
+        await hass.services.async_call("climate", "set_temperature", {
+            "entity_id": state.entity_id, "temperature": 23,
+        }, blocking=True)
+    client.set_temperature.assert_not_awaited()
+    deadline = coordinator.offline_grace.next_deadline()
+    await poll(hass, entry)
+    assert coordinator.offline_grace.next_deadline() == deadline
+    calls = client.update.await_count
+    await asyncio.sleep(1.15)
+    await hass.async_block_till_done()
+    assert heat(hass).state == "unavailable"
+    assert client.update.await_count == calls
+    client.devices["T6-test"] = old
+    await poll(hass, entry)
+    assert heat(hass).state == "heat"
+    assert heat(hass).attributes["cloud_connected"] is True
+
+
+async def test_missing_temperature_units_use_previous_display_only(hass, client, load_grace):
+    entry = await load_grace(90)
+    c = entry.runtime_data
+    original = heat(hass).attributes["temperature"]
+    device = client.devices["T6-test"]
+    units = device.thermostat.pop("units")
+    await poll(hass, entry)
+    assert heat(hass).attributes["temperature"] == original
+    assert heat(hass).attributes["offline_reason"] == "temperature_units_missing"
+    assert not c.target_connected("T6-test")
+    assert c.data["T6-test"].unit is None
+    device.thermostat["units"] = units
+    await poll(hass, entry)
+    assert heat(hass).attributes["data_stale"] is False
+
+
+@pytest.mark.parametrize("seconds", [0, 90])
+async def test_incomplete_heating_observation_does_not_invalidate_dhw(hass, client, load_grace, seconds):
+    entry = await load_grace(seconds)
+    parent = client.devices["T6R-parent"]
+    original = parent.thermostat.pop("changeableValues")
+    await poll(hass, entry)
+    state = heat(hass, "T6R-parent")
+    assert state.state == ("heat" if seconds else "unavailable")
+    if seconds:
+        assert state.attributes["data_stale"] is True
+        assert state.attributes["offline_reason"] == "incomplete_device_data"
+        assert state.attributes["temperature"] == 22
+        assert water(hass).attributes["data_stale"] is False
+    assert water(hass).state == "auto"
+    with pytest.raises(HomeAssistantError, match="connectivity is not confirmed"):
+        entry.runtime_data.ensure_command_ready("T6R-parent")
+    # HA skips unavailable entities. With a retained display the action
+    # reaches the integration, which must explicitly reject the stale target.
+    with pytest.raises(HomeAssistantError) if seconds else nullcontext():
+        await hass.services.async_call("climate", "set_hvac_mode", {
+            "entity_id": state.entity_id, "hvac_mode": "off",
+        }, blocking=True)
+    client.set_mode.assert_not_awaited()
+    parent.thermostat["changeableValues"] = original
+    await poll(hass, entry)
+    assert heat(hass, "T6R-parent").state == "heat"

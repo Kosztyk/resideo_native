@@ -6,6 +6,7 @@ import asyncio
 import logging
 from collections import defaultdict
 from collections.abc import Callable, Coroutine
+from contextlib import asynccontextmanager
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -35,6 +36,7 @@ from .protocol import (
 )
 from .protocol.capabilities import DeviceCapabilities
 from .protocol.offline_grace import OfflineGrace
+from .protocol.schedule_target import ScheduleTarget, ScheduleTargetChanged
 
 if TYPE_CHECKING:
     from .runtime_sensor import RuntimeMonitor
@@ -45,6 +47,8 @@ _LOGGER = logging.getLogger(__name__)
 # Wait 5, then 10, then 15 seconds between follow-up reads (roughly 5/15/30
 # seconds after the immediate read). Only GETs are repeated, never commands.
 READ_BACK_DELAYS = (5, 10, 15)
+CLIMATE_CONFIRMATION_TIMEOUT = 75
+PERMANENT_HOLD_CHECK_DELAY = 15
 CommandConfirmation = Callable[[dict[str, Thermostat]], bool]
 
 
@@ -74,6 +78,9 @@ class ResideoCoordinator(DataUpdateCoordinator[dict[str, Thermostat]]):
         self.profiles = None
         self.setup_durations_ms: dict[str, float] = {}
         self.schedule_locks = defaultdict(asyncio.Lock)
+        self.climate_command_locks = defaultdict(asyncio.Lock)
+        self._climate_readback_lock = asyncio.Lock()
+        self._climate_failure_generation = defaultdict(int)
         self.schedule_modes: dict[str, str] = {}
         # Initial schedule reads are entry-owned background work, not platform setup.
         self.initial_mode_reads: dict[str, asyncio.Task[None]] = {}
@@ -95,6 +102,7 @@ class ResideoCoordinator(DataUpdateCoordinator[dict[str, Thermostat]]):
         self._read_back_closed = False
         self._refresh_generation = 0
         self._successful_refresh_generation = 0
+        self._successful_refresh_started = 0.0
         interval = int(entry.options.get(CONF_POLL_INTERVAL, DEFAULT_POLL_INTERVAL))
         super().__init__(
             hass,
@@ -154,17 +162,35 @@ class ResideoCoordinator(DataUpdateCoordinator[dict[str, Thermostat]]):
         if self.active:
             # The deadline is independent of poll duration and rate limits.
             # A late callback still expires the cache by elapsed time.
+            self.offline_grace.expire()
             self.async_update_listeners()
             self._schedule_grace_expiry()
 
     @callback
     def _observe_grace(self, data: dict[str, Thermostat]) -> None:
         if self.offline_grace.seconds:
-            observed = (
-                self.client.grace_observation_devices(data)
-                if isinstance(self.client, NativeClient) else data
-            )
-            self.offline_grace.observe(observed)
+            blocked = set(self.shared_thermostats_skipped)
+            evidence = None
+            observed = data
+            if isinstance(self.client, NativeClient):
+                blocked.update(self.client.grace_blocked_devices(data))
+                evidence = self.client.discovery_evidence
+                observed = self.client.grace_observation_devices(data)
+            # Missing is not equivalent to losing ownership. Registry moves
+            # must invalidate the old account's cache even during an omission.
+            registry = er.async_get(self.hass)
+            entry_id = self.config_entry.entry_id
+            for key in self.offline_grace.device_ids():
+                entity_id = registry.async_get_entity_id("climate", DOMAIN, key)
+                entity = registry.async_get(entity_id) if entity_id else None
+                owner = entity.config_entry_id if entity else None
+                if (
+                    (owner and owner != entry_id
+                     and self.hass.config_entries.async_get_entry(owner) is not None)
+                    or self._owners.get(key, entry_id) != entry_id
+                ):
+                    blocked.add(key)
+            self.offline_grace.observe(observed, evidence=evidence, blocked=blocked)
             self._schedule_grace_expiry()
 
     @callback
@@ -189,9 +215,12 @@ class ResideoCoordinator(DataUpdateCoordinator[dict[str, Thermostat]]):
     @callback
     def display_device(self, device_id: str, hot_water: bool = False) -> Thermostat | None:
         """Use a snapshot only for climate/DHW entity presentation."""
-        if self.offline_grace.seconds and self.active:
-            if cached := self.offline_grace.cached(device_id, hot_water):
-                return cached
+        if (
+            self.offline_grace.seconds
+            and self.active
+            and (cached := self.offline_grace.cached(device_id, hot_water)) is not None
+        ):
+            return cached
         return (self.data or {}).get(device_id)
 
     @callback
@@ -215,7 +244,7 @@ class ResideoCoordinator(DataUpdateCoordinator[dict[str, Thermostat]]):
         if hot_water:
             zone = device.hot_water
             return bool(zone and zone.online)
-        return bool(device.unit)
+        return device.heating_observation_reason is None
 
     @callback
     def grace_attributes(self, device_id: str, hot_water: bool = False) -> dict:
@@ -228,10 +257,20 @@ class ResideoCoordinator(DataUpdateCoordinator[dict[str, Thermostat]]):
     @callback
     def _check_write_ready(self, device_id: str, hot_water: bool = False) -> None:
         """Cached display availability never authorizes a cloud write."""
-        if self.offline_grace.seconds and not self.target_connected(device_id, hot_water):
-            raise CommandError(
-                "Resideo connectivity is not confirmed; wait for a fresh online update"
-            )
+        message = "Resideo connectivity is not confirmed; wait for a fresh online update"
+        if not self.target_connected(device_id, hot_water):
+            raise CommandError(message)
+        if isinstance(self.client, NativeClient):
+            # During optional room reads a newer discovery snapshot may already
+            # be staged while the entity still shows the previous full poll.
+            # Recheck at dispatch, including when display grace is disabled.
+            current = self.client.observed_device(device_id)
+            if hot_water:
+                zone = current.hot_water
+                if not zone or not zone.online:
+                    raise CommandError(message)
+            elif current.heating_observation_reason is not None:
+                raise CommandError(message)
 
     @callback
     def ensure_command_ready(self, device_id: str, hot_water: bool = False) -> None:
@@ -355,6 +394,7 @@ class ResideoCoordinator(DataUpdateCoordinator[dict[str, Thermostat]]):
     async def _async_update_data(self) -> dict[str, Thermostat]:
         self._refresh_generation += 1
         generation = self._refresh_generation
+        started = self.hass.loop.time()
         try:
             data = await self.client.update()
         except AuthenticationError as err:
@@ -377,9 +417,182 @@ class ResideoCoordinator(DataUpdateCoordinator[dict[str, Thermostat]]):
         if not isinstance(self.client, NativeClient) or not self.client.location_generation:
             self._apply_capabilities(data)
         self._successful_refresh_generation = generation
+        self._successful_refresh_started = started
         owned = self._owned_devices(data)
         self._observe_grace(owned)
         return owned
+
+    def _live_climate_device(self, target: ScheduleTarget) -> Thermostat | None:
+        """Use raw, current account data even when display grace is disabled."""
+        device_id = target.parent
+        if not self.target_connected(device_id):
+            return None
+        current = (self.data or {}).get(device_id)
+        if current is None:
+            return None
+        try:
+            target.check_device(current, capabilities=self._capabilities)
+            if current.fan_family != "flycatcher":
+                raise CommandError("Thermostat family changed")
+            if isinstance(self.client, NativeClient):
+                if device_id not in self.client.grace_observation_devices(self.data):
+                    return None
+                observed = self.client.observed_device(device_id)
+                target.check_device(observed, capabilities=self._capabilities)
+                if observed.fan_family != "flycatcher" or observed.raw != current.raw:
+                    return None
+        except (CommandError, ScheduleTargetChanged) as err:
+            raise HomeAssistantError("Thermostat information changed. Refresh before retrying") from err
+        return current
+
+    @asynccontextmanager
+    async def async_climate_sequence(self, device_id: str):
+        """Serialize FlyCatcher mode, temperature and preset actions per target.
+
+        The lock covers validation and read-back, not just HTTP transmission.
+        Jasper and other existing command paths keep their original behavior.
+        """
+        self.ensure_active()
+        self.ensure_command_ready(device_id)
+        device = (self.data or {}).get(device_id)
+        if device is not None and not device.climate_family_confirmed:
+            raise HomeAssistantError(
+                "Cannot confirm thermostat family. Wait for a complete update before retrying"
+            )
+        if device is None or device.fan_family != "flycatcher":
+            yield None
+            return
+        try:
+            target = ScheduleTarget(device, False)
+        except (CommandError, ScheduleTargetChanged) as err:
+            raise HomeAssistantError("Cannot confirm thermostat identity") from err
+        failure_generation = self._climate_failure_generation[device_id]
+        async with self.climate_command_locks[device_id]:
+            self.ensure_active()
+            if self._climate_failure_generation[device_id] != failure_generation:
+                raise HomeAssistantError(
+                    "A previous thermostat command failed or was not confirmed. "
+                    "Check the thermostat before retrying."
+                )
+            self.ensure_command_ready(device_id)
+            if self._live_climate_device(target) is None:
+                raise HomeAssistantError("Thermostat data is not confirmed. Wait for a fresh update")
+            try:
+                yield target
+            except BaseException:
+                # A queued call must not proceed after an uncertain earlier
+                # mutation. A separately submitted later call may try again.
+                self._climate_failure_generation[device_id] += 1
+                raise
+
+    async def async_climate_command(
+        self,
+        command: Coroutine[Any, Any, None],
+        target: ScheduleTarget,
+        confirmed: Callable[[Thermostat], bool],
+        description: str,
+        *,
+        verify_persistence: bool = False,
+    ) -> None:
+        """Return success only after fresh FlyCatcher command read-back.
+
+        No second mutation is sent if the cloud does not apply the command.
+        An ordinary HA automation sequence stops on the raised service error.
+        """
+        try:
+            await command
+        except AuthenticationError as err:
+            self.request_reauth()
+            raise HomeAssistantError("Sign in to Resideo again") from err
+        except ResideoError as err:
+            raise HomeAssistantError(str(err)) from err
+        self.ensure_active()
+        minimum_generation = self._refresh_generation + 1
+        message = (
+            f"Resideo accepted the {description} request but the requested state was not confirmed. "
+            "Check the thermostat or app before retrying."
+        )
+
+        def matches() -> bool:
+            if self._successful_refresh_generation < minimum_generation:
+                return False
+            current = self._live_climate_device(target)
+            return current is not None and confirmed(current)
+
+        def check_terminal() -> None:
+            if self._read_back_terminal_error(minimum_generation):
+                raise HomeAssistantError(message)
+
+        async def refresh(floor: int) -> None:
+            # Different thermostats share account discovery. Reuse an adequate
+            # observation rather than starting duplicate verification polls.
+            async with self._climate_readback_lock:
+                self.ensure_active()
+                check_terminal()
+                if matches() or (
+                    self.last_update_success and self._successful_refresh_generation >= floor
+                ):
+                    return
+                await self.async_refresh()
+
+        async def verify_again() -> None:
+            # A delayed temperature write can undo an initially visible hold.
+            # Remember any intervening reversal, even if another account poll
+            # restores PermanentHold before our final observation.
+            generation = self._successful_refresh_generation
+            earliest = self.hass.loop.time() + PERMANENT_HOLD_CHECK_DELAY
+            lost_match = False
+
+            @callback
+            def observe() -> None:
+                nonlocal lost_match
+                try:
+                    lost_match = lost_match or not matches()
+                except HomeAssistantError:
+                    lost_match = True
+
+            def fresh_enough() -> bool:
+                return (
+                    self._successful_refresh_generation > generation
+                    and self._successful_refresh_started >= earliest
+                )
+
+            unsubscribe = self.async_add_listener(observe)
+            try:
+                await asyncio.sleep(PERMANENT_HOLD_CHECK_DELAY)
+                async with self._climate_readback_lock:
+                    self.ensure_active()
+                    check_terminal()
+                    if lost_match:
+                        raise HomeAssistantError(message)
+                    # A different thermostat's verification may have already
+                    # supplied an independent account read after the delay.
+                    if not fresh_enough():
+                        await self.async_refresh()
+                    self.ensure_active()
+                    if lost_match or not fresh_enough() or not matches():
+                        raise HomeAssistantError(message)
+            finally:
+                unsubscribe()
+
+        try:
+            async with asyncio.timeout(CLIMATE_CONFIRMATION_TIMEOUT):
+                await refresh(minimum_generation)
+                for delay in (*READ_BACK_DELAYS, None):
+                    self.ensure_active()
+                    check_terminal()
+                    if matches():
+                        if verify_persistence:
+                            await verify_again()
+                        return
+                    if delay is None:
+                        break
+                    floor = self._refresh_generation + 1
+                    await asyncio.sleep(delay)
+                    await refresh(floor)
+        except TimeoutError as err:
+            raise HomeAssistantError(message) from err
+        raise HomeAssistantError(message)
 
     async def async_command(
         self,

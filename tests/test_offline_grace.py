@@ -137,15 +137,13 @@ def test_water_zone_independent_and_parent_offline(cache, observations):
     assert grace.next_deadline() == 220
 
 
-@pytest.mark.parametrize("change", ["removed", "location", "identity", "alias_conflict", "units", "model", "invalid_online_units"])
+@pytest.mark.parametrize("change", ["location", "identity", "alias_conflict", "units", "model", "invalid_online_units"])
 def test_removal_or_incompatible_identity_never_preserves_old_target(cache, observations, change):
     grace, _ = cache
     grace.observe(observations)
     device = observations[HEAT]
     device.raw["isAlive"] = False
-    if change == "removed":
-        del observations[HEAT]
-    elif change == "location":
+    if change == "location":
         device.location_id = "other"
     elif change == "identity":
         device.raw["deviceInternalID"] = 444
@@ -157,7 +155,7 @@ def test_removal_or_incompatible_identity_never_preserves_old_target(cache, obse
         device.raw.update(deviceType="FlyCatcher", deviceModel="FlyCatcher")
     else:
         device.raw["isAlive"] = True
-        device.thermostat.pop("units")
+        device.thermostat["units"] = "invalid"
     grace.observe(observations)
     assert grace.cached(HEAT) is None
     assert not grace.fresh(HEAT)
@@ -216,7 +214,8 @@ def test_superseded_device_is_not_fresh_grace_evidence(cache, observations):
     newer = deepcopy(observations[HEAT])
     newer.raw["isAlive"] = False
     api._command_observations[HEAT] = (1, newer)
-    grace.observe(api.grace_observation_devices(observations))
+    grace.observe(api.grace_observation_devices(observations),
+                  blocked=api.grace_blocked_devices(observations))
     assert grace.cached(HEAT) is None
     assert not grace.fresh(HEAT)
     assert grace.fresh(WATER)

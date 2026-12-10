@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 from copy import deepcopy
+from hashlib import sha256
 from urllib.parse import quote
 
 from .device import number
@@ -22,7 +23,7 @@ from .schedule_rules import (
     update_heat,
     validate_heating_week,
 )
-from .schedule_target import ScheduleTarget, ScheduleWrite
+from .schedule_target import ScheduleTarget, ScheduleTargetChanged, ScheduleWrite
 
 
 def response_structure(raw):
@@ -501,6 +502,68 @@ class ScheduleClientMixin:
             raise CommandError("Heating schedules require a heating-only Jasper thermostat")
         return device
 
+    def _dhw_metadata_allowed(self, identifier):
+        """An opaque DHW response field cannot name another known target.
+
+        Use account discovery and retained capabilities only as vetoes. A
+        successful comparison does not establish a new hardware identifier.
+        """
+        normalized = identifier.casefold()
+        try:
+            digests = {sha256(value.encode()).hexdigest() for value in (identifier, normalized)}
+        except UnicodeError:
+            return False
+
+        def matches(value):
+            return (isinstance(value, str) or type(value) is int) and (
+                str(value).strip().casefold() == normalized
+            )
+
+        def record_matches(raw):
+            if not isinstance(raw, dict):
+                return False
+            return any(
+                matches(value) for key, value in raw.items()
+                if key.casefold() in ("deviceid", "deviceinternalid")
+            )
+
+        for collection in (self.devices, self._staged_devices or {}, {
+            key: observation[1] for key, observation in self._command_observations.items()
+        }):
+            for key, device in collection.items():
+                if matches(key):
+                    return False
+                if device is None:
+                    continue
+                if (
+                    matches(device.location_id) or record_matches(device.raw)
+                    or record_matches(device.raw.get("dhwZone"))
+                    or device.retained_internal_hash in digests
+                    or device.retained_zone_internal_hash in digests
+                ):
+                    return False
+        for key, (location, raw) in self.discovery_evidence.rejected.items():
+            if matches(key) or matches(location) or record_matches(raw) or record_matches(raw.get("dhwZone")):
+                return False
+        if any(matches(key) for key in self.discovery_evidence.conflicts):
+            return False
+        # A disappeared device or zone can still have retained identity evidence.
+        for key, record in self.capabilities.snapshot().items():
+            if key in digests:
+                return False
+            if not isinstance(record, dict):
+                continue
+            identity = record.get("identity")
+            if isinstance(identity, dict) and any(
+                isinstance(identity.get(field), str) and identity[field] in digests
+                for field in ("internal", "location")
+            ):
+                return False
+            if any(isinstance(record.get(field), str) and record[field] in digests
+                   for field in ("zone", "zone_internal")):
+                return False
+        return True
+
     def _current_schedule_device(self, target):
         published = self._schedule_device(target.parent, target.hot_water)
         target.check_device(published, capabilities=self.capabilities)
@@ -508,6 +571,11 @@ class ScheduleClientMixin:
         # are still delaying publication of the complete device collection.
         latest = self.observed_device(target.parent)
         target.check_device(latest, capabilities=self.capabilities)
+        if (
+            target.dhw_response_id is not None and not target.zone_internal
+            and not self._dhw_metadata_allowed(target.dhw_response_id)
+        ):
+            raise ScheduleTargetChanged("Hot-water schedule identity changed. Reload the schedule")
         # A status-only observation may omit both labels. The published
         # parent is already confirmed Jasper and wire units were checked.
         family = latest.raw.get("deviceType") or latest.raw.get("deviceModel")
@@ -532,7 +600,7 @@ class ScheduleClientMixin:
             else self._path(device, "Schedule", "v4/")
         )
         raw = await self._request("GET", path)
-        schedule_days(raw)
+        native_days = schedule_days(raw)
         recognized_geofence = (
             not hot_water
             and raw.get("scheduleType") == "Geofence"
@@ -548,7 +616,23 @@ class ScheduleClientMixin:
                 + json.dumps(response_structure(raw), sort_keys=True)
             )
         self._current_schedule_device(target)
-        target.check_response(raw)
+        capture = hot_water and self.telemetry.dhw_identity_enabled
+        try:
+            target.check_response(
+                raw, diagnostics=capture,
+                dhw_metadata_allowed=self._dhw_metadata_allowed if hot_water and all(
+                    period.get("dhwState") in ("On", "Off")
+                    and isinstance(period.get("startTime"), str)
+                    and re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d(?::00)?", period["startTime"])
+                    for day in native_days for period in day["periods"]
+                ) else None,
+            )
+        except ScheduleTargetChanged as err:
+            if capture and err.identity_diagnostics is not None:
+                self.telemetry.dhw_identity(err.identity_diagnostics)
+            raise
+        if capture:
+            self.telemetry.dhw_identity()
         return raw
 
     async def get_schedule(self, device_id, *, hot_water=False):

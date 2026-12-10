@@ -310,6 +310,26 @@ try {
  assert.deepEqual(await page.evaluate(()=>window.__test.options),{poll_interval:120,default_hold:'TemporaryHold',show_schedule_sidebar:true,offline_grace_period:90});
  pass('account options use the HA options flow without thermostat commands');
  await act(page,'settings').click();
+ const graceField=page.getByLabel('Offline grace period',{exact:true});
+ const callsBeforeInvalidGrace=await page.evaluate(()=>window.__test.optionCalls.length);
+ for(const invalid of ['', '-1', '0.5', '301']){
+   await graceField.fill(invalid);
+   await act(page,'settings-save').click();
+   await page.getByText('Choose an offline grace period from 0 to 300 seconds.').waitFor();
+   assert.equal(await page.evaluate(()=>window.__test.optionCalls.length),callsBeforeInvalidGrace);
+   assert.equal(await page.evaluate(()=>window.__test.options.offline_grace_period),90);
+ }
+ await graceField.fill('0');
+ await act(page,'settings-save').click();
+ await page.getByText('Integration settings saved.',{exact:false}).waitFor();
+ assert.equal(await page.evaluate(()=>window.__test.options.offline_grace_period),0);
+ await act(page,'settings').click();
+ assert.equal(await graceField.inputValue(),'0');
+ await graceField.fill('90');
+ await act(page,'settings-save').click();
+ await page.getByText('Integration settings saved.',{exact:false}).waitFor();
+ pass('blank and invalid grace periods cannot disable protection, while explicit zero persists');
+ await act(page,'settings').click();
  assert.ok(await page.locator('[data-option=show_schedule_sidebar]').isChecked());
  assert.equal(await page.getByLabel('Offline grace period',{exact:true}).inputValue(),'90');
  await act(page,'settings-cancel').click();

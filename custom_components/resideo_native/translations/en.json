@@ -58,6 +58,7 @@
         "data": {
           "poll_interval": "Refresh interval (seconds)",
           "offline_grace_period": "Offline grace period (seconds; 0 = disabled)",
+          "dhw_identity_diagnostics": "Enable hot-water schedule identity diagnostics (optional)",
           "default_hold": "Default hold for temperature changes",
           "show_schedule_sidebar": "Show Resideo schedules in the sidebar"
         }

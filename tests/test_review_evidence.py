@@ -30,8 +30,12 @@ class HACSWriteVerificationTests(unittest.TestCase):
                       and any(isinstance(t, ast.Name) and t.id == "assets" for t in node.targets))
         registered = {k.id: ast.unparse(v) for k, v in zip(assets.keys, assets.values)
                       if isinstance(k, ast.Name)}
-        for version, prefix in (("0.5.0", "STABLE_050"), ("0.5.1b1", "BETA_051B1"),
-                                ("0.5.1b2", "BETA_051B2")):
+        for version, prefix in (("0.5.0", "STABLE_050"), ("0.5.1", "STABLE_051"), ("0.5.1b1", "BETA_051B1"),
+                                ("0.5.1b2", "BETA_051B2"), ("0.5.2b1", "BETA_052B1"),
+                                ("0.5.2b2", "BETA_052B2"), ("0.5.2b3", "BETA_052B3"),
+                                ("0.5.2b4", "BETA_052B4"), ("0.5.2b5", "BETA_052B5"),
+                                ("0.5.2b6", "BETA_052B6"), ("0.5.2b7", "BETA_052B7"),
+                                ("0.5.2b8", "BETA_052B8")):
             for kind, asset in (("EDITOR", "editor"), ("ENTITY", "entity")):
                 key = f"{prefix}_{kind}_URL"
                 self.assertEqual(assignments[key], f"/resideo_native/schedule-{asset}-{version}.js")

@@ -21,9 +21,12 @@ def binding(target):
 
 def schedule_evidence(target):
     # Some devices identify themselves only in the schedule response.
-    if not target.parent_internal and not target.zone_internal:
-        return sorted(target.reported)
-    return []
+    reported = set(target.reported) if not target.parent_internal and not target.zone_internal else set()
+    if target.dhw_response_id is not None:
+        # Bind a saved routine to the same opaque endpoint metadata without
+        # treating it as hardware identity or exposing the original value.
+        reported.add(_digest(["legacy_dhw_response_id", target.dhw_response_id]))
+    return sorted(reported)
 
 
 def active_mode(raw, water):

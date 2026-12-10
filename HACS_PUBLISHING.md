@@ -1,19 +1,9 @@
-# Resideo Native publication
+# Publishing Resideo Native v0.5.2
 
-The published [v0.5.0 validation run](https://github.com/Kosztyk/resideo_native/actions/runs/47564656702) passed all five jobs. Its results are historical; v0.5.1 requires its own successful run.
+The source archive is prepared for the stable release. The install archive contains the integration folder only. HACS reads the integration from the tagged source tree.
 
-## Publish v0.5.1
+Before pushing, review the changes against the current main branch. A push to main can publish this release automatically. The [validation workflow](.github/workflows/validate.yml) checks packaging, Python and Home Assistant, the editor and browser, HACS, and Hassfest.
 
-The version-specific release workflow is authorized for v0.5.1 only. It does not publish prereleases or replace an existing release. The deployment script supplied with the source archive checks the archive SHA-256, GitHub authentication, expected base commit and exact staged file contents. It pushes without force, watches the push-triggered validation run and then verifies the automatic stable release and its assets. Rerunning the same script can resume a deployment if main already matches the archive. If main has changed unexpectedly, reconcile before trying again; do not force-push.
+The [release workflow](.github/workflows/release.yml) accepts version 0.5.2 only. It checks all five job conclusions and verifies that the validated commit is still the tip of main. It skips an existing release and rejects an existing tag on a different commit. It uses [the release notes](RELEASE_NOTES_0.5.2.md) and generates source and installation archives with SHA-256 checksums.
 
-A push to `main` runs all five jobs in [Validate Resideo Native](https://github.com/Kosztyk/resideo_native/actions/workflows/validate.yml):
-
-- Packaging and Python checks
-- Protocol and Home Assistant 2026.10.2 tests
-- Visual editor logic and browser tests
-- HACS Validation
-- Hassfest Validation
-
-After successful validation of a push to the current `main` commit, the [release workflow](https://github.com/Kosztyk/resideo_native/actions/workflows/release.yml) checks the source repository, validated SHA, all five job conclusions, manifest version and existing release, then publishes v0.5.1 as the latest stable release. The notes identify the validated commit and run. Assets include source and manual installation ZIPs with SHA-256 checksums. If a job fails or main advances, publication stops; inspect Actions rather than bypassing the gate.
-
-HACS reads the integration from the release tag. Users with the repository added as a HACS custom integration can download the update and restart Home Assistant after publication. Catalog inclusion is managed by HACS separately.
+After publication, verify the release tag, assets and HACS availability. Keep issue #20 open until hardware evidence establishes whether Permanent Hold survives the next scheduled transition.
