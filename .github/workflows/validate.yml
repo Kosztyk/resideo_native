@@ -68,3 +68,73 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: home-assistant/actions/hassfest@master
+
+  beta-release:
+    name: Publish v0.5.3b1 prerelease
+    needs: [packaging, runtime-tests, editor-tests, hacs, hassfest]
+    if: >-
+      github.event_name == 'push' &&
+      github.repository == 'Kosztyk/resideo_native' &&
+      github.ref == 'refs/heads/beta'
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    concurrency: publish-resideo-native-v0.5.3b1
+    env:
+      TAG: v0.5.3b1
+      INSTALL: resideo_native-v0.5.3b1-install.zip
+      SOURCE: resideo-native-0.5.3b1-source.zip
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Package the tested integration and tagged source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(jq -r .version custom_components/resideo_native/manifest.json)" = "${TAG#v}"
+          test "$(git rev-parse HEAD:custom_components)" = "2e9cadc612d054a441b3427c829a87df1c3924d1"
+          git archive --format=zip --prefix="resideo-native-${TAG#v}/" \
+            --output="$RUNNER_TEMP/$SOURCE" "$GITHUB_SHA"
+          # Preserve the original beta ZIP's paths, ordering and timestamps.
+          python3 - "$RUNNER_TEMP/$INSTALL" <<'PY'
+          import subprocess, sys, zipfile
+          from pathlib import Path
+          files = subprocess.check_output(["git", "ls-files", "custom_components"], text=True).splitlines()
+          with zipfile.ZipFile(sys.argv[1], "w") as archive:
+              for path in files:
+                  entry = zipfile.ZipInfo(path.removeprefix("custom_components/"), (2026, 12, 15, 22, 44, 0))
+                  entry.external_attr = 0o100644 << 16
+                  archive.writestr(entry, Path(path).read_bytes(), zipfile.ZIP_DEFLATED, compresslevel=9)
+          PY
+          cp "RELEASE_NOTES_${TAG#v}.md" "$RUNNER_TEMP/notes.md"
+          cd "$RUNNER_TEMP"
+          unzip -tq "$INSTALL"
+          sha256sum "$INSTALL" > "$INSTALL.sha256"
+          sha256sum "$SOURCE" > "$SOURCE.sha256"
+          cat >> notes.md <<EOF
+
+          [Validated commit]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA) · [All five checks]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)
+          EOF
+      - name: Publish only the validated beta tip
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [[ "$(git ls-remote origin refs/heads/beta | cut -f1)" != "$GITHUB_SHA" ]]; then
+            echo "Skipping an outdated beta commit."
+            exit 0
+          fi
+          existing="$(git ls-remote --tags origin "refs/tags/$TAG" | cut -f1)"
+          if [[ -n "$existing" ]]; then
+            test "$existing" = "$GITHUB_SHA"
+            test "$(gh release view "$TAG" --json isPrerelease,isDraft --jq '.isPrerelease and (.isDraft | not)')" = true
+            exit 0
+          fi
+          cd "$RUNNER_TEMP"
+          gh release create "$TAG" "$INSTALL" "$INSTALL.sha256" "$SOURCE" "$SOURCE.sha256" \
+            --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "Resideo Native $TAG · T6 Pro scheduling beta" --notes-file notes.md

@@ -2,6 +2,7 @@
 
 See [release notes](RELEASE_NOTES_0.5.3b1.md) and [validation](VALIDATION.md).
 
+- `.github/workflows/validate.yml`
 - `CHANGED_FILES.md`
 - `CHANGELOG.md`
 - `HACS_PUBLISHING.md`
