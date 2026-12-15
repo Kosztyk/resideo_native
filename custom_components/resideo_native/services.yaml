@@ -22,15 +22,15 @@ cancel_hot_water_boost:
       domain: water_heater
 
 get_heating_schedule:
-  name: Get heating schedule
+  name: Get thermostat schedule
   description: Fetch the current cloud schedule and revision. Times use the thermostat's local time and temperatures use its display unit.
   target:
     entity:
       integration: resideo_native
       domain: climate
 set_heating_schedule:
-  name: Set heating schedule
-  description: Replace selected days of a heating-only Jasper schedule. Keep at least one populated weekday and weekend day; other days may be empty. Fetch the current revision first. Supply all seven day lists for a new schedule.
+  name: Set thermostat schedule
+  description: Update selected days of a Jasper schedule. Fetch the current revision first. Include periods on at least one weekday and one weekend day. Supply all seven days when creating a schedule.
   target:
     entity:
       integration: resideo_native
@@ -43,7 +43,7 @@ set_heating_schedule:
         text:
     days:
       name: Days and periods
-      description: Each supplied day replaces that day's rows. For a moved row, source_time is its original local time on the same day. Use source_time null for a new row when replacing an old time.
+      description: Each supplied list replaces all periods for that day. For heat/cool, use time, temperature, cool_temperature and period_type (Wake, Away, Home or Sleep). For heating only, use time and temperature. Set source_time to the original time for a moved period or null for a new one.
       required: true
       selector:
         object:
@@ -56,7 +56,7 @@ set_heating_schedule:
         boolean:
 set_heating_schedule_enabled:
   name: Turn heating schedule on/off
-  description: Turn the native heating schedule On/Off through Schedule/Status, independently of manual holds. Keeps the saved routine.
+  description: Turn the native schedule on or off on a heating-only Jasper thermostat. This preserves manual holds and the saved routine.
   target:
     entity:
       integration: resideo_native
@@ -74,7 +74,7 @@ set_heating_schedule_enabled:
         text:
 set_heating_schedule_mode:
   name: Set heating schedule type
-  description: Select Timed or Geofence for one Jasper thermostat after explicit confirmation. Phone geofencing remains in the app.
+  description: Select Timed or Geofence for one heating-only Jasper thermostat after explicit confirmation. Phone geofencing remains in the app.
   target:
     entity:
       integration: resideo_native

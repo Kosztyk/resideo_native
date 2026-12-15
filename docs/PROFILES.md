@@ -1,4 +1,4 @@
-# Named schedule profiles and automations (v0.5.2)
+# Named schedule profiles and automations (v0.5.3b1)
 
 Keep several versions of a routine in Home Assistant and apply one when the weather or your plans change. Resideo still runs a single routine for the target. Saving a profile leaves that routine alone. **Applying a profile can replace the whole active routine**, including days you did not recently edit.
 
@@ -131,9 +131,10 @@ Use **Developer Tools → Actions** to test an individual application. Running o
 
 ## What a profile can change
 
-- **Timed heating** uses the same supported heating-only devices as the [schedule editor](SCHEDULES.md). The profile captures the week, native temperature precision and associated period settings such as fan and room priority. Applying it can restore those saved choices over later edits in the app. A new period might have no associated settings.
+- **North American T6 Pro** profiles retain both targets, named slots, disabled periods and existing period options. You can save the first draft locally before applying it. The editor shows the changes for the selected thermostat. Applying an initial profile creates a Timed routine. Each property has its own profile list, even for identical models. See the [T6 Pro guide](SCHEDULES.md#north-american-t6-pro).
+- **Timed EMEA heating** uses the same supported heating-only devices as the [schedule editor](SCHEDULES.md). The profile captures the week, native temperature precision and associated period settings such as fan and room priority. Applying it can restore those saved choices over later edits in the app. A new period might have no associated settings.
 - **Geofencing** profiles work while Geofencing is the current type. Review Home, Away and optional Sleep, especially when restoring a profile without Sleep. Unsupported legacy rules can restrict edits. Phone registration and location permissions stay in the official app.
-- **Mode changes** require the regular scheduler's separate confirmation. Applying a Timed profile during Geofencing or a Geofencing profile during Timed fails. If heating has no compatible routine yet, set one up in the scheduler first. A profile match describes schedule content. Check scheduling status and holds separately.
+- **Mode changes** require the regular scheduler's separate confirmation. Applying a Timed profile during Geofencing or a Geofencing profile during Timed fails. If EMEA heating has no compatible routine yet, set one up in the scheduler first. A profile match describes schedule content. Check scheduling status and holds separately.
 - **Hot water** has its own profiles and the usual repeating-week validation. Check both ends of overnight windows, especially Sunday into Monday. An empty week can remove the entire routine. Hot-water operating modes and boost have separate controls.
 
 The integration sends the active routine only, as the regular scheduler does. If Resideo previously showed an inactive routine, verification checks that it is still present and unchanged. A missing or changed inactive routine leaves the write unconfirmed. Check the app before retrying. Home Assistant cannot verify a routine the cloud never exposes. Keep a copy before testing.

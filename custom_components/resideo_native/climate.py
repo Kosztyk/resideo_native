@@ -277,6 +277,7 @@ class ResideoThermostat(ScheduleEntityMixin, CoordinatorEntity[ResideoCoordinato
             "hold_status": self.device.values.get("thermostatSetpointStatus"),
             "hold_until": self.device.values.get("holdUntil"),
             "schedule_status": self.device.raw.get("scheduleStatus"),
+            "schedule_supported": self.device.schedule_supported,
             "next_period_time": self.device.values.get("nextPeriodTime"),
             **self.coordinator.grace_attributes(self.device_id),
         }

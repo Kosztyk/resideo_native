@@ -61,11 +61,11 @@ def cloud(client, raw):  # noqa: F811
     return live, writes
 
 
-def caller(hass, water=False):
+def caller(hass, water=False, device=DEVICE):
     entity = (
         water_state(hass).entity_id
         if water
-        else er.async_get(hass).async_get_entity_id("climate", DOMAIN, DEVICE)
+        else er.async_get(hass).async_get_entity_id("climate", DOMAIN, device)
     )
 
     async def call(operation, **data):

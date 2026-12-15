@@ -1,6 +1,6 @@
-# Resideo Native 0.5.2
+# Resideo Native 0.5.3b1
 
-Follow the [release notes](RELEASE_NOTES_0.5.2.md). The optional [DHW identity diagnostics](docs/DHW_IDENTITY_DIAGNOSTICS.md) are disabled by default. Read the model-specific hold behavior before changing the fan. Keep the existing account, profiles and Recorder history when upgrading.
+Follow the [Marketplace or ZIP installation, test and rollback guide](docs/T6_PRO_BETA.md). For a T6 Pro with Heat and Cool, see [North American schedules](docs/SCHEDULES.md#north-american-t6-pro). The optional [DHW identity diagnostics](docs/DHW_IDENTITY_DIAGNOSTICS.md) are disabled by default. Read the model-specific hold behavior before changing the fan. Keep the existing account, profiles and Recorder history when upgrading.
 
 ## FlyCatcher hold and mode sequencing
 

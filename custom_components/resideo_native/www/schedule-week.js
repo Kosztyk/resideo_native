@@ -15,12 +15,31 @@ const rowsFor = (week, day) => Array.isArray(week?.[day]) ? week[day] : [];
 const withoutSource = ({source_time, source_index, ...values}) => values;
 const hasCollision = rows => new Set(rows.map(p=>timeText(p.time))).size!==rows.length;
 const originalLabel = p => Number.isInteger(p?.source_index) ? "original row "+(p.source_index+1) : "";
+const validLimits = limits => Array.isArray(limits) && limits.length === 2 &&
+  limits.every(Number.isFinite) && limits[0] <= limits[1];
+const dualLimits = b => validLimits(b.cool_temperature_limits) &&
+  Number.isFinite(b.minimum_setpoint_gap) && b.minimum_setpoint_gap >= 0 &&
+  Array.isArray(b.period_types) && b.period_types.length > 0;
+
+export function dualPeriodError(b, p, rows) {
+  if (!dualLimits(b)) return "Reload the thermostat to check its cooling limits.";
+  if (!b.period_types.includes(p.period_type)) return "Choose a supported period.";
+  if (rows.filter(row=>row?.period_type===p.period_type).length !== 1)
+    return "Each named period can appear only once per day.";
+  const [min,max] = b.cool_temperature_limits;
+  if (!Number.isFinite(p.cool_temperature) || p.cool_temperature < min || p.cool_temperature > max)
+    return "Enter a cooling temperature within the reported limits.";
+  const gap = b.minimum_setpoint_gap;
+  if (p.cool_temperature <= p.temperature || p.cool_temperature - p.temperature + 1e-6 < gap)
+    return gap ? "Set cooling at least "+gap+"° above heating." : "Set cooling above heating.";
+  return "";
+}
 
 function editable(editor) {
   const b = editor._baseline;
   return !!b?.revision && b.write_supported !== false && !editor._busy && !editor._uncertain &&
-    (editor.hot || (!!unit(editor) && b.temperature_limits?.length === 2 &&
-      b.temperature_limits.every(Number.isFinite) && b.temperature_limits[0] <= b.temperature_limits[1]));
+    (editor.hot || (!!unit(editor) && validLimits(b.temperature_limits) &&
+      (!b.dual_setpoints || dualLimits(b))));
 }
 
 function dayEvents(week, day) {
@@ -37,7 +56,7 @@ function weekEvents(week) {
 function retainedStart(period, originals) {
   const time = timeText(period.time);
   if (Object.hasOwn(period,"source_time") && timeText(period.source_time)!==time) return false;
-  return !!time && originals.some(old => timeText(old.time)===time);
+  return !!time && originals.some(old => timeText(old.time)===time && old.period_type===period.period_type);
 }
 
 function repeatedEvents(week) {
@@ -123,6 +142,11 @@ const style = `
 .rw button.rw-plain{color:var(--rw-accent);background:transparent;border-color:transparent}.rw .rw-primary,.rw-dialog .rw-primary{color:var(--text-primary-color,#fff);background:var(--rw-accent,var(--primary-color,#92422d));border-color:transparent}
 .rw-graph{display:flex;align-items:flex-end;height:76px;margin-top:16px;border-bottom:1px solid var(--divider-color,#c4ccc6);background:repeating-linear-gradient(to top,transparent 0 24px,var(--divider-color,#e4e6e2) 25px 26px)}
 .rw-seg{border-top:2px solid var(--rw-accent);border-right:1px solid var(--card-background-color,#fff);background:linear-gradient(to top,var(--rw-tint),color-mix(in srgb,var(--rw-accent) 25%,var(--card-background-color,#fff)))}
+.rw-band{position:relative;height:100%}.rw-band .rw-seg{position:absolute;inset:auto 0 0;--rw-accent:var(--deep-orange-color,#c34b16)}
+.rw-band .rw-cool{--rw-accent:var(--info-color,#287394)}
+.rw.dual .rw-value{font-size:.94rem;text-align:right;text-wrap:balance}
+.rw.dual .rw-leading{align-items:flex-start}.rw.dual .rw-leading small{display:block;color:var(--secondary-text-color,#57615c)}
+.rw.dual .rw-edit{flex-shrink:0}.rw.dual .rw-metric{flex-wrap:wrap}
 .rw-axis{display:flex;justify-content:space-between;font-size:.72rem;color:var(--secondary-text-color,#57615c);margin:4px 0 13px}.rw-metric{font-size:.86rem;border-top:1px solid var(--divider-color,#d7ded9);padding:7px 0}.rw-metric dt{color:var(--secondary-text-color,#57615c)}.rw-metric dd{font-weight:620}
 .rw-side h3{font-size:1.15rem;letter-spacing:-.03em}.rw .rw-warning,.rw-dialog .rw-error{color:var(--error-color,#a32920);margin:9px 0;font-size:.87rem}
 .rw-footer{margin:16px 0;flex-wrap:wrap;padding:14px 18px}.rw-status{font-size:.9rem;font-weight:590}.rw-footer .rw-actions{margin-left:auto;flex-wrap:wrap}
@@ -166,8 +190,13 @@ function icon(name) {
 function valueLabel(editor, period) {
   if (!period) return "—";
   if (editor.hot) return ["On", "Off"].includes(period.state) ? period.state : "—";
-  const value = displayTemperature(editor, period.temperature);
-  return value == null ? "—" : value + (unit(editor) ? " " + unit(editor) : "°");
+  const show = value => {
+    const shown = displayTemperature(editor, value);
+    return shown == null ? "—" : shown + (unit(editor) ? " " + unit(editor) : "°");
+  };
+  return editor._baseline.dual_setpoints
+    ? "Heat "+show(period.temperature)+" · Cool "+show(period.cool_temperature)
+    : show(period.temperature);
 }
 
 function incoming(week,day) {
@@ -186,7 +215,7 @@ function overview(editor, days) {
   for (const day of days) {
     const first = dayEvents(editor._draft,day)[0]?.period;
     const start = timeText(first?.time)==="00:00" ? first : incoming(editor._draft,day);
-    const key = editor.hot ? start?.state : start?.temperature;
+    const key = editor.hot ? start?.state : JSON.stringify([start?.temperature, start?.cool_temperature]);
     if (!variants.has(key)) variants.set(key,[]);
     variants.get(key).push(day);
   }
@@ -200,7 +229,11 @@ function chart(editor,days) {
     .map(p => ({start:minutes(timeText(p.time)), p}));
   if (carry && points[0]?.start !== 0) points.unshift({start:0, p:carry});
   const level = p => editor.hot ? (p.state === "On" ? 1 : p.state === "Off" ? 0 : null) : displayTemperature(editor,p.temperature);
-  const levels = points.map(({p}) => level(p));
+  const dual = editor._baseline.dual_setpoints;
+  const cool = p => displayTemperature(editor,p.cool_temperature);
+  const heatLevels = points.map(({p}) => level(p));
+  const coolLevels = dual ? points.map(({p}) => cool(p)) : [];
+  const levels = [...heatLevels,...coolLevels];
   const complete = levels.length && levels.every(Number.isFinite);
   const low = editor.hot ? 0 : Math.min(...levels), high = editor.hot ? 1 : Math.max(...levels);
   let duration = 0;
@@ -208,14 +241,21 @@ function chart(editor,days) {
   if (complete) points.forEach(({start,p},i) => {
     const length = Math.max(0, (points[i+1]?.start ?? 1440) - start);
     if (p.state === "On") duration += length;
-    const height = low === high ? 55 : 15+72*(level(p)-low)/(high-low);
-    graph += '<span class="rw-seg" style="width:'+length/14.4+'%;height:'+height+'%"></span>';
+    const height = value => low === high ? 55 : 15+72*(value-low)/(high-low);
+    graph += dual ?
+      '<span class="rw-band" style="width:'+length/14.4+'%"><span class="rw-seg rw-cool" style="height:'+height(cool(p))+'%"></span>'+
+      '<span class="rw-seg" style="height:'+height(level(p))+'%"></span></span>' :
+      '<span class="rw-seg" style="width:'+length/14.4+'%;height:'+height(level(p))+'%"></span>';
   });
-  const metric = !complete ? "—" : editor.hot ? Math.floor(duration/60)+" h"+(duration%60?" "+duration%60+" min":"") :
-    (low===high?low:low+"–"+high)+(unit(editor)?" "+unit(editor):"°");
-  return `<p class="rw-sub"><strong>${dayLabel(days)}</strong> · ${editor.hot?"Programmed hot-water state":"Scheduled temperature"} · 24 hours</p>
+  const range = values => {
+    const min = Math.min(...values), max = Math.max(...values);
+    return complete ? (min===max?min:min+"–"+max)+(unit(editor)?" "+unit(editor):"°") : "—";
+  };
+  const metric = editor.hot && complete ? Math.floor(duration/60)+" h"+(duration%60?" "+duration%60+" min":"") : range(heatLevels);
+  return `<p class="rw-sub"><strong>${dayLabel(days)}</strong> · ${editor.hot?"Programmed hot-water state":dual?"Heat and cool targets":"Scheduled temperature"} · 24 hours</p>
   <div class="rw-graph" aria-hidden="true">${graph}</div><div class="rw-axis" aria-hidden="true"><span>00:00</span><span>12:00</span><span>24:00</span></div>
-  <dl><div class="rw-metric"><dt>${editor.hot?"Scheduled on":"Temperature range"}</dt><dd>${escapeHTML(metric)}</dd></div>
+  <dl><div class="rw-metric"><dt>${editor.hot?"Scheduled on":dual?"Heating range":"Temperature range"}</dt><dd>${escapeHTML(metric)}</dd></div>
+  ${dual?`<div class="rw-metric"><dt>Cooling range</dt><dd>${escapeHTML(range(coolLevels))}</dd></div>`:""}
   <div class="rw-metric"><dt>At midnight</dt><dd>${escapeHTML(valueLabel(editor,points[0]?.start===0?points[0].p:null))}</dd></div></dl>`;
 }
 
@@ -224,6 +264,12 @@ function chart(editor,days) {
 export function retainedKey(base, day, period, settingsOnly = false) {
   if (period.source_time === null || (base.requires_conversion && !period.source_time)) return "";
   const originals = rowsFor(base.days, day);
+  if (base.dual_setpoints) {
+    // US Jasper keeps native settings by named period, even when the time moves.
+    if (base.schedule_type==="None") return ""; // Initial template has no device settings.
+    const index = originals.findIndex(p=>p.period_type===period.period_type);
+    return base.grouping_keys?.[day]?.[index] ?? [day,period.period_type];
+  }
   const source = timeText(period.source_time ?? period.time);
   const matches = originals.flatMap((p,i) => timeText(p.time) === source ? [i] : []);
   if (!matches.length && !period.source_time && !Object.hasOwn(period,"source_index")) return "";
@@ -261,7 +307,7 @@ export function precisionKey(base,day,p) {
 function signature(editor, week, day, settings) {
   const base=editor._baseline;
   return JSON.stringify(dayEvents(week,day).map(({period:p,index}) => [
-    timeText(p.time), editor.hot ? p.state : p.temperature,
+    timeText(p.time), editor.hot ? p.state : p.temperature, p.cool_temperature, p.period_type,
     week===base.days ? base.precision_keys?.[day]?.[index] || "" : precisionKey(base,day,p),
     settings ? retainedKey(base,day,p,!!base.precision_keys) : null
   ]));
@@ -341,18 +387,19 @@ export function renderWeek(editor) {
   const changed = DAYS.filter(d => signature(editor,editor._baseline.days,d,false) !== signature(editor,editor._draft,d,false));
   const canEdit = editable(editor);
   const readonly = editor._baseline.write_supported === false;
-  const full = rows.length >= maximum(editor) || (hot && rows.filter(p=>p.state==="On").length >= 3);
+  const full = rows.length >= maximum(editor) || (hot && rows.filter(p=>p.state==="On").length >= 3) ||
+    (editor._baseline.dual_setpoints && !availableTypes(editor._baseline,rows).length);
   const warning = hot && hotWaterWeekError(editor._draft, maximum(editor), grid(editor), editor._baseline.days);
   const duplicateWarning = hasCollision(rows) && canEdit ?
     '<p class="rw-warning" role="status">Two or more rows share a start time. Move or remove the conflicting rows. Each retained row keeps its own settings. Check the original row numbers before saving.</p>' : "";
   const shortLabel = hot ? "transition" : "period";
-  return `<style>${style}</style><section class="rw ${hot?"hot":""}" aria-label="Weekly schedule">${weekNavigation(editor,groups,group,changed)}
+  return `<style>${style}</style><section class="rw ${hot?"hot":editor._baseline.dual_setpoints?"dual":""}" aria-label="Weekly schedule">${weekNavigation(editor,groups,group,changed)}
   <div class="rw-cols"><section class="rw-card"><div class="rw-head"><h2>${dayLabel(days)}</h2>${readonly?"":`<button type="button" data-week-action="add" ${!canEdit||full?"disabled":""}>${icon("plus")}Add ${hot?"window":"period"}</button>`}</div>
   ${daySelectors(group,days,canEdit)}
-  <p class="rw-sub">${hot?"Each window starts with On and ends with Off.":"Each temperature holds until the next period."} Times are local to the thermostat.</p>
+  <p class="rw-sub">${hot?"Each window starts with On and ends with Off.":editor._baseline.dual_setpoints?"Heat and cool targets hold until the next period.":"Each temperature holds until the next period."} Times are local to the thermostat.</p>
   ${warning?`<p class="rw-warning" role="status">${escapeHTML(warning)}</p>`:""}
   ${duplicateWarning}
-  <ul class="rw-periods">${dayEvents(editor._draft,day).map(({period:p,index:i})=>`<li class="rw-row"><span class="rw-leading">${icon("clock")}<span><time>${escapeHTML(timeText(p.time)||"—")}</time>${originalLabel(p)?`<br><small>${originalLabel(p)}</small>`:""}</span></span><span class="rw-actions"><span class="rw-value">${escapeHTML(valueLabel(editor,p))}</span>${readonly?"":`<button class="rw-edit" type="button" data-week-action="edit" data-index="${i}" aria-label="Edit ${escapeHTML(timeText(p.time))} ${shortLabel}${originalLabel(p)?" · "+originalLabel(p):""}" ${canEdit?"":"disabled"}>${icon("edit")}</button>`}</span></li>`).join("")}</ul>
+  <ul class="rw-periods">${dayEvents(editor._draft,day).map(({period:p,index:i})=>`<li class="rw-row"><span class="rw-leading">${icon("clock")}<span><time>${escapeHTML(timeText(p.time)||"—")}</time>${p.period_type?`<small>${escapeHTML(p.period_type)}</small>`:""}${originalLabel(p)?`<br><small>${originalLabel(p)}</small>`:""}</span></span><span class="rw-actions"><span class="rw-value">${escapeHTML(valueLabel(editor,p))}</span>${readonly?"":`<button class="rw-edit" type="button" data-week-action="edit" data-index="${i}" aria-label="Edit ${escapeHTML(timeText(p.time))} ${shortLabel}${originalLabel(p)?" · "+originalLabel(p):""}" ${canEdit?"":"disabled"}>${icon("edit")}</button>`}</span></li>`).join("")}</ul>
   ${rows.length?"":'<p class="rw-sub">No changes scheduled for '+dayLabel(days)+'.</p>'}
   ${readonly?"":`<div class="rw-copy-row"><button type="button" class="rw-plain" data-week-action="copy" ${canEdit?"":"disabled"}>${icon("copy")}Copy day…</button></div>`}</section>
   ${overview(editor,days)}</div>${readonly?"":editor._editingProfile?editor._profileFooter():`<div class="rw-footer"><span class="rw-status">${icon(editor.dirty?"edit":"check")}${changed.length?changed.length+" edited "+(changed.length===1?"day":"days"):editor.dirty?"Unsaved draft":"No unsaved changes"}</span><span class="rw-actions">${editor.dirty?`<button class="rw-plain" type="button" data-action="discard" ${editor._busy?"disabled":""}>Discard draft</button>`:""}<button type="button" class="rw-primary" data-action="review" ${!canEdit||!editor.dirty?"disabled":""}>Review changes ${icon("arrow")}</button></span></div>`}</section>`;
@@ -463,6 +510,10 @@ function heatingDayError(editor, rows, day) {
     if (!Number.isFinite(p.temperature) || p.temperature < min || p.temperature > max) {
       return "Enter a temperature within the reported thermostat limits.";
     }
+    if (editor._baseline.dual_setpoints) {
+      const error = dualPeriodError(editor._baseline,p,rows);
+      if (error) return error;
+    }
     previous=time;
   }
   return "";
@@ -528,19 +579,22 @@ export function removePeriods(editor,index) {
   return next;
 }
 
-export function updatePeriods(editor,index,time,value) {
+export function updatePeriods(editor,index,time,value,cool,periodType) {
   const next = {...editor._draft};
   const crossings = [];
   let resolvingCollision = false;
   for (const {day,period:old} of editTargets(editor,index)) {
     const rows = rowsFor(editor._draft,day);
-    const replacement = editor.hot ? {time,state:value} :
-      {time,temperature:old && Number(value)===displayTemperature(editor,old.temperature) ? old.temperature : Number(value)};
+    const target = (input,stored) => old && Number(input)===displayTemperature(editor,stored) ? stored : Number(input);
+    const replacement = editor.hot ? {time,state:value} : {time,temperature:target(value,old?.temperature)};
     // During conversion an omitted link means a fresh row. It can still
     // keep an inactive legacy clock, whereas explicit null requires the grid.
     if (old && Object.hasOwn(old,"temperature_source") && replacement.temperature===old.temperature)
       replacement.temperature_source=old.temperature_source;
-    if (editor._baseline.requires_conversion && !old?.source_time) {
+    if (editor._baseline.dual_setpoints) {
+      replacement.period_type=old?.period_type ?? periodType;
+      replacement.cool_temperature=target(cool,old?.cool_temperature);
+    } else if (editor._baseline.requires_conversion && !old?.source_time) {
       if (!rowsFor(editor._baseline.days,day).some(p=>timeText(p.time)===time)) replacement.source_time = null;
     } else if (!old || old.source_time===null) replacement.source_time = null;
     else {
@@ -581,33 +635,58 @@ export function updatePeriods(editor,index,time,value) {
   return (editor.hot && !resolvingCollision && waterError(editor,next)) || next;
 }
 
+export function availableTypes(base,rows) {
+  return (base.period_types || []).filter(type=>!rows.some(p=>p.period_type===type));
+}
+
+function targetField(editor, name, label, limits, original) {
+  const [min,max] = limits, shown = displayTemperature(editor,original);
+  // Align fractional bounds to displayed steps. Retain the rounded value
+  // of an existing native setpoint that is right on either boundary.
+  const increment = unitStep(editor);
+  const inputMin = Math.min(Math.ceil(min/increment)*increment, shown ?? Infinity);
+  const inputMax = Math.max(Math.floor(max/increment)*increment, shown ?? -Infinity);
+  return {
+    html: `<label><span class="rw-field">${label} (${unit(editor)})</span><input type="number" aria-label="${label}" name="${name}" step="${increment}" min="${inputMin}" max="${inputMax}" value="${escapeHTML(shown)}" required></label>`,
+    range: inputMin+"–"+inputMax+" "+unit(editor)
+  };
+}
+
 function periodEditor(editor, button, index) {
   const week = editor._draft, day = editor._day, rows = rowsFor(week,day);
   const existing = Number.isInteger(index);
   if (existing && !rows[index]) return;
   const old = existing ? rows[index] : null;
-  const hot = editor.hot, step = grid(editor);
-  const [min,max] = editor._baseline.temperature_limits || [];
-  const shown = displayTemperature(editor, old?.temperature);
-  // HTML number inputs measure steps relative to min. Wire-derived bounds can
-  // be fractional (e.g. 40°F in Celsius), so align displayed bounds to the
-  // device's display grid and retain a returned value right on either edge.
-  const increment = unitStep(editor);
-  const inputMin = Math.min(Math.ceil(min/increment)*increment, shown ?? Infinity);
-  const inputMax = Math.max(Math.floor(max/increment)*increment, shown ?? -Infinity);
-  const target = hot ?
-    `<label><span class="rw-field">Hot water</span><select name="value" aria-label="Hot water" required><option value="">Choose…</option>${["On","Off"].map(s=>'<option '+(s===old?.state?"selected":"")+'>'+s+'</option>').join("")}</select></label>` :
-    `<label><span class="rw-field">Temperature (${unit(editor)})</span><input type="number" aria-label="Temperature" name="value" step="${unitStep(editor)}" min="${inputMin}" max="${inputMax}" value="${escapeHTML(shown)}" required></label>`;
+  const hot = editor.hot, step = grid(editor), base = editor._baseline;
+  let fields = timeFields("Start",old?.time,step), hint = "";
+  if (hot) {
+    fields += `<label><span class="rw-field">Hot water</span><select name="value" aria-label="Hot water" required><option value="">Choose…</option>${["On","Off"].map(s=>'<option '+(s===old?.state?"selected":"")+'>'+s+'</option>').join("")}</select></label>`;
+  } else if (base.dual_setpoints) {
+    const types = existing ? [old.period_type] : availableTypes(base,rows);
+    fields += `<label><span class="rw-field">Period</span><select name="period" aria-label="Period" required ${existing?"disabled":""}>${types.map(name=>'<option>'+escapeHTML(name)+'</option>').join("")}</select></label>`;
+    const heat = targetField(editor,"value","Heat temperature",base.temperature_limits,old?.temperature);
+    const cool = targetField(editor,"cool","Cool temperature",base.cool_temperature_limits,old?.cool_temperature);
+    fields += heat.html+cool.html;
+    hint = " Heat "+heat.range+" · Cool "+cool.range+".";
+    hint += base.minimum_setpoint_gap
+      ? " Keep at least "+base.minimum_setpoint_gap+"° between heat and cool targets."
+      : " Set cooling above heating.";
+  } else {
+    const heat = targetField(editor,"value","Temperature",base.temperature_limits,old?.temperature);
+    fields += heat.html;
+    hint = " "+heat.range+".";
+  }
   const pairs = existing ? editTargets(editor,index).map(e=>e.partner).filter(Boolean) : [];
   const rowNote = originalLabel(old) ? " This is "+originalLabel(old)+" at "+timeText(old.source_time)+". Moving it keeps its settings. Removing it drops its settings." : "";
   const pairNote = pairs.length ? " Removing a window also removes its paired transition. Paired with "+
     pairs.map(p=>p.day+" at "+timeText(p.period.time)+" ("+p.period.state+")").join(", ")+ "." : "";
-  const fields = '<div class="rw-fields">'+timeFields("Start",old?.time,step)+target+'</div><p class="rw-sub">'+
-    step+'-minute increments.'+escapeHTML(rowNote+pairNote)+(hot?"":" "+inputMin+"–"+inputMax+" "+unit(editor)+".")+'</p>';
+  fields = '<div class="rw-fields">'+fields+'</div><p class="rw-sub">'+
+    step+'-minute increments.'+escapeHTML(rowNote+pairNote+hint)+'</p>';
   const remove = existing ? {label:pairs.length?"Remove window":hot?"Remove transition":"Remove period",
     run:()=>removePeriods(editor,index)} : null;
   openDialog(editor,button,(existing?"Edit ":"Add ")+(hot?"transition":"period"),fields,existing?"Update draft":"Add to draft",form=>
-    updatePeriods(editor,index,formTime(form,"Start"),form.elements.namedItem("value").value),remove);
+    updatePeriods(editor,index,formTime(form,"Start"),form.elements.namedItem("value").value,
+      form.elements.namedItem("cool")?.value,form.elements.namedItem("period")?.value),remove);
 }
 
 // A copy replaces public values. A retained row at the same destination
@@ -632,6 +711,7 @@ export function copiedPeriods(source,current,originals,conversion) {
 export function copyDayValues(editor,from,to,manual=false) {
   const base=editor._baseline, week=editor._draft;
   if (signature(editor,week,from,false)===signature(editor,week,to,false)) return week[to];
+  if (base.dual_setpoints) return sorted(rowsFor(week,from)).map(withoutSource);
   const current=sorted(rowsFor(week,to));
   const source=sorted(rowsFor(week,from)).map(p=>{
     // Only mixed native values that collapse to the same public temperature

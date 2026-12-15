@@ -1,4 +1,33 @@
-# Resideo Native v0.5.2 verification
+# Resideo Native v0.5.3b1 verification
+
+This beta starts at [v0.5.2](https://github.com/Kosztyk/resideo_native/commit/5be5926332fdd13b097f74439adf4288a6ca7688). The checks used synthetic data for four T6 Pro thermostats at separate properties. No live Resideo account, hardware or cloud schedule was changed. A physical North American T6 Pro still needs to confirm cloud acceptance and execution across a scheduled transition. See the [one-device test](RELEASE_NOTES_0.5.3b1.md).
+
+| Local check | Result |
+| --- | --- |
+| Python 3.14.11, pinned Home Assistant 2026.10.2 | 1,419 tests and 133 subtests passed |
+| Python 3.14.11, Home Assistant 2026.12.2 | 1,419 tests and 133 subtests passed |
+| Node.js 24 editor logic | 135 passed |
+| Chromium 158, simulated Home Assistant | 99 passed |
+| Repository packaging, component Ruff, compilation and archive comparison | Passed |
+
+Both Python runs emitted 12 IPv6 loopback warnings from the existing socket fixtures. The 2026.12.2 compatibility run used a separate environment with the repository's October test plugin. It imported Home Assistant before pytest to load Home Assistant's HTTP and schema aliases and deferred the plugin's obsolete private logger import until its unused logger-test helper is called. No Home Assistant core files or assertions were changed for this run. Pytest also warned about assertion rewriting for the already loaded anyio module. The [beta workflow](https://github.com/Kosztyk/resideo_native/actions/workflows/validate.yml?query=branch%3Abeta) runs HACS, Hassfest and the three test jobs before creating the GitHub prerelease. The published release links the validation run for the tagged commit.
+
+## T6 Pro evidence
+
+The comparison used the supplied Resideo Android 6.21.2 APK, SHA-256 `07ebff6f684f49df74c3ffe5dfd86ecbdfd820674b06a3eb3cb1d5a5a9d2b6b8`. Neither the app nor its extracted files are included.
+
+| Android reference | Behavior checked |
+| --- | --- |
+| `y9/p.onData`, `y9/p.i`, `y9/p.h` | Read the existing subtype and serialize a Timed NA week for the selected thermostat |
+| `y9/w.l`, `la/c.t`, `ca/c.a` and `ca/c.b` | Default missing increments to 15 minutes, distinguish the 10-minute EMEA path, expand first-week templates |
+| `V9/a`, `Y9/a.a`, `Y9/a.c`, `Ja/f.F`, `ga/a` | Jasper named slots, active and cancelled periods, both setpoints and no free-form custom slot creation |
+| `ef/c.S` and `ef/c.A0` | Location template GET and thermostat schedule PUT |
+
+Automated coverage includes changing only cooling, mixed heating and cooling edits, time changes, disabled periods, Fahrenheit and Celsius conversions, device limits, template changes, profile persistence, identical names across properties, backups, stale revisions, mismatched readback, inactive routine preservation and existing T6R, T9/T10 and domestic hot-water behavior.
+
+The beta uses the existing Home Assistant editor. It requires a user to resolve conflicting targets before saving and keeps complete schedule deletion, dual-mode geofencing and status changes in the Resideo app. It cannot establish exact live payload compatibility without the affected device data.
+
+## Previous v0.5.2 verification
 
 The stable package retains the thermostat, scheduling, availability and Recorder logic of v0.5.2b8. Changes for promotion cover version identifiers, frontend compatibility, tests, documentation and the release workflow.
 

@@ -223,8 +223,13 @@ class DeviceCapabilities:
 
     def permits_heating_schedule(self, device: Thermostat) -> bool:
         """A newer location read can veto a still-published older snapshot."""
-        if not device.heating_only:
-            return False
+        return device.heating_only and self._schedule_modes_match(device, dual=False)
+
+    def permits_dual_schedule(self, device: Thermostat) -> bool:
+        """Only explicit Heat and Cool declarations qualify a Jasper thermostat."""
+        return device.dual_schedule and self._schedule_modes_match(device, dual=True)
+
+    def _schedule_modes_match(self, device: Thermostat, *, dual: bool) -> bool:
         record = self._records.get(sha256(device.device_id.encode()).hexdigest())
         if record is None:
             return True
@@ -234,7 +239,7 @@ class DeviceCapabilities:
             and isinstance(modes := record.get("modes"), list)
             and all(isinstance(mode, str) for mode in modes)
             and set(modes) == set(device.effective_modes)
-            and not record.get("observed_cooling")
+            and not record.get("requires_flycatcher_controls" if dual else "observed_cooling")
         )
 
     def note_room_group(self, device: Thermostat, group: int) -> None:

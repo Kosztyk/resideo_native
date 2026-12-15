@@ -143,22 +143,35 @@ def _check_step(clock, step):
 
 
 def _check_new_times(raw, routine, device, water):
+    na = routine.get("scheduleSubType") == "NA"
+
+    def clock(row):
+        # A legacy clock outside today's increment belongs to its named slot.
+        return (row.get("periodType") if na else None, time_value(row.get("startTime")))
+
     old = {
-        day["day"]: {time_value(p.get("startTime")) for p in day["periods"]}
-        for day in schedule_days(raw)
+        day["day"]: {clock(row) for row in day["periods"]} for day in schedule_days(raw)
     }
     for day in schedule_days(routine):
         for row in day["periods"]:
-            when = time_value(row["startTime"])
-            if when not in old.get(day["day"], ()):
+            if na and row.get("isCancelled") is True:
+                continue
+            slot, when = clock(row)
+            if (slot, when) not in old.get(day["day"], ()):
                 _check_step(when, 10 if water else device.schedule_time_step)
 
 
-def _routine(raw, device, water, days=None, geofence=None):
-    mode = active_mode(raw, water)
+def _initial_dual_week(raw, device, water):
+    """Only explicit absence can be a candidate for the native creation path."""
+    return not water and device.dual_schedule and raw.get("scheduleType") == "None"
+
+
+def _routine(raw, device, water, days=None, geofence=None, *, template=None):
+    creating_dual = days is not None and _initial_dual_week(raw, device, water)
+    mode = "Timed" if creating_dual else active_mode(raw, water, device)
     # Reject contradictory aliases before merge_days or geofence_settings
     # can collapse them into a single, apparently valid setpoint.
-    if not (water and raw.get("timedSchedule") is None and days):
+    if not creating_dual and not (water and raw.get("timedSchedule") is None and days):
         fingerprint(None, raw, water, schedule_days(raw))
     if mode == "Geofence":
         if days is not None:
@@ -170,6 +183,14 @@ def _routine(raw, device, water, days=None, geofence=None):
         return {"scheduleType": mode, "geoFenceSchedule": settings}
     if geofence is not None:
         raise CommandError("A timed profile cannot contain Geofencing edits")
+    if creating_dual or raw.get("scheduleSubType") == "NA":
+        # Validate all slots through the native writer, including cancelled
+        # periods. The device assignment is added only at application time.
+        body = timed_body(raw, days, device, template=template)
+        return {
+            key: body[key]
+            for key in ("scheduleType", "scheduleSubType", "timedSchedule")
+        }
     if days is not None:
         raw = {"timedSchedule": {"days": merge_days(raw, days, device, water)}}
     return _validate_week(raw, device, water)
@@ -234,7 +255,7 @@ class ScheduleProfilesMixin:
         target = self._profile_target(device_id, hot_water)
         async with self._command_lock:
             if base is None:
-                raw = await self._read_schedule(target)
+                raw = await self._read_editor_schedule(target)
                 target.check_revision(raw, expected_revision)
                 reported = schedule_evidence(target)
             else:
@@ -247,7 +268,7 @@ class ScheduleProfilesMixin:
                 reported = base["reported"]
             device = self._current_schedule_device(target)
             try:
-                routine = _routine(raw, device, hot_water, days, geofence)
+                routine = _routine(raw, device, hot_water, days, geofence, template=target.template)
                 live = (
                     present(raw, device, hot_water, target=target)
                     if base is None
@@ -267,14 +288,15 @@ class ScheduleProfilesMixin:
             renewed = False
             reviewed = None
             for _ in range(3):
-                raw = await self._read_schedule(target)
+                raw = await self._read_editor_schedule(target)
                 device = self._current_schedule_device(target)
                 saved = _stored(profile, target)
                 if profile["reported"] != schedule_evidence(target):
                     raise CommandError(
                         "The reported device identity changed. Reload the schedule"
                     )
-                mode = active_mode(raw, hot_water)
+                creating_dual = _initial_dual_week(raw, device, hot_water)
+                mode = "Timed" if creating_dual else active_mode(raw, hot_water, device)
                 if mode != active_mode(saved, hot_water):
                     raise CommandError(
                         "Applying a profile cannot switch between Timed and Geofencing"
@@ -290,12 +312,18 @@ class ScheduleProfilesMixin:
                     ):
                         raise CommandError(_INVALID)
                     current = present(raw, device, hot_water, target=target)
+                    if not current["write_supported"]:
+                        raise CommandError(
+                            "The live schedule cannot safely be replaced"
+                        )
                     creating_water = (
                         hot_water
                         and raw.get("timedSchedule") is None
                         and any(day["periods"] for day in schedule_days(routine))
                     )
-                    if current["profile_fingerprint"] is None and not creating_water:
+                    if current["profile_fingerprint"] is None and not (
+                        creating_dual or creating_water
+                    ):
                         raise CommandError(
                             "The current routine is incomplete or contradictory. Reload it before applying a profile"
                         )
@@ -327,7 +355,7 @@ class ScheduleProfilesMixin:
                 else:
                     body = {**routine, "deviceIDs": [device_id]}
                     if mode == "Timed":
-                        body["scheduleSubType"] = "EMEA"
+                        body.setdefault("scheduleSubType", "EMEA")
                     path = f"api/v3/locations/{quote(device.location_id, safe='')}/ThermostatSchedule"
                 try:
                     await self._request(

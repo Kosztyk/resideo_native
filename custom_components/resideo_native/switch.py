@@ -21,22 +21,25 @@ _LOGGER = logging.getLogger(__name__)
 
 
 def supports_schedule(device):
-    return (str(device.raw.get("deviceType") or device.model).casefold() == "jasper"
-            and device.heating_only)
+    """Only heating-only Jasper devices expose native status and geofencing."""
+    return device.heating_only and device.schedule_supported
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
     coordinator = entry.runtime_data
     known = set()
+    sidebars = set()
 
     @callback
     def add_devices():
         added = []
         for device_id, device in (coordinator.data or {}).items():
+            if device_id not in sidebars and device.schedule_supported:
+                sidebars.add(device_id)
+                added.append(ResideoSidebarSwitch(coordinator, device_id))
             if device_id not in known and supports_schedule(device):
                 known.add(device_id)
                 added.append(ResideoScheduleSwitch(coordinator, device_id))
-                added.append(ResideoSidebarSwitch(coordinator, device_id))
                 added.append(ResideoGeofencingSwitch(coordinator, device_id))
         if added:
             async_add_entities(added)

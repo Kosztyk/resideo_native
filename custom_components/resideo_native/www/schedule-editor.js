@@ -1,9 +1,9 @@
-/* Resideo Native 0.5.2. Local UI; all account access stays in HA. */
-import {discoverScheduleCards, scheduleRegistryRows, scheduleCardsFromStates, pickerStyle, renderScheduleMasthead, renderSchedulePicker} from "./schedule-picker.js?v=0.5.2";
-import {renderWeek, handleWeekClick, hotWaterWeekError, retainedKey, precisionKey, copyDayValues} from "./schedule-week.js?v=0.5.2";
+/* Resideo Native 0.5.3b1. Local UI; all account access stays in HA. */
+import {discoverScheduleCards, scheduleRegistryRows, scheduleCardsFromStates, pickerStyle, renderScheduleMasthead, renderSchedulePicker} from "./schedule-picker.js?v=0.5.3b1";
+import {renderWeek, handleWeekClick, hotWaterWeekError, retainedKey, precisionKey, copyDayValues, dualPeriodError, availableTypes} from "./schedule-week.js?v=0.5.3b1";
 
 export const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
-export const EDITOR_VERSION = "0.5.2";
+export const EDITOR_VERSION = "0.5.3b1";
 export const PANEL_ELEMENT = `resideo-schedule-panel-${EDITOR_VERSION.replaceAll(".", "-")}`;
 const clone = (v) => JSON.parse(JSON.stringify(v));
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -90,7 +90,7 @@ function midnightValues(week, hot, baseline, submitted) {
       const source = native ? {...p,source_time:p.time,source_index:index} : p;
       return {
         time:String(shownTime(p.time)),
-        value:hot ? p.state : p.temperature,
+        value:hot ? p.state : baseline.dual_setpoints ? dualTargets(p,baseline.temperature_unit) : p.temperature,
         precision:precisionKey(baseline,day,source),
         settings:hot ? "" : JSON.stringify(retainedKey(baseline,day,source,true))
       };
@@ -114,7 +114,7 @@ function midnightValues(week, hot, baseline, submitted) {
 export function reviewScope(before, after, days, hot, unit, baseline = {days:before}) {
   const names = DAYS.filter(day => Object.hasOwn(days, day));
   const old = midnightValues(before, hot, baseline, {}), next = midnightValues(after, hot, baseline, days);
-  const label = value => value == null ? "unspecified" : hot ? value :
+  const label = value => value == null ? "unspecified" : hot || baseline.dual_setpoints ? value :
     value + (unit === "Fahrenheit" ? " °F" : " °C");
   const carry = DAYS.flatMap((day, i) => {
     const details = [];
@@ -131,10 +131,23 @@ export function reviewScope(before, after, days, hot, unit, baseline = {days:bef
     (carry.length ? `<p class="notice" data-carry-days><strong>Changes at midnight</strong><br>Overnight settings can affect days with no edits.<br>${carry.map(esc).join("<br>")}</p>` : "");
 }
 
+function dualTargets(period,unit,compact=false) {
+  // Review exact values, including non-grid setpoints returned by the device.
+  const suffix = compact ? "°" : unit==="Fahrenheit" ? " °F" : " °C";
+  return `Heat ${period.temperature ?? "—"}${suffix} · Cool ${period.cool_temperature ?? "—"}${suffix}`;
+}
+function firstDualSchedule(b) {
+  return b?.dual_setpoints && b.schedule_type==="None" && b.write_supported===true;
+}
+const FIRST_WEEK_HELP = "Resideo did not return a template. To create the first schedule, add Wake, Away, Home and Sleep to all seven days. You can group days or copy one day to the rest of the week.";
+const needsCompleteWeek = b => firstDualSchedule(b) && !b.template_days;
 function hasAllDays(days) {
   return days != null && DAYS.every(day => Object.hasOwn(days, day));
 }
-export function validateDraft(days, hot, limits = [], maxPeriods = 6, fullWeek = false, allowEmptyDays = true, timeStep = hot ? 10 : 15, allowSourceTime = false, originalDays = null) {
+export function validateDraft(days, hot, limits = [], maxPeriods = 6, fullWeek = false, allowEmptyDays = true, timeStep = hot ? 10 : 15, allowSourceTime = false, originalDays = null, baseline = {}) {
+  const dual = !hot && baseline.dual_setpoints;
+  const fields = hot ? "state,time" : dual ? "cool_temperature,period_type,temperature,time" : "temperature,time";
+  if (dual) allowSourceTime = false; // Named periods identify their own destination slots.
   if (!days || typeof days !== "object" || Array.isArray(days)) return "Days must be an object.";
   if (fullWeek && !hasAllDays(days)) return "A new timed schedule requires all seven days.";
   for (const [day, periods] of Object.entries(days)) {
@@ -158,11 +171,11 @@ export function validateDraft(days, hot, limits = [], maxPeriods = 6, fullWeek =
           return day+" has a changed temperature source. Reload and copy the period again.";
       }
       const keys = Object.keys(p).filter(k=>!allowSourceTime || !(["source_time","source_index"].includes(k) || !hot && k==="temperature_source")).sort().join(",");
-      if (keys !== (hot ? "state,time" : "temperature,time")) return `${day}: invalid period fields.`;
+      if (keys !== fields) return `${day}: invalid period fields.`;
       if (!/^(?:[01]\d|2[0-3]):[0-5]\d(?::00)?$/.test(p.time || "")) return `${day}: choose a valid time.`;
       const time = p.time.slice(0, 5);
       const source=Object.hasOwn(p,"source_time")?shownTime(p.source_time):time;
-      const retained=source===time && originalDays?.[day]?.some(original=>shownTime(original.time)===time);
+      const retained=source===time && originalDays?.[day]?.some(original=>shownTime(original.time)===time && (!dual || original.period_type===p.period_type));
       if (timeStep && !retained && (Number(time.slice(0,2))*60+Number(time.slice(3,5)))%timeStep) return `${day}: times must use ${timeStep}-minute increments. Choose a valid minute before saving.`;
       if (time <= previous) return `${day}: times must be in increasing order without duplicates.`;
       previous = time;
@@ -171,18 +184,30 @@ export function validateDraft(days, hot, limits = [], maxPeriods = 6, fullWeek =
       } else {
         if (typeof p.temperature !== "number" || !Number.isFinite(p.temperature)) return `${day}: enter a temperature.`;
         if (typeof limits[0] === "number" && p.temperature < limits[0] || typeof limits[1] === "number" && p.temperature > limits[1]) return `${day}: temperature is outside the thermostat limits.`;
+        if (dual) {
+          const error = dualPeriodError(baseline,p,periods);
+          if (error) return day+": "+error;
+        }
       }
     }
   }
   return "";
 }
-export function heatingWeekError(days) {
+function validateScheduleDays(days,hot,b,full=false,allowSource=true) {
+  return validateDraft(days,hot,b.temperature_limits || [],b.max_periods_per_day || 6,
+    full,true,b.time_step_minutes || (hot ? 10 : 15),allowSource,b.days,b);
+}
+export function heatingWeekError(days, b={}) {
+  if (b.dual_setpoints) {
+    return DAYS.some(day=>days[day]?.length) ? "" :
+      "Keep at least one active period in the week. To delete the schedule, use the Resideo app.";
+  }
   return DAYS.slice(0,5).some(d=>days[d]?.length) && DAYS.slice(5).some(d=>days[d]?.length) ? "" : "Keep at least one weekday (Monday–Friday) and one weekend day (Saturday or Sunday) with a period. Turn the Heating schedule switch Off to disable scheduling.";
 }
 export function requiresFullWeek(baseline, hot = false) {
   // Timed is an existing routine, including an empty week returned after
   // deletion. Older backends inferred creation from empty period lists.
-  return !!(baseline?.requires_conversion || baseline?.requires_full_week && (hot || baseline?.schedule_type !== "Timed"));
+  return !!(firstDualSchedule(baseline) || baseline?.requires_conversion || baseline?.requires_full_week && (hot || baseline?.schedule_type !== "Timed"));
 }
 export function makeSaveRequest(entity, baseline, draft, confirmConversion = false) {
   if (!/^(climate|water_heater)\.[a-z0-9_]+$/.test(entity || "")) throw new Error("Choose a valid Resideo entity.");
@@ -191,9 +216,11 @@ export function makeSaveRequest(entity, baseline, draft, confirmConversion = fal
   const full = requiresFullWeek(baseline, hot);
   const days = baseline.requires_conversion ? normalizedDays(draft) : full ? publicWeek(draft) : changedDays(baseline.days, draft, baseline);
   if (!Object.keys(days).length) throw new Error("There are no changes to save.");
-  const error = validateDraft(days, hot, baseline.temperature_limits || [], baseline.max_periods_per_day || 6, full, true, baseline.time_step_minutes || (hot ? 10 : 15), true, baseline.days);
+  const error = validateScheduleDays(days,hot,baseline,full);
   if (error) throw new Error(error);
-  const weekError=hot ? hotWaterWeekError(draft,baseline.max_periods_per_day || 6,baseline.time_step_minutes || 10,baseline.days) : heatingWeekError(draft);
+  if (needsCompleteWeek(baseline) && DAYS.some(day=>availableTypes(baseline,days[day]).length))
+    throw new Error(FIRST_WEEK_HELP);
+  const weekError=hot ? hotWaterWeekError(draft,baseline.max_periods_per_day || 6,baseline.time_step_minutes || 10,baseline.days) : heatingWeekError(draft,baseline);
   if (weekError) throw new Error(weekError);
   if (hot && full && !Object.values(days).some(periods=>periods.length)) throw new Error("Add at least one hot-water On/Off window to the week.");
   if (baseline.requires_conversion && !confirmConversion) throw new Error("Confirm the switch from geofence to timed schedule.");
@@ -217,7 +244,7 @@ export function makeModeRequest(entity, baseline, mode, days, geofence, confirme
   let data={mode,confirm_change:true};
   if (mode==="Timed") {
     const week=normalizedDays(days);
-    const problem=validateDraft(week,false,baseline.temperature_limits || [],6,true,true,baseline.time_step_minutes || 15,true,baseline.days);
+    const problem=validateScheduleDays(week,false,baseline,true);
     if (problem || heatingWeekError(week)) throw new Error(problem || heatingWeekError(week));
     data.days=week;
   } else {
@@ -299,6 +326,12 @@ const STYLE = `
 `;
 
 const DEVICE_STYLE = `
+.device-intro>div,.modal .explain,.reviewgrid pre{min-width:0;overflow-wrap:anywhere}
+.device-shell .period-row.dual-row{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-areas:none;border-top:1px solid var(--line);padding-top:12px}
+.device-shell .dual-row>.field,.device-shell .dual-row>.delete{grid-area:auto;min-width:0}
+.device-shell .dual-row>.delete{grid-column:1/-1;justify-self:end}
+@container resideo-schedule-editor (max-width:440px){.device-shell .period-row.dual-row{grid-template-columns:1fr}}
+
 .schedule-page .device-shell{padding-block:26px 40px;min-width:0}
 .device-shell .crumb{color:var(--secondary-text-color,#586360);background:none;border:0;padding:7px 0;margin:0 0 16px}
 .device-shell .device-intro{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-bottom:22px}
@@ -322,7 +355,11 @@ const DEVICE_STYLE = `
 .profile-dialog label input{margin-top:5px}
 .profile-dialog [role=alert]{color:var(--error-color,#b3261e)}
 .profile-dialog .tools{justify-content:flex-end}
-@container resideo-schedule-editor (max-width:480px){.profile-choice button{flex:1}.profile-dialog .reviewgrid{grid-template-columns:1fr}}
+@container resideo-schedule-editor (max-width:600px){
+  .saved-profiles .profile-choice select{flex-basis:100%}
+  .saved-profiles .profile-choice button{flex:1 1 max-content}
+  .profile-dialog .reviewgrid{grid-template-columns:1fr}
+}
 .popup .device-shell{padding:0;width:100%}.popup .review{position:static;background:none;padding:0;display:block}.popup .modal{max-width:100%;max-height:none;box-shadow:none;padding:6px}
 @media(max-width:480px){.device-shell .panel,.device-shell .layout{min-width:0}.device-shell .layout{grid-template-columns:minmax(0,1fr)}}
 `;
@@ -421,7 +458,10 @@ export class ResideoScheduleEditor extends ElementBase {
   get fullWeek() {return requiresFullWeek(this._baseline, this.hot) || this._targetMode==="Timed" && this._baseline?.schedule_type!=="Timed";}
   get dirty() {return !!this._baseline?.revision && (this._targetMode && this._targetMode!==this._baseline.schedule_type || this._targetMode==="Geofence" && JSON.stringify(this._geoDraft)!==JSON.stringify(this._geoValues(this._baseline.geofence_settings)) || this._newDraft || Object.keys(changedDays(this._baseline.days, this._draft, this._baseline)).length > 0);}
   _geoValues(profile){return {home_temperature:profile?.home_temperature ?? null,away_temperature:profile?.away_temperature ?? null,...(profile?.sleep?{sleep:clone(profile.sleep)}:{})};}
-  _stateName(id) {return this._hass?.states?.[id]?.attributes?.friendly_name || id;}
+  _stateName(id) {
+    if (this._owner?.duplicateName && this._owner.id===id) return this._owner.name+" · "+id;
+    return this._hass?.states?.[id]?.attributes?.friendly_name || id;
+  }
   _resetDevice(id="") {
     this._editingProfile=null;this._profileName=null;
     this._resetOptions();this._nonce++;this._requestedMode=null;
@@ -498,7 +538,8 @@ export class ResideoScheduleEditor extends ElementBase {
       if(!fresh.revision || fresh.revision!==baseline?.revision || fresh.status==="unrecognized_response" ||
           fresh.write_supported===false || fresh.schedule_type!==baseline.schedule_type ||
           fresh.temperature_unit!==baseline.temperature_unit ||
-          (this._targetMode && !fresh.schedule_controls_supported)){
+          !!fresh.dual_setpoints!==!!baseline.dual_setpoints ||
+          (this._targetMode && !fresh.schedule_controls_supported && !firstDualSchedule(fresh))){
         this._uncertain=true;
         this._message="The cloud schedule changed or is no longer editable. No write was sent. Check the draft, then discard and reload.";
         this._messageType="warning";
@@ -563,6 +604,8 @@ export class ResideoScheduleEditor extends ElementBase {
       if (!schedule.revision || schedule.status === "unrecognized_response") {
         this._message = `${schedule.message || "The cloud returned an unsupported schedule."}\n${JSON.stringify(schedule.response_structure || {})}`;
         this._messageType = "error";
+      } else if (schedule.write_supported===false) {
+        this._message = "Loaded a read-only schedule from Resideo."; this._messageType = "";
       } else {this._message = "Loaded from Resideo. Changes stay in this draft until you save."; this._messageType = "";}
     } catch (e) {if (nonce === this._nonce) {this._message = `${e.message || e}`; this._messageType = "error";}return;}
     finally {if (nonce === this._nonce) {this._busy = false; this.render();}}
@@ -571,7 +614,15 @@ export class ResideoScheduleEditor extends ElementBase {
       const mode=this._requestedMode;this._requestedMode=null;this._pane=mode==="Geofence"?"geofence":"timed";this._chooseMode(mode);
     }
   }
-  _summary(periods) {return (periods || []).map(p => `${shownTime(p.time)} ${this.hot ? p.state || "—" : `${shownTemperature(p.temperature,this._baseline?.temperature_unit) ?? "—"}°`}`).join(" · ") || "No timed periods";}
+  _summary(periods) {
+    const b=this._baseline;
+    return (periods || []).map(p => {
+      const value = this.hot ? p.state || "—" : b?.dual_setpoints
+        ? p.period_type+" · "+dualTargets(p,b.temperature_unit,true)
+        : (shownTemperature(p.temperature,b?.temperature_unit) ?? "—")+"°";
+      return shownTime(p.time)+" "+value;
+    }).join(" · ") || "No timed periods";
+  }
   _bar(periods) {
     const items = (periods || []).filter(p => /^(?:[01]\d|2[0-3]):[0-5]\d/.test(p.time || ""));
     if (!items.length) return "";
@@ -615,7 +666,8 @@ export class ResideoScheduleEditor extends ElementBase {
     } else if(this._pane==="create" || this._pane==="timed") {
       const switchView = this._manualWeek ? "visual-week" : "manual-week";
       const label = this._manualWeek ? "Return to weekly editor" : "Enter individual periods manually";
-      content=this._profilePanel()+(this._manualWeek ? this._timedCreationHTML() : renderWeek(this)) +
+      const help=needsCompleteWeek(b)?`<p class="notice">${FIRST_WEEK_HELP}</p>`:"";
+      content=this._profilePanel()+help+(this._manualWeek ? this._timedCreationHTML() : renderWeek(this)) +
         `<div class="tools"><button data-action="${switchView}" ${this._busy || this._uncertain?"disabled":""}>${label}</button></div>`;
     } else {
       const editable=b.write_supported!==false && !this._uncertain;
@@ -627,7 +679,7 @@ export class ResideoScheduleEditor extends ElementBase {
         renderWeek(this);
       content=this._profilePanel()+this._deviceControlsHTML()+routine;
     }
-    const sub=onDevice ? [card?.model,card?.kind].filter(Boolean).join(" · ") : card?.name || this._stateName(this._selected);
+    const sub=onDevice ? [card?.model,card?.kind,card?.duplicateName && card.id].filter(Boolean).join(" · ") : card?.name || this._stateName(this._selected);
     root.innerHTML=`<style>${STYLE}${pickerStyle}${DEVICE_STYLE}</style><div class="schedule-page ${popup?"popup":""}">
       ${popup?"":renderScheduleMasthead({showMenu:!this._config})}
       <main class="wrap device-shell">
@@ -656,9 +708,10 @@ export class ResideoScheduleEditor extends ElementBase {
       ${button("create","Save as profile",this._sleepEditing)}
       <button data-action="back" ${this._busy?"disabled":""}>Return to device</button></div></section>`;
     const item=this._selectedProfile();
-    const converting=this._targetMode && this._targetMode!==b.schedule_type;
-    const mismatch=item && !this.hot && item.schedule_type!==b.schedule_type;
-    const canSave=b.write_supported!==false && !converting && (this.hot || ["Timed","Geofence"].includes(b.schedule_type));
+    const first=firstDualSchedule(b);
+    const converting=!first && this._targetMode && this._targetMode!==b.schedule_type;
+    const mismatch=item && !this.hot && item.schedule_type!==(first?"Timed":b.schedule_type);
+    const canSave=b.write_supported!==false && !converting && (first || this.hot || ["Timed","Geofence"].includes(b.schedule_type));
     const pending=this.dirty || this._sleepEditing;
     const locked=!item || pending;
     return `<section class="panel saved-profiles" aria-label="Schedule profiles">
@@ -668,11 +721,11 @@ export class ResideoScheduleEditor extends ElementBase {
         ${catalog.items.length?"":'<option>No profiles saved yet</option>'}
         ${catalog.items.map(p=>`<option value="${esc(p.name)}" ${p===item?"selected":""}>${esc(p.name)} · ${this.hot?"Hot water":p.schedule_type==="Geofence"?"Geofencing":"Timed"}</option>`).join("")}</select>
         ${catalog.items.length?button("apply","Review &amp; apply",locked || mismatch || !canSave,"primary"):""}
-        ${button("create","Save as profile",!canSave || this._sleepEditing,catalog.items.length?"":"primary")}
+        ${button("create","Save as profile",!canSave || this._sleepEditing || (first && !pending),catalog.items.length?"":"primary")}
       </div>
       ${catalog.items.length?`<div class="tools profile-tools">${button("edit","Edit",locked || mismatch || !canSave)}
         ${button("rename","Rename",locked)}${button("duplicate","Duplicate",locked)}${button("delete","Delete",locked,"danger")}</div>`:""}
-      <p class="sub">${converting?"Finish changing the schedule type before saving a profile.":mismatch?"This profile uses another schedule type. Applying a profile never switches modes.":pending?"Save this draft as a profile or finish editing before switching profiles.":"Save a copy for this device in Home Assistant. Choose a profile and review it before applying."}</p></section>`;
+      <p class="sub">${converting?"Finish changing the schedule type before saving a profile.":mismatch?"This profile uses another schedule type. Applying a profile never switches modes.":pending?"Save this draft as a profile or finish editing before switching profiles.":first?"Create a timed draft to save your first profile, or apply an existing timed profile.":"Save a copy for this device in Home Assistant. Choose a profile and review it before applying."}</p></section>`;
   }
 
   _selectedProfile() {
@@ -708,7 +761,7 @@ export class ResideoScheduleEditor extends ElementBase {
   _profileChanges() {
     const b=this._baseline;
     if(this._sleepEditing)throw new Error("Finish editing Sleep before saving the profile.");
-    if(this._targetMode && this._targetMode!==b.schedule_type)throw new Error("Profiles cannot change the schedule type.");
+    if(!firstDualSchedule(b) && this._targetMode && this._targetMode!==b.schedule_type)throw new Error("Profiles cannot change the schedule type.");
     if(!this.dirty)return {};
     if(!this.hot && b.schedule_type==="Geofence"){
       const geo=clone(this._geoDraft);
@@ -738,10 +791,11 @@ export class ResideoScheduleEditor extends ElementBase {
     // Grouping labels are local to each response. Comparing labels across
     // snapshots could hide fan or priority changes. Show the complete week.
     const describe=rows=>rows?.length?[...rows].sort((a,b)=>a.time.localeCompare(b.time))
-      .map(p=>shownTime(p.time)+" · "+(this.hot?p.state:p.temperature+" "+unit)).join("\n"):"No periods";
+      .map(p=>shownTime(p.time)+" · "+(this.hot?p.state:before.dual_setpoints?
+        p.period_type+" · "+dualTargets(p,before.temperature_unit):p.temperature+" "+unit)).join("\n"):"No periods";
     const midnight=schedule=>midnightValues(schedule.days,this.hot,schedule,{});
     const old=midnight(before), next=midnight(after);
-    return `<p class="notice">Applies the full week, including empty days. ${this.hot?"Check overnight windows.":"Saved fan and room priority settings can replace newer app settings even when the temperatures look identical. Overnight settings can carry into the next day."}</p>`+
+    return `<p class="notice">${firstDualSchedule(before)?"Creates a timed schedule on this thermostat. ":""}Applies the full week, including empty days. ${this.hot?"Check overnight windows.":"Saved fan and room priority settings can replace newer app settings even when the temperatures look identical. Overnight settings can carry into the next day."}</p>`+
       DAYS.map((day,i)=>pair(day,describe(before.days?.[day]),describe(after.days?.[day]))+
         (old[i]?.value!==next[i]?.value?`<p class="sub">At midnight · ${esc(old[i]?.value ?? "Unspecified")} → ${esc(next[i]?.value ?? "Unspecified")}</p>`:"")).join("");
   }
@@ -768,7 +822,7 @@ export class ResideoScheduleEditor extends ElementBase {
       ${naming?`<label>Profile name<input name="profile" required autocomplete="off" placeholder="Cold weather" value="${operation==="rename"?esc(item.name):""}"></label>`:""}
       ${operation==="apply"?this._profileComparison(schedule):""}
       ${["create","update"].includes(operation) && this.dirty?
-        this._reviewChanges(changedDays(b.days,this._draft,b),true):""}
+        this._reviewChanges(this.fullWeek?this._draft:changedDays(b.days,this._draft,b),true):""}
       <p role="alert"></p><div class="tools"><button type="button" data-profile-cancel>Cancel</button>
       <button type="submit" class="${operation==="delete"?"danger":"primary"}" data-profile-confirm>${labels[operation]}</button></div></form>`;
     const trigger=root.activeElement;
@@ -844,8 +898,9 @@ export class ResideoScheduleEditor extends ElementBase {
       live.profiles=clone(result.profiles);
       if(operation==="get"){
         const saved=result.schedule;
-        if(!saved?.revision || (!this.hot && saved.schedule_type!==b.schedule_type) || saved.temperature_unit!==b.temperature_unit)
-          throw new Error("The profile and current schedule must use the same mode and units.");
+        if(!saved?.revision || (!this.hot && saved.schedule_type!==(firstDualSchedule(b)?"Timed":b.schedule_type)) ||
+           saved.temperature_unit!==b.temperature_unit || !!saved.dual_setpoints!==!!b.dual_setpoints)
+          throw new Error("The profile and current schedule must use the same schedule format and units.");
         if(next==="apply"){preview=saved;return;}
         this._editingProfile={item,live,day:this._day,selection:this._weekSelection};
         this._setProfileDraft(clone(saved));
@@ -888,7 +943,7 @@ export class ResideoScheduleEditor extends ElementBase {
       ${native && typeof b.schedule_enabled!=="boolean"?change("enable","Turn schedule on")+change("disable","Turn schedule off"):""}
       ${change("backup","Backups")}${change("settings","Account settings")}
       <button data-action="${this.dirty || this._uncertain?"discard":"load"}" ${this._busy?"disabled":""}>${this.dirty || this._uncertain?"Discard &amp; reload":"Reload from Resideo"}</button>
-      </div>${b.write_supported===false?'<p class="desc">Read-only schedule. Resideo has not enabled changes for this routine in this editor.</p>':""}</section>`;
+      </div>${b.write_supported===false?`<p class="desc">Read-only schedule. ${esc(b.read_only_reason || "This routine cannot be edited here.")}</p>`:""}</section>`;
   }
 
   _profileHTML() {
@@ -925,6 +980,20 @@ export class ResideoScheduleEditor extends ElementBase {
       <button data-action="sidebar" role="switch" aria-label="Add scheduler to sidebar" aria-checked="${active===true}" ${this._busy||this._optionsForm||!entry||!this._hass?.callApi?"disabled":""}>Add scheduler to sidebar · ${active===true?"On":active===false?"Off":"Check setting"}</button></div></section>`;
   }
 
+  _dualManualRow(p,i,periods,disabled) {
+    const b=this._baseline, unit=b.temperature_unit==="Fahrenheit"?"°F":"°C";
+    const choices=availableTypes(b,periods.filter(row=>row!==p));
+    const input=(key,label,[min,max])=>`<label class="field"><span>${label} ${unit}</span>
+      <input type="number" step="${unit==="°F"?1:0.5}" min="${esc(min)}" max="${esc(max)}"
+        value="${esc(shownTemperature(p[key],b.temperature_unit))}" data-index="${i}" data-field="${key}"
+        aria-label="Period ${i+1} ${label.toLowerCase()} temperature" ${disabled}></label>`;
+    return `<div class="period-row dual-row">
+      <label class="field"><span>Period</span><select data-index="${i}" data-field="period_type" aria-label="Period ${i+1} name" ${disabled}>
+        ${choices.map(type=>`<option ${type===p.period_type?"selected":""}>${esc(type)}</option>`).join("")}</select></label>
+      <div class="field"><span>Start time</span>${timeSelects(p.time,b.time_step_minutes || 15,`data-index="${i}" data-field="time"`,`Period ${i+1} start time`,disabled)}</div>
+      ${input("temperature","Heat",b.temperature_limits)}${input("cool_temperature","Cool",b.cool_temperature_limits)}
+      <button class="delete danger" data-action="delete" data-index="${i}" aria-label="Remove period ${i+1}" ${disabled}>×</button></div>`;
+  }
   _timedCreationHTML() {
     const b=this._baseline;
     const changed=changedDays(b.days,this._draft,b);
@@ -934,8 +1003,8 @@ export class ResideoScheduleEditor extends ElementBase {
     return `<div class="layout"><nav class="panel week" aria-label="Days">${DAYS.map(d=>`<button class="day ${d===this._day ? "active" : ""}" aria-pressed="${d===this._day}" data-day="${d}" ${disabled}><div class="day-head"><strong>${d}</strong>${this._newDraft || changed[d] ? `<span class="dot">Edited</span>` : ""}</div>${this._bar(this._draft[d])}<div class="summary">${esc(this._summary(this._draft[d]))}</div></button>`).join("")}</nav>
       <section class="panel"><div class="period-head"><div><h2>${this._day}</h2><p class="sub">${this.hot ? "On/Off transitions in 10-minute increments; each state lasts until the next transition." : "Temperature takes effect at each time until the next period."}</p></div><span class="badge">${periods.length} / ${b.max_periods_per_day || 6}</span></div>
       ${!periods.length ? `<p class="empty">No timed changes on this day. Add a period or copy another day.</p>` : ""}
-      ${periods.map((p,i)=>`<div class="period-row"><span class="num">${i+1}</span><div class="field"><span>Start time</span>${timeSelects(p.time, b.time_step_minutes || (this.hot ? 10 : 15), `data-index="${i}" data-field="time"`, `Period ${i+1} start time`, disabled)}</div>${this.hot ? `<label class="field"><span>Hot water</span><select data-index="${i}" data-field="state" aria-label="Period ${i+1} state" ${disabled}><option value="">Choose…</option><option value="On" ${p.state==="On" ? "selected" : ""}>On</option><option value="Off" ${p.state==="Off" ? "selected" : ""}>Off</option></select></label>` : `<label class="field"><span>Temperature ${unit}</span><input type="number" step="${b.temperature_unit==="Fahrenheit" ? "1" : "0.5"}" ${typeof b.temperature_limits?.[0] === "number" ? `min="${esc(b.temperature_limits[0])}"` : ""} ${typeof b.temperature_limits?.[1] === "number" ? `max="${esc(b.temperature_limits[1])}"` : ""} value="${esc(shownTemperature(p.temperature,b.temperature_unit))}" data-index="${i}" data-field="temperature" aria-label="Period ${i+1} temperature" ${disabled}></label>`}<button class="delete danger" data-action="delete" data-index="${i}" aria-label="Remove period ${i+1}" ${disabled}>×</button></div>`).join("")}
-      <button data-action="add" ${this._busy || this._uncertain || periods.length >= (b.max_periods_per_day || 6) ? "disabled" : ""}>+ Add period</button>
+      ${periods.map((p,i)=>b.dual_setpoints?this._dualManualRow(p,i,periods,disabled):`<div class="period-row"><span class="num">${i+1}</span><div class="field"><span>Start time</span>${timeSelects(p.time, b.time_step_minutes || (this.hot ? 10 : 15), `data-index="${i}" data-field="time"`, `Period ${i+1} start time`, disabled)}</div>${this.hot ? `<label class="field"><span>Hot water</span><select data-index="${i}" data-field="state" aria-label="Period ${i+1} state" ${disabled}><option value="">Choose…</option><option value="On" ${p.state==="On" ? "selected" : ""}>On</option><option value="Off" ${p.state==="Off" ? "selected" : ""}>Off</option></select></label>` : `<label class="field"><span>Temperature ${unit}</span><input type="number" step="${b.temperature_unit==="Fahrenheit" ? "1" : "0.5"}" ${typeof b.temperature_limits?.[0] === "number" ? `min="${esc(b.temperature_limits[0])}"` : ""} ${typeof b.temperature_limits?.[1] === "number" ? `max="${esc(b.temperature_limits[1])}"` : ""} value="${esc(shownTemperature(p.temperature,b.temperature_unit))}" data-index="${i}" data-field="temperature" aria-label="Period ${i+1} temperature" ${disabled}></label>`}<button class="delete danger" data-action="delete" data-index="${i}" aria-label="Remove period ${i+1}" ${disabled}>×</button></div>`).join("")}
+      <button data-action="add" ${this._busy || this._uncertain || periods.length >= (b.max_periods_per_day || 6) || (b.dual_setpoints && !availableTypes(b,periods).length) ? "disabled" : ""}>+ Add period</button>
       <div class="copy"><h3>Copy ${this._day} to other days</h3><p>Replaces only the selected days in your draft. Review before saving.</p><div class="tools"><button class="small" data-action="weekdays" ${disabled}>Weekdays</button><button class="small" data-action="weekend" ${disabled}>Weekend</button><button class="small" data-action="all" ${disabled}>All other days</button></div><div class="checks">${DAYS.filter(d=>d!==this._day).map(d=>`<label><input type="checkbox" data-copy="${d}" ${this._targets.has(d) ? "checked" : ""} ${disabled}>${d.slice(0,3)}</label>`).join("")}</div><button data-action="copy" ${this._busy || this._uncertain || !this._targets.size ? "disabled" : ""}>Copy periods</button></div>
       </section></div>${this._editingProfile?this._profileFooter():`<div class="panel footer"><p>Changes are local until saved.<br>Saving updates the same cloud schedule used by the Resideo app.</p><button class="primary" data-action="review" ${!this.dirty || this._busy || this._uncertain ? "disabled" : ""}>Review & save</button></div>`}`;
   }
@@ -974,7 +1043,7 @@ export class ResideoScheduleEditor extends ElementBase {
       ${this._sleepHTML()}${this._editingProfile?this._profileFooter():`<div class="panel footer"><p>Review the profile before applying it to the thermostat.</p><button class="primary" data-action="review" ${this._busy || this._uncertain || this._sleepEditing?"disabled":""}>Review &amp; save</button></div>`}`;
   }
   _precisionNote(day) {
-    if(this.hot)return "";
+    if(this.hot || this._baseline.dual_setpoints)return "";
     const unit=this._baseline.temperature_unit, old=this._baseline.days?.[day] || [];
     const detail=[];
     for(const period of this._draft[day] || []){
@@ -994,6 +1063,11 @@ export class ResideoScheduleEditor extends ElementBase {
   }
   _periodSettingsNote(day,local=false) {
     const originals=this._baseline.days?.[day] || [];
+    if(this._baseline.dual_setpoints) {
+      const active=this._draft[day] || [];
+      const removed=originals.filter(old=>!active.some(p=>p.period_type===old.period_type));
+      return removed.length ? `<p class="notice">Periods to turn off · ${esc(removed.map(p=>p.period_type).join(", "))}</p>` : "";
+    }
     const clocks=originals.map(p=>shownTime(p.time));
     const collisions=new Set(clocks.filter((t,i)=>clocks.indexOf(t)!==i));
     const repairs=[];
@@ -1030,7 +1104,7 @@ export class ResideoScheduleEditor extends ElementBase {
     let content;
     if(this._enabledReview!==null) content=`<p class="notice">${this._enabledReview?"Turn this thermostat’s native schedule On.":"Turn this thermostat’s native schedule Off."} The saved routine is retained.</p>`;
     else if(this._targetMode==="Geofence") content=`<div class="reviewday"><strong>Geofence temperatures</strong><p>Home: ${esc(this._geoDraft.home_temperature)}° · Away: ${esc(this._geoDraft.away_temperature)}°</p><p class="sub">${this._geoDraft.sleep?`Sleep: ${esc(shownTime(this._geoDraft.sleep.start_time))} → ${esc(shownTime(this._geoDraft.sleep.end_time))}, ${esc(this._geoDraft.sleep.temperature)}°.`:Object.hasOwn(this._geoDraft,"sleep")?"Sleep settings will be removed.":b.geofence_settings?.has_sleep?"Existing sleep settings are preserved.":"No sleep period is added."} Phone geofencing continues to use the official app.</p>${this._sleepCoverage()}</div>`;
-    else content=reviewScope(b.days,this._draft,days,this.hot,b.temperature_unit,b)+DAYS.filter(d=>Object.hasOwn(days,d)).map(d=>`<div class="reviewday"><strong>${d}</strong><div class="reviewgrid"><div><span>${local && this._editingProfile?"Saved profile":"Cloud before"}</span><pre>${esc(this._summary(b.days?.[d]))}</pre></div><div><span>Draft after</span><pre>${esc(this._summary(days[d]))}</pre></div></div>${this._precisionNote(d)}${this._periodSettingsNote(d,local)}${!days[d].length && b.days?.[d]?.length ? `<p class="notice">All periods on ${d} will be removed. ${this.hot?"Check the overnight effect on the following days.":"The remaining week keeps a weekday and a weekend day."}</p>` : ""}</div>`).join("");
+    else content=reviewScope(b.days,this._draft,days,this.hot,b.temperature_unit,b)+DAYS.filter(d=>Object.hasOwn(days,d)).map(d=>`<div class="reviewday"><strong>${d}</strong><div class="reviewgrid"><div><span>${local && this._editingProfile?"Saved profile":"Cloud before"}</span><pre>${esc(this._summary(b.days?.[d]))}</pre></div><div><span>Draft after</span><pre>${esc(this._summary(days[d]))}</pre></div></div>${this._precisionNote(d)}${this._periodSettingsNote(d,local)}${!days[d].length && b.days?.[d]?.length ? `<p class="notice">All periods on ${d} will be removed. ${this.hot || b.dual_setpoints?"Check the overnight effect on the following days.":"The remaining week keeps a weekday and a weekend day."}</p>` : ""}</div>`).join("");
     return content;
   }
   _reviewHTML() {
@@ -1086,9 +1160,12 @@ export class ResideoScheduleEditor extends ElementBase {
     if(b.write_supported===false)return;
     if(action==="create"){
       if(Object.values(b.days || {}).some(periods=>periods.length))return;
-      this._manualWeek=false;this._pane="create";this._draft=normalizedDays({});this._newDraft=true;
+      const template=firstDualSchedule(b) && b.template_days;
+      this._manualWeek=false;this._pane="create";this._draft=normalizedDays(template || {});this._newDraft=true;
       if(!this.hot && b.schedule_type!=="Timed")this._targetMode="Timed";
-      this._message=this.hot?"Add an On and an Off for each window. Days without transitions can stay empty.":"Add periods to at least one weekday and one weekend day.";
+      this._message=template?"Resideo’s suggested week is loaded as a draft. You can edit it, save a local profile or review it before sending it to the thermostat.":
+        b.dual_setpoints ? (needsCompleteWeek(b)?"":"Add at least one period to the week.") :
+        this.hot?"Add an On and an Off for each window. Days without transitions can stay empty.":"Add periods to at least one weekday and one weekend day.";
       this._messageType="";this.render();this.shadowRoot.querySelector('[data-week-action="add"]')?.focus();return;
     }
     if(this.hot || !b.schedule_controls_supported)return;
@@ -1189,9 +1266,17 @@ export class ResideoScheduleEditor extends ElementBase {
   _updatePeriod(t) {
     if (this._busy || this._uncertain) return;
     const p = this._draft[this._day]?.[Number(t.dataset.index)]; if (!p) return;
-    if (t.dataset.field==="temperature") {
+    if (["temperature","cool_temperature"].includes(t.dataset.field)) {
       const value=t.value.trim()===""?null:Number(t.value);
-      if(value!==shownTemperature(p.temperature,this._baseline?.temperature_unit)){p.temperature=value;delete p.temperature_source;}
+      const key=t.dataset.field;
+      if(value!==shownTemperature(p[key],this._baseline?.temperature_unit)){p[key]=value;delete p.temperature_source;}
+    } else if(t.dataset.field==="period_type"){
+      if(t.value!==p.period_type){
+        p.period_type=t.value;
+        this.render(); // Refresh the other menus to offer only unused periods.
+        this.shadowRoot.querySelector('[data-field="period_type"][data-index="'+t.dataset.index+'"]')?.focus();
+      }
+      return;
     } else {p[t.dataset.field]=fieldValue(t);}
     // Update indicators without replacing the focused input while typing.
     this.shadowRoot.querySelectorAll("[data-draft-status]").forEach(el => {el.textContent = this.dirty ? "Unsaved draft" : "Cloud data loaded";});
@@ -1224,8 +1309,7 @@ export class ResideoScheduleEditor extends ElementBase {
       if(this._busy || this._uncertain)return;
       if(a==="visual-week"){
         const b=this._baseline, week=orderedDays(this._draft);
-        const problem=validateDraft(week,this.hot,b.temperature_limits || [],b.max_periods_per_day || 6,true,true,
-          b.time_step_minutes || (this.hot?10:15),true,b.days);
+        const problem=validateScheduleDays(week,this.hot,b,true);
         if(problem){this._message=problem;this._messageType="error";this.render();return;}
         this._draft=week;
         // Keep manual edits scoped to the last day until the user selects more.
@@ -1274,11 +1358,18 @@ export class ResideoScheduleEditor extends ElementBase {
       }
       this.render();return;
     }
-    if(a==="add") {this._draft[this._day].push(this.hot ? {time:"",state:""} : {time:"",temperature:null});}
+    if(a==="add") {
+      const rows=this._draft[this._day], b=this._baseline;
+      if (b.dual_setpoints) {
+        const [type]=availableTypes(b,rows);
+        if (!type) return;
+        rows.push({time:"",period_type:type,temperature:null,cool_temperature:null});
+      } else rows.push(this.hot ? {time:"",state:""} : {time:"",temperature:null});
+    }
     if(a==="delete") this._draft[this._day].splice(Number(button.dataset.index),1);
     if(["weekdays","weekend","all"].includes(a)) this._targets=new Set(DAYS.filter((d,i)=>d!==this._day && (a==="all" || a==="weekdays" && i<5 || a==="weekend" && i>=5)));
     if(a==="copy") {
-      const problem=validateDraft({[this._day]:this._draft[this._day]},this.hot,this._baseline.temperature_limits || [],6,false,true,this._baseline.time_step_minutes || (this.hot ? 10 : 15),true,this._baseline.days);
+      const problem=validateScheduleDays({[this._day]:this._draft[this._day]},this.hot,this._baseline);
       if(problem) {this._message=problem; this._messageType="error";} else {
 
         let copied=false;
@@ -1309,6 +1400,10 @@ export class ResideoScheduleEditor extends ElementBase {
     if(this._uncertain)throw new Error("Check the app and reload before sending another write.");
     if(this._sleepEditing)throw new Error("Save or cancel the sleep settings before reviewing the profile.");
     if(this._enabledReview!==null)return makeEnabledRequest(this._selected,this._baseline,this._enabledReview);
+    if(firstDualSchedule(this._baseline) && this._targetMode==="Timed"){
+      if(!confirmed)throw new Error("Confirm creating the timed schedule before saving.");
+      return makeSaveRequest(this._selected,this._baseline,this._draft);
+    }
     if(this._targetMode && (this._targetMode==="Geofence" || this._targetMode!==this._baseline.schedule_type)){
       const profile={...this._geoDraft};
       if(!this._sleepChanged)delete profile.sleep;
@@ -1373,7 +1468,7 @@ export class ResideoScheduleEditor extends ElementBase {
     if(this._busy || !b?.days || !Object.values(b.days).some(periods=>periods.length))return;
     const duplicates=duplicateClockDays(b.days);
     if(reference ? !duplicates.length : b.requires_conversion || duplicates.length)return;
-    const data={format:reference?"resideo-native-reference-v1":"resideo-native-schedule-v1",schedule_kind:this.hot ? "hot_water" : "heating",temperature_unit:b.temperature_unit, schedule_type:b.schedule_type,days:orderedDays(publicWeek(b.days)),exported_at:new Date().toISOString()};
+    const data={format:reference?"resideo-native-reference-v1":"resideo-native-schedule-v1",schedule_kind:this.hot ? "hot_water" : b.dual_setpoints ? "heat_cool" : "heating",temperature_unit:b.temperature_unit, schedule_type:b.schedule_type,days:orderedDays(publicWeek(b.days)),exported_at:new Date().toISOString()};
     const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:"application/json"}));
     const a=document.createElement("a"); a.href=url; a.download=`resideo-${data.schedule_kind}-${reference?"reference-only":"schedule"}.json`; a.click(); setTimeout(()=>URL.revokeObjectURL(url),1000);
   }
@@ -1394,7 +1489,7 @@ export class ResideoScheduleEditor extends ElementBase {
       if(!current())return;
       const data=JSON.parse(text);
       if(data.format==="resideo-native-reference-v1")throw new Error("This reference file cannot be imported. Repair the repeated start times and export a new cloud backup.");
-      if(data.format!=="resideo-native-schedule-v1" || data.schedule_kind!==(this.hot ? "hot_water" : "heating")) throw new Error("Choose an editor backup for this type of device.");
+      if(data.format!=="resideo-native-schedule-v1" || data.schedule_kind!==(this.hot ? "hot_water" : baseline.dual_setpoints ? "heat_cool" : "heating")) throw new Error("Choose an editor backup for this type of device.");
       if(!this.hot && data.temperature_unit!==this._baseline.temperature_unit) throw new Error("Backup temperature unit differs from this thermostat.");
       const step=baseline.time_step_minutes || (this.hot?10:15), max=baseline.max_periods_per_day || 6;
       // Normalization fills missing days with empty lists. Only an explicit
@@ -1402,14 +1497,14 @@ export class ResideoScheduleEditor extends ElementBase {
       if(!hasAllDays(data.days))throw new Error("Backup must include all seven days. Use an empty list for a day without periods.");
       const inputDays=orderedDays(data.days);
       const originals=baseline.days;
-      const invalid=validateDraft(inputDays,this.hot,baseline.temperature_limits || [],max,false,true,step,false,originals);
+      const invalid=validateScheduleDays(inputDays,this.hot,baseline,false,false);
       if(invalid)throw new Error(invalid);
       const week=normalizedDays(inputDays);
-      const issue=validateDraft(week,this.hot,baseline.temperature_limits || [],max,true,true,step,false,originals) ||
-        (this.hot?hotWaterWeekError(week,max,step,baseline.days):heatingWeekError(week));
+      const issue=validateScheduleDays(week,this.hot,baseline,true,false) ||
+        (this.hot?hotWaterWeekError(week,max,step,baseline.days):heatingWeekError(week,baseline));
       if(issue)throw new Error(issue);
       if(this.hot && this.fullWeek && !Object.values(week).some(periods=>periods.length))throw new Error("Add at least one hot-water On/Off window to the week.");
-      if(this.hot || baseline.schedule_type!=="Geofence"){
+      if(!baseline.dual_setpoints && (this.hot || baseline.schedule_type!=="Geofence")){
         // Portable backups contain no period identity. Exact destination
         // clocks already match by day. Mark every other row as new so the
         // legacy API cannot infer a move from a deleted period.

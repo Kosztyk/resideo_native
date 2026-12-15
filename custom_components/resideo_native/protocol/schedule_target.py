@@ -61,6 +61,9 @@ class ScheduleTarget:
         self.parent = device.device_id
         self.location = device.location_id
         self.hot_water = hot_water
+        self.dual = not hot_water and device.dual_schedule
+        self._dual_limits = self._limits(device)
+        self.template = None
         self.zone = _zone_id(device.hot_water) if hot_water else None
         self.units = (device.unit, device.wire_unit)
         self.parent_internal = self.zone_internal = None
@@ -69,6 +72,14 @@ class ScheduleTarget:
         # Keep it only for the lifetime of this reviewed schedule operation.
         self.dhw_response_id = None
         self.check_device(device)
+
+    def _limits(self, device):
+        if not self.dual:
+            return None
+        return (
+            device.temperature_limits("heat"), device.temperature_limits("cool"),
+            device.thermostat.get("deadband"), device.schedule_time_step,
+        )
 
     @property
     def scope(self):
@@ -81,11 +92,16 @@ class ScheduleTarget:
             self.zone,
             self.zone_internal,
             None if self.hot_water else self.units,
-        )
+        ) + (("dual",) if self.dual else ())
 
     def revision(self, raw):
         """Keep hardware identifiers private and bind review to the exact target."""
-        data = json.dumps([self.scope, raw], sort_keys=True, separators=(",", ":"))
+        review = [self.scope, raw]
+        if self.template and raw.get("scheduleType") == "None":
+            # Any defaults used to seed cancelled slots are part of the review,
+            # never part of a persistent device binding or the live schedule.
+            review.append(self.template)
+        data = json.dumps(review, sort_keys=True, separators=(",", ":"))
         return sha256(data.encode()).hexdigest()
 
     def check_revision(self, raw, expected):
@@ -137,6 +153,11 @@ class ScheduleTarget:
             raise CommandError(
                 "Thermostat temperature units changed. Reload the schedule"
             )
+        if not self.hot_water and not status_only:
+            if self.dual != device.dual_schedule:
+                raise CommandError("The heating-only or dual schedule capability changed. Reload the schedule")
+            if self._dual_limits != self._limits(device):
+                raise CommandError("Thermostat limits or time increment changed. Reload the schedule")
         parent_id = parent_id or self.parent_internal
         zone_id = zone_id or self.zone_internal
         self._check_internal(self.reported, parent_id, zone_id)

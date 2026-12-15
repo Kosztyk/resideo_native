@@ -193,7 +193,7 @@
     },
     "set_heating_schedule_enabled": {
       "name": "Pornire/oprire program încălzire",
-      "description": "Activează sau dezactivează programul nativ fără a trimite o comandă de menținere a temperaturii.",
+      "description": "Activează sau dezactivează programul nativ pe un termostat Jasper care controlează doar încălzirea. Păstrează programul salvat și menținerea manuală a temperaturii.",
       "fields": {
         "enabled": {
           "name": "Urmează programul",
@@ -207,7 +207,7 @@
     },
     "set_heating_schedule_mode": {
       "name": "Selectează tipul programului de încălzire",
-      "description": "Selectează Timed sau Geofence pentru un termostat Jasper după confirmare. Geofencing-ul telefonului rămâne în aplicația oficială.",
+      "description": "Selectează Timed sau Geofence pentru un termostat Jasper care controlează doar încălzirea, după confirmare. Geofencing-ul telefonului rămâne în aplicația oficială.",
       "fields": {
         "mode": {
           "name": "Tip program",
@@ -232,12 +232,12 @@
       }
     },
     "set_heating_schedule": {
-      "name": "Setează programul de încălzire",
-      "description": "Actualizează zilele selectate din programul de încălzire Jasper.",
+      "name": "Setează programul termostatului",
+      "description": "Actualizează zilele selectate din programul Jasper. Citește mai întâi revizia curentă. Include perioade în cel puțin o zi lucrătoare și o zi de weekend. La crearea unui program, specifică toate cele șapte zile.",
       "fields": {
         "days": {
           "name": "Zile și perioade",
-          "description": "O listă înlocuiește toate perioadele zilei respective. Pentru o perioadă mutată, source_time este ora locală inițială din aceeași zi. Pentru o perioadă nouă, source_time poate fi null."
+          "description": "Fiecare listă înlocuiește toate perioadele zilei respective. Pentru încălzire și răcire, folosește time, temperature, cool_temperature și period_type (Wake, Away, Home sau Sleep). Pentru încălzire simplă, folosește time și temperature. Setează source_time la ora inițială pentru o perioadă mutată sau null pentru una nouă."
         },
         "expected_revision": {
           "name": "Revizie așteptată",
@@ -299,6 +299,10 @@
           "name": "Setări de geolocalizare"
         }
       }
+    },
+    "get_heating_schedule": {
+      "name": "Citește programul termostatului",
+      "description": "Citește programul actual și revizia sa din cloud. Orele sunt cele locale ale termostatului, iar temperaturile sunt exprimate în unitatea afișată de acesta."
     }
   }
 }

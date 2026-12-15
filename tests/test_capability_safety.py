@@ -229,10 +229,13 @@ async def test_editor_and_climate_follow_recovered_capabilities_after_ha_reload(
     )
     climate = registry.async_get_entity_id("climate", "resideo_native", "T6-test")
     assert hass.states.get(editor).state == "Open"
-    for modes in (["Off", "Heat", "Cool"], ["Heat", None]):
+    # A complete Heat/Cool declaration now permits reading the schedule.
+    # Truncated declarations must still disable editing, including on reload.
+    for modes, state in ((["Off", "Heat", "Cool"], "Open"), (["Heat", None], "unavailable")):
         client.devices = {"T6-test": _jasper(modes)}
         await entry.runtime_data.async_refresh()
-        assert hass.states.get(editor).state == "unavailable"
+        assert hass.states.get(editor).state == state
+        assert hass.states.get(climate).attributes["schedule_supported"] == (state == "Open")
     client.devices = {"T6-test": _jasper()}
     assert await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done()

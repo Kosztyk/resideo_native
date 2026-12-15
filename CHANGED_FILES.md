@@ -1,26 +1,52 @@
-# v0.5.2 changes relative to v0.5.2b8
+# v0.5.3b1 changes relative to v0.5.2
 
-The stable version retains the b8 device logic. See [release notes](RELEASE_NOTES_0.5.2.md) for user-facing changes since v0.5.1.
+See [release notes](RELEASE_NOTES_0.5.3b1.md) and [validation](VALIDATION.md).
 
-- `.github/workflows/release.yml`
 - `CHANGED_FILES.md`
 - `CHANGELOG.md`
 - `HACS_PUBLISHING.md`
 - `README.md`
-- `RELEASE_NOTES_0.5.2.md`
+- `RELEASE_NOTES_0.5.3b1.md`
 - `START_HERE.md`
 - `VALIDATION.md`
+- `custom_components/resideo_native/climate.py`
 - `custom_components/resideo_native/const.py`
 - `custom_components/resideo_native/frontend.py`
 - `custom_components/resideo_native/manifest.json`
+- `custom_components/resideo_native/protocol/capabilities.py`
+- `custom_components/resideo_native/protocol/device.py`
+- `custom_components/resideo_native/protocol/profile_identity.py`
+- `custom_components/resideo_native/protocol/profiles.py`
+- `custom_components/resideo_native/protocol/schedule_modes.py`
+- `custom_components/resideo_native/protocol/schedule_na.py`
+- `custom_components/resideo_native/protocol/schedule_rules.py`
+- `custom_components/resideo_native/protocol/schedule_target.py`
+- `custom_components/resideo_native/protocol/schedules.py`
+- `custom_components/resideo_native/sensor.py`
+- `custom_components/resideo_native/services.yaml`
+- `custom_components/resideo_native/strings.json`
+- `custom_components/resideo_native/switch.py`
+- `custom_components/resideo_native/translations/en.json`
+- `custom_components/resideo_native/translations/ro.json`
 - `custom_components/resideo_native/www/schedule-editor.js`
 - `custom_components/resideo_native/www/schedule-entity.js`
-- `docs/DHW_IDENTITY_DIAGNOSTICS.md`
-- `docs/FLYCATCHER_HOLD.md`
-- `docs/OFFLINE_GRACE.md`
+- `custom_components/resideo_native/www/schedule-picker.js`
+- `custom_components/resideo_native/www/schedule-week.js`
 - `docs/PROFILES.md`
 - `docs/SCHEDULES.md`
+- `docs/T6_PRO_BETA.md`
 - `package-lock.json`
 - `package.json`
+- `tests/frontend-browser.mjs`
+- `tests/frontend-t6-schedule.test.mjs`
+- `tests/t6_fixtures.py`
+- `tests/test_capability_safety.py`
+- `tests/test_device_recovery.py`
+- `tests/test_location_staging.py`
+- `tests/test_profile_dual.py`
+- `tests/test_profile_roundtrip.py`
+- `tests/test_retired_client.py`
 - `tests/test_review_evidence.py`
 - `tests/test_schedule_frontend.py`
+- `tests/test_t6_schedule_discovery.py`
+- `tests/test_t6_schedule_na.py`

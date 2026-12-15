@@ -1,4 +1,8 @@
-# Publishing Resideo Native v0.5.2
+# T6 Pro prerelease v0.5.3b1
+
+See the [tester guide](docs/T6_PRO_BETA.md) for Marketplace, ZIP installation and rollback. On the beta branch the [validation workflow](.github/workflows/validate.yml) publishes this prerelease only after all five checks pass on the current beta commit. It verifies the version and the tested integration tree and leaves the stable release in place. Keep the beta publication job off the main branch. The stable workflow expects exactly five validation jobs.
+
+## Publishing Resideo Native v0.5.2
 
 The source archive is prepared for the stable release. The install archive contains the integration folder only. HACS reads the integration from the tagged source tree.
 

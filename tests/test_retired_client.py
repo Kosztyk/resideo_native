@@ -96,8 +96,25 @@ async def test_retired_poll_cannot_erase_new_cooling_evidence(hass, account):
     assert await hass.config_entries.async_reload(entry.entry_id)
     current = entry.runtime_data
     assert not current.data[DEVICE].heating_only
+    assert current.data[DEVICE].dual_schedule
+    # A dual-capable thermostat may read the returned EMEA routine, but the
+    # retired heat-only observation must never authorize edits or controls.
+    result = await current.client.get_schedule(DEVICE)
+    assert result["native_schema"]["schedule_subtype"] == "EMEA"
+    assert result["write_supported"] is False
+    assert result["schedule_controls_supported"] is False
+    revision = result["revision"]
+    with pytest.raises(CommandError, match="North American"):
+        await current.client.set_schedule(
+            DEVICE, {"Monday": [{"time": "07:00", "temperature": 19}]}, revision
+        )
     with pytest.raises(CommandError, match="heating-only"):
-        await current.client.get_schedule(DEVICE)
+        await current.client.set_schedule_mode(
+            DEVICE, "Geofence", revision, confirm_change=True,
+            geofence={"home_temperature": 20, "away_temperature": 16},
+        )
+    with pytest.raises(CommandError, match="heating-only"):
+        await current.client.set_schedule_enabled(DEVICE, False, revision)
     assert not server.writes
 
 

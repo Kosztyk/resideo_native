@@ -12,6 +12,12 @@ This is an independent community integration for the legacy Resideo / Honeywell 
 
 **Quick links:** [Installation](#installation) · [Runtime and charts](docs/RUNTIME.md) · [Offline grace period](docs/OFFLINE_GRACE.md) · [Room sensors and priority](#wireless-room-sensors-and-room-priority) · [Schedule profiles and automations](#schedule-profiles-and-home-assistant-automations) · [Schedule editor](#schedule-entities-and-editor) · [Validation](VALIDATION.md) · [Updating](#updating) · [Troubleshooting](#troubleshooting)
 
+## v0.5.3b1 beta for T6 Pro
+
+Open **Resideo schedules** at `/resideo-schedules` and choose a **Heating and cooling** thermostat. Compatible Jasper devices can now load, create and edit North American timed schedules. Review both temperature targets and the thermostat's entity ID before saving. Saving a profile stays local to Home Assistant. Applying it can replace the thermostat's full week.
+
+[Install, test and roll back](docs/T6_PRO_BETA.md) · [GitHub prerelease](https://github.com/Kosztyk/resideo_native/releases/tag/v0.5.3b1) · [Scheduling guide](docs/SCHEDULES.md#north-american-t6-pro) · [Issue #21](https://github.com/Kosztyk/resideo_native/issues/21)
+
 ## What's new in v0.5.2
 
 **Offline grace and hot water.** Set **Offline grace period** under **Settings → Devices & services → Resideo Native → Configure**. A briefly omitted thermostat can keep its last known display for the configured [grace period](docs/OFFLINE_GRACE.md). Stale values cannot authorize commands. The [#19 reporter](https://github.com/Kosztyk/resideo_native/issues/19) confirmed recovery, expiry and a reversible hot-water schedule edit. Grace defaults to zero and existing settings carry over.
@@ -88,6 +94,7 @@ See the [v0.3.5 release notes](RELEASE_NOTES_0.3.5.md).
 | Device or service | Support |
 | --- | --- |
 | Honeywell Home Lyric T6 Pro (internally `Jasper`), firmware `6.0.1.50` | Maintainer reports successful physical operation of mode, setpoint and hold commands | 
+| North American T6 Pro, legacy Jasper with Heat and Cool | Timed scheduling and named profiles in v0.5.3b1. Tested with simulated properties. Live dual-mode schedule writes await confirmation. |
 | Honeywell Home Lyric T6R `T6H700RW4011` (internally `Jasper`), firmware `6.0.1.50`, UK/EMEA | Requester confirms heating/DHW schedule reads, edits, deletion/restoration, DHW boost and real HVAC Off on HA OS 2026.10.4; see [testing evidence](docs/TESTING_2026-10-27.md) |
 | Other European Lyric T6 / T6R variants on the legacy Resideo Smart Home backend | Discovered/supported by code; device/firmware write behavior requires separate verification |
 | Honeywell Home T9/T10 family reported by the legacy cloud as `FlyCatcher` | Wireless Smart Room Sensor entities and room priority when reported by the cloud. Room support was tested in [issue #9](https://github.com/Kosztyk/resideo_native/issues/9). T9 fan control was confirmed in [issue #16](https://github.com/Kosztyk/resideo_native/issues/16) on v0.4.2b1; T10 fan writes remain unverified. See [model scope](docs/ROOM_SENSORS.md#supported-devices) and [fan behavior](docs/FAN_CONTROL.md). |
@@ -116,7 +123,7 @@ The integration is based on the protocol used by Resideo Smart Home Android **6.
 - Shared account polling, automatic discovery of newly returned thermostats, and unavailable status for offline devices.
 - Automatic token refresh and reauthentication support.
 - English and Romanian setup text, plus light/dark brand icons and logos.
-- Read/edit heating and DHW cloud schedules through response actions or the visual editor, with backups, revision checks and bounded readback.
+- Read and edit supported heating, dual heat/cool and hot-water schedules through actions or the visual editor, with backups, revision checks and bounded readback.
 - Visible schedule On/Off, Geofencing setup and optional sidebar controls on supported thermostat devices.
 
 ## Wireless room sensors and room priority
@@ -200,7 +207,7 @@ Open **Settings → Devices & services → Resideo Native → your thermostat**.
 
 The picker reads the Resideo entities in the Home Assistant registry. An account-scoped link limits discovery to that config entry. Eligible heating devices and hot-water zones open their own schedules. A recognized read-only heating schedule shows its reported periods.
 
-From the thermostat page, **Switch to Geofencing** opens setup over the current HA page. Enter Home and Away temperatures, optionally set Sleep, then review and confirm the change. To return to Timed, use the stored week, a saved backup or your own periods. Opening the form, editing a draft and cancelling it send no schedule write. Heating schedule On/Off uses its own native action.
+On heating-only Jasper devices, **Switch to Geofencing** opens setup over the current HA page. Enter Home and Away temperatures, optionally set Sleep, then review and confirm the change. To return to Timed, use the stored week, a saved backup or your own periods. Opening the form, editing a draft and cancelling it send no schedule write. Heating schedule On/Off uses its own native action.
 
 Sleep supports overnight start and end times. New Sleep settings apply daily. Editing a returned Sleep profile with known day coverage keeps that coverage. Phone registration and location permissions belong to the Resideo app. [Sleep protocol](docs/SLEEP_PROTOCOL.md)
 
@@ -214,8 +221,8 @@ use `set_heating_schedule_mode` with explicit values, revision and confirmation.
 
 Existing heating/DHW period editing, backups, revision checks and bounded GET
 readback are retained. No PUT is automatically replayed. DHW times follow the
-app's 10-minute grid. Heating period edits retain a populated weekday and weekend
-day; this minimum does not apply to native schedule On/Off.
+app's 10-minute grid. EMEA heating period edits retain a populated weekday and weekend
+day. North American heat/cool routines keep at least one active period in the week. Use the official app to pause, resume or change scheduling mode on these dual-mode thermostats.
 
 See [editor guide](docs/SCHEDULES.md), [switch and sleep tests](docs/MODE_SWITCH_TEST_PLAN.md),
 [sleep protocol](docs/SLEEP_PROTOCOL.md), and [validation](VALIDATION.md).

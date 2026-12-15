@@ -140,8 +140,19 @@ async def test_late_poll_never_reinstates_superseded_snapshot(raw, pause):
         returned = await older
     assert api.devices is returned is latest
     assert not api.capabilities.permits_heating_schedule(api.devices[DEVICE])
+    await _assert_emea_cannot_be_overwritten(api, cloud, DEVICE)
+
+
+async def _assert_emea_cannot_be_overwritten(api, cloud, key):
+    """A dual Jasper can inspect the cloud but cannot use the heating-only writer."""
+    result = await api.get_schedule(key)
+    assert result["dual_setpoints"] and not result["write_supported"]
+    before = list(cloud.puts)
     with pytest.raises(ResideoError):
-        await api.get_schedule(DEVICE)
+        await api.set_schedule(
+            key, {"Monday": [{"time": "08:00", "temperature": 22}]}, result["revision"]
+        )
+    assert cloud.puts == before
 
 
 async def test_late_poll_cannot_erase_newer_status_cooling_evidence(raw):
@@ -190,8 +201,11 @@ async def test_status_read_only_supersedes_devices_it_identifies(raw, reported):
     finally:
         cloud.release.set()
         await older
-    with pytest.raises(ResideoError):
-        await api.get_schedule("other")
+    if reported:
+        with pytest.raises(ResideoError):
+            await api.get_schedule("other")
+    else:
+        await _assert_emea_cannot_be_overwritten(api, cloud, "other")
 
 
 async def test_identical_command_observation_does_not_discard_room_poll(raw):

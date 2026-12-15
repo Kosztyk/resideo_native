@@ -52,8 +52,12 @@ async def test_editor_tracks_parent_availability_and_capability(hass, entry, cli
     device.raw["isAlive"] = True
     device.thermostat["allowedModes"].append("Cool")
     update(client.devices)
+    assert hass.states.get(entity).state == "Open"
+    device.thermostat["allowedModes"].remove("Heat")
+    update(client.devices)
     assert hass.states.get(entity).state == "unavailable"
     device.thermostat["allowedModes"].remove("Cool")
+    device.thermostat["allowedModes"].append("Heat")
     update({})
     assert hass.states.get(entity).state == "unavailable"
     update(client.devices)

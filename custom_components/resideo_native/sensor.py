@@ -23,7 +23,6 @@ from .dhw_entity import ResideoHotWaterEntity
 from .room_entity import ResideoRoomEntity
 from .runtime_sensor import discover_runtime_sensors
 from .schedule_entity import schedule_editor_url
-from .switch import supports_schedule
 
 
 async def async_setup_entry(
@@ -38,7 +37,7 @@ async def async_setup_entry(
     def add_zones() -> None:
         added = discover_runtime_sensors(coordinator)
         for device_id, device in (coordinator.data or {}).items():
-            if device_id not in editors and supports_schedule(device):
+            if device_id not in editors and device.schedule_supported:
                 editors.add(device_id)
                 added.append(ResideoScheduleEditor(coordinator, device_id))
             if device.hot_water and device_id not in known:
@@ -78,7 +77,7 @@ class ResideoScheduleEditor(CoordinatorEntity, SensorEntity):
     @property
     def available(self) -> bool:
         device = (self.coordinator.data or {}).get(self.device_id)
-        return bool(super().available and device and device.online and supports_schedule(device))
+        return bool(super().available and device and device.online and device.schedule_supported)
 
     @property
     def extra_state_attributes(self):

@@ -24,6 +24,13 @@ FAN_MODE_MAP = {"Auto": "auto", "On": "on", "Circulate": "diffuse"}
 HA_TO_NATIVE_FAN_MODE = {ha: native for native, ha in FAN_MODE_MAP.items()}
 COOLING_MODES = frozenset({"Cool", "Auto", "AutoHeat", "AutoCool"})
 _HEATING_MODES = frozenset({"Off", "Heat", "EmergencyHeat"})
+# Android 6.21.2 hd/B also allows SouthernAway alongside Heat and Cool.
+_DUAL_SCHEDULE_MODES = _HEATING_MODES | COOLING_MODES | {"SouthernAway"}
+# Additional non-Jasper marketing labels in the app's Na/e thermostat variants.
+_OTHER_SCHEDULE_MODELS = frozenset({
+    "t10+ pro", "d6 pro", "honeybadger", "t6r dh wireless", "m5", "m5 classic",
+    "focus pro 7000",
+})
 _COOLING_SIGNALS = {mode.casefold() for mode in COOLING_MODES} | {"cooling"}
 FLYCATCHER_MODEL_NAMES = frozenset({"t9", "t10", "t10 pro"})
 _MARKETING_NAMES = FLYCATCHER_MODEL_NAMES | {"t5", "t5+", "t6", "t6r", "t6 pro", "t6h700rw4011"}
@@ -300,6 +307,35 @@ class Thermostat:
             and _HEATING_MODES.issuperset(modes)
             and not self.observed_cooling
             and not self.cooling_evidence
+        )
+
+    @property
+    def dual_schedule(self) -> bool:
+        """A known Jasper with declared Heat and Cool can query its schedule.
+
+        Current operation, setpoints and a marketing name alone cannot establish
+        support. Reuse the family check used by the fan API, which also handles
+        generic device types with an explicit Jasper model. No fan is required.
+        The schedule response determines whether the routine can be edited.
+        """
+        modes = self.effective_modes
+        return (
+            (bool(self.declared_modes) or self.trusted_retained_modes)
+            and not self.malformed_modes
+            and "Heat" in modes
+            and "Cool" in modes
+            and _DUAL_SCHEDULE_MODES.issuperset(modes)
+            and self.fan_family == "jasper"
+            and self.model.strip().casefold() not in _OTHER_SCHEDULE_MODELS
+            and self.retained_control_family != "flycatcher"
+        )
+
+    @property
+    def schedule_supported(self) -> bool:
+        """Allow the editor to load a schedule independently of mode controls."""
+        return self.dual_schedule or (
+            str(self.raw.get("deviceType") or self.model).casefold() == "jasper"
+            and self.heating_only
         )
 
     @property

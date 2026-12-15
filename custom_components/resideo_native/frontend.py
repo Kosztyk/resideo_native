@@ -32,6 +32,8 @@ BETA_052B7_EDITOR_URL = "/resideo_native/schedule-editor-0.5.2b7.js"
 BETA_052B7_ENTITY_URL = "/resideo_native/schedule-entity-0.5.2b7.js"
 BETA_052B8_EDITOR_URL = "/resideo_native/schedule-editor-0.5.2b8.js"
 BETA_052B8_ENTITY_URL = "/resideo_native/schedule-entity-0.5.2b8.js"
+STABLE_052_EDITOR_URL = "/resideo_native/schedule-editor-0.5.2.js"
+STABLE_052_ENTITY_URL = "/resideo_native/schedule-entity-0.5.2.js"
 STABLE_051_EDITOR_URL = "/resideo_native/schedule-editor-0.5.1.js"
 STABLE_051_ENTITY_URL = "/resideo_native/schedule-entity-0.5.1.js"
 BETA_051B1_EDITOR_URL = "/resideo_native/schedule-editor-0.5.1b1.js"
@@ -128,6 +130,8 @@ async def async_setup_editor(hass: HomeAssistant, entry_id: str, *, show_in_side
                 BETA_052B7_ENTITY_URL: component / "www" / "schedule-entity.js",
                 BETA_052B8_EDITOR_URL: editor,
                 BETA_052B8_ENTITY_URL: component / "www" / "schedule-entity.js",
+                STABLE_052_EDITOR_URL: editor,
+                STABLE_052_ENTITY_URL: component / "www" / "schedule-entity.js",
                 STABLE_051_EDITOR_URL: editor,
                 STABLE_051_ENTITY_URL: component / "www" / "schedule-entity.js",
                 BETA_051B1_EDITOR_URL: editor,

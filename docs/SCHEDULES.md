@@ -1,4 +1,27 @@
-# Schedule editor — Resideo Native 0.5.2
+# Schedule editor — Resideo Native 0.5.3b1
+
+## North American T6 Pro
+
+A legacy Jasper thermostat reporting both Heat and Cool can open its schedule regardless of which HVAC mode is currently selected. The integration checks the cloud routine before allowing edits. Devices with the same name show their local Home Assistant entity IDs for easier identification.
+
+- Choose **Heating and cooling** in `/resideo-schedules`. Compare the displayed times and both temperatures with the app. Each property uses the thermostat's own local clock.
+- Edit **Wake**, **Away**, **Home** or **Sleep**. Each name occurs at most once per day. Set the heat and cool targets within the device limits, with cooling above heating by at least the reported minimum difference. A conflicting pair must be corrected before saving.
+- Remove a period to disable it. Add that name to enable it again. Inactive slots may share start times with active ones. At least one period must remain active in the week. Use the Resideo app to delete a whole schedule.
+- If the service explicitly reports no schedule, **Create timed schedule** can start from the location's weekday and weekend defaults. Review these as suggestions. If no complete template is available, supply all four named slots on each day for the first save. Copy a day to repeat it.
+- **Save as profile** stores the routine locally. **Review & apply** writes the profile to that one thermostat. Export a backup before experimenting. A heat/cool backup has kind `heat_cool` and cannot be mixed with a heating-only backup.
+- Geofencing, switching schedule type and schedule on/off on these devices remain in the official app. An unsupported or ambiguous routine stays read-only. Check the message in the editor.
+
+### How the integration saves changes
+
+The existing `get_heating_schedule` and `set_heating_schedule` actions also serve these thermostats. Read first and use the fresh revision from the same entity. Each submitted day replaces the list of **active** periods on that day. Include every period you want to keep active. The response supplies `temperature_unit`, `temperature_limits`, `cool_temperature_limits`, `minimum_setpoint_gap`, `time_step_minutes` and `period_types`. A single Fahrenheit period looks like this.
+
+```json
+{"time":"06:30:00","period_type":"Wake","temperature":68,"cool_temperature":75}
+```
+
+The implementation follows the Jasper paths in Resideo for Android 6.21.2. The editor reads the device schedule through v4. For a new routine it reads the location's v2 default templates, using the reported increment with the app's 15-minute fallback. The app associates 10 minutes with EMEA. A contradictory subtype and increment block the dual-mode writer. An existing timed routine must identify the NA subtype and include all seven days.
+
+The v3 location request contains one target device ID, `scheduleType` set to `Timed`, `scheduleSubType` set to `NA`, and the reviewed week. Named slots carry `startTime`, `heatSetPoint`, `coolSetPoint`, `periodType` and `isCancelled`. The integration preserves the original temperatures of unchanged slots, checks the revision again before writing and compares subsequent reads with the requested week. It keeps existing Home Assistant protections against stale data and uncertain delivery.
 
 ## Named profiles
 
@@ -53,7 +76,7 @@ Review also flags possible changes to inherited fan or room settings after midni
 Choose a day to inspect the timeline and period list in the thermostat's local time. Each heating period sets the target until the next period. Each hot-water window has an On start and Off end. The state carries over midnight, including Sunday into Monday. A day without transitions inherits the preceding state.
 
 - Add, edit or remove a period or window. Use the separate hour and minute selectors in browsers and the macOS companion app.
-- Copy a day to other days, then review the affected days before saving. An existing day may be cleared. Heating needs at least one populated weekday and one populated weekend day.
+- Copy a day to other days, then review the affected days before saving. An existing day may be cleared. EMEA heating needs at least one populated weekday and one populated weekend day.
 - Heating respects the thermostat's reported time increment and uses the app's 15-minute fallback when the legacy Jasper response omits it. The hot-water grid is 10 minutes, with up to three On windows and six transitions per day. Stored values remain visible when reading a routine.
 - **Review** shows the proposed changes. Confirming the final save sends one write to Resideo. The integration checks the revision from a fresh read and verifies the result with subsequent reads.
 - Returning with pending edits gives a choice to keep editing or discard and return. Reloading gets the stored schedule. Backups export the stored timed week. Import puts a compatible backup into the draft for review.
@@ -65,6 +88,8 @@ draft and save it yourself. A changed revision requires a reload. The editor
 never sends your draft automatically.
 
 ## Geofencing, Sleep and schedule status
+
+These controls apply to heating-only Jasper thermostats.
 
 From the thermostat page, open Geofencing setup to enter Home and Away temperatures. Add, edit or remove optional Sleep and set its start, end and overnight temperature. Saving Sleep in the form stages it for the profile review. A new Sleep profile applies daily. For a known existing Sleep trigger, edits preserve its active days. An unchanged Home, Away or Sleep temperature keeps the exact native value, even when the rounded Celsius display falls just outside a Fahrenheit limit. Phone location permissions and registration are managed in the Resideo app.
 
@@ -129,7 +154,7 @@ Use an empty list such as `"Wednesday": []` only if that day should have no
 periods. A missing day stops the import and leaves the draft unchanged. This
 check applies to backup files. Ordinary edits can still update selected days.
 
-A heating backup contains times and temperatures. When restoring into an
+An EMEA heating backup contains times and temperatures. When restoring into an
 active Timed schedule, only periods matching the destination weekday and
 start time keep that thermostat’s stored fan and room priority settings.
 New times start without those settings. Review shows which periods keep or
@@ -145,7 +170,7 @@ the draft. It uses the current cloud revision. An older start time outside the
 device’s current minute increments can be imported if Resideo still returns
 that clock time on the same day. New or moved times must use a supported minute.
 
-Recognized no-schedule responses can open a blank first-time draft. Heating
+Recognized no-schedule responses can open a blank first-time draft. EMEA heating
 uses all seven day lists and the day-group minimum; a new DHW routine takes all seven day lists and needs an On/Off window. Days can be empty. A GET error/404/unknown shape is not an empty routine.
 First-time creation remains outside current live testing.
 
@@ -263,8 +288,7 @@ selectable minute values with that increment. This is the basis for the DHW grid
 
 EMEA PUT periods exclude `periodType`/`isCancelled`, as established by earlier
 live server errors and successful corrections. One selected parent is addressed.
-Supported scope is heating-only legacy Jasper/EMEA and its reported DHW zone.
-Recognized NA heating routines can be viewed. Cooling and partner schedule writers, phone setup and more than six periods per day are outside this build. New On/Off and retry acceptance still need live testing.
+The separate North American Jasper writer retains both fields and both temperature targets. Partner schedules, other device families and phone setup remain outside this editor.
 See [VALIDATION.md](../VALIDATION.md).
 
 ## Optional offline grace period (v0.5.1)
