@@ -18,6 +18,8 @@ from .schedules import present, replacement_clocks, time_value, timed_body
 class ScheduleModesMixin:
     async def set_schedule_mode(self, device_id, mode, expected_revision, *, confirm_change=False, days=None, geofence=None):
         target = ScheduleTarget(self._schedule_device(device_id, False), False)
+        if target.dual:
+            raise CommandError("Schedule mode and status controls require a heating-only Jasper thermostat")
         async with self._command_lock:
             try:
                 raw = await self._read_schedule(target)
@@ -74,6 +76,8 @@ class ScheduleModesMixin:
     async def set_schedule_enabled(self, device_id, enabled, expected_revision):
         """Use the app's Schedule/Status endpoint, not thermostat hold commands."""
         target = ScheduleTarget(self._schedule_device(device_id, False), False)
+        if target.dual:
+            raise CommandError("Schedule mode and status controls require a heating-only Jasper thermostat")
         async with self._command_lock:
             try:
                 raw = await self._read_schedule(target)

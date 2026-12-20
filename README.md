@@ -2,7 +2,7 @@
 
 # Resideo Native for Home Assistant
 
-Control Honeywell Home / Resideo **Lyric T6/T6R** and compatible **T9/T10 (FlyCatcher)** thermostats from Home Assistant using your normal **Resideo Smart Home** account.
+Control Honeywell Home / Resideo **Lyric T6/T6R, T6 Pro** and compatible **T9/T10 (FlyCatcher)** thermostats from Home Assistant using your normal **Resideo Smart Home** account.
 
 **No Resideo developer account, consumer key, consumer secret, SmartThings connection, or HomeKit pairing is required.**
 
@@ -12,11 +12,21 @@ This is an independent community integration for the legacy Resideo / Honeywell 
 
 **Quick links:** [Installation](#installation) · [Runtime and charts](docs/RUNTIME.md) · [Offline grace period](docs/OFFLINE_GRACE.md) · [Room sensors and priority](#wireless-room-sensors-and-room-priority) · [Schedule profiles and automations](#schedule-profiles-and-home-assistant-automations) · [Schedule editor](#schedule-entities-and-editor) · [Validation](VALIDATION.md) · [Updating](#updating) · [Troubleshooting](#troubleshooting)
 
+## What's new in v0.5.3
+
+**North American T6 Pro schedules.** Open **Resideo schedules** at `/resideo-schedules` and choose **Open schedule** on a **Heating and cooling** card. Compatible Jasper thermostats support Wake, Away, Home and Sleep periods with separate heating and cooling targets. If you have several properties, turn on **Show entity IDs** to check the selected thermostat.
+
+**Follow schedule** resumes the existing routine. **Save as profile** keeps a copy in Home Assistant. Applying that profile can replace the selected thermostat's entire week. Review the temperatures, days and property before saving to Resideo.
+
+The [issue #21 reporter](https://github.com/Kosztyk/resideo_native/issues/21#issuecomment-7856714088) confirmed that the beta opened the schedule and matched the app. Live schedule writes on that T6 Pro still await confirmation. The stable release also protects incomplete backups, first-time schedules, automatic changeover limits and Celsius editing.
+
+[Release notes](RELEASE_NOTES_0.5.3.md) · [Upgrade from v0.5.2 or the beta](#updating) · [T6 Pro schedule guide](docs/SCHEDULES.md#north-american-t6-pro) · [Validation](VALIDATION.md)
+
 ## What's new in v0.5.2
 
 **Offline grace and hot water.** Set **Offline grace period** under **Settings → Devices & services → Resideo Native → Configure**. A briefly omitted thermostat can keep its last known display for the configured [grace period](docs/OFFLINE_GRACE.md). Stale values cannot authorize commands. The [#19 reporter](https://github.com/Kosztyk/resideo_native/issues/19) confirmed recovery, expiry and a reversible hot-water schedule edit. Grace defaults to zero and existing settings carry over.
 
-**T9/T10 Permanent Hold.** Home Assistant waits for two matching cloud observations at least 15 seconds apart. An unconfirmed request raises an error without another write. [Issue #20](https://github.com/Kosztyk/resideo_native/issues/20) remains open. Verify persistence through the next schedule change on your thermostat using the [T10 test sequence](docs/FLYCATCHER_HOLD.md).
+**T9/T10 Permanent Hold.** Home Assistant waits for two matching cloud observations at least 15 seconds apart. An unconfirmed request raises an error without another write. The [T10 Pro retest](https://github.com/Kosztyk/resideo_native/issues/20#issuecomment-7778388122) confirmed five days of Permanent Hold with scheduling paused, including a Home Assistant restart. With [Geofencing active](https://github.com/Kosztyk/resideo_native/issues/20#issuecomment-7632981271), the same device returned to Temporary Hold. See the [T10 guide](docs/FLYCATCHER_HOLD.md).
 
 See the [release notes](RELEASE_NOTES_0.5.2.md), [upgrade instructions](#updating) and [validation results](VALIDATION.md).
 
@@ -88,6 +98,7 @@ See the [v0.3.5 release notes](RELEASE_NOTES_0.3.5.md).
 | Device or service | Support |
 | --- | --- |
 | Honeywell Home Lyric T6 Pro (internally `Jasper`), firmware `6.0.1.50` | Maintainer reports successful physical operation of mode, setpoint and hold commands | 
+| North American T6 Pro, legacy Jasper with Heat and Cool | Timed schedules and profiles in v0.5.3. [Schedule display verified by the reporter](https://github.com/Kosztyk/resideo_native/issues/21#issuecomment-7856714088). Writes and application of saved profiles tested with simulations. |
 | Honeywell Home Lyric T6R `T6H700RW4011` (internally `Jasper`), firmware `6.0.1.50`, UK/EMEA | Requester confirms heating/DHW schedule reads, edits, deletion/restoration, DHW boost and real HVAC Off on HA OS 2026.10.4; see [testing evidence](docs/TESTING_2026-10-27.md) |
 | Other European Lyric T6 / T6R variants on the legacy Resideo Smart Home backend | Discovered/supported by code; device/firmware write behavior requires separate verification |
 | Honeywell Home T9/T10 family reported by the legacy cloud as `FlyCatcher` | Wireless Smart Room Sensor entities and room priority when reported by the cloud. Room support was tested in [issue #9](https://github.com/Kosztyk/resideo_native/issues/9). T9 fan control was confirmed in [issue #16](https://github.com/Kosztyk/resideo_native/issues/16) on v0.4.2b1; T10 fan writes remain unverified. See [model scope](docs/ROOM_SENSORS.md#supported-devices) and [fan behavior](docs/FAN_CONTROL.md). |
@@ -116,7 +127,7 @@ The integration is based on the protocol used by Resideo Smart Home Android **6.
 - Shared account polling, automatic discovery of newly returned thermostats, and unavailable status for offline devices.
 - Automatic token refresh and reauthentication support.
 - English and Romanian setup text, plus light/dark brand icons and logos.
-- Read/edit heating and DHW cloud schedules through response actions or the visual editor, with backups, revision checks and bounded readback.
+- Read and edit supported heating, dual heat/cool and hot-water schedules through actions or the visual editor, with backups, revision checks and bounded readback.
 - Visible schedule On/Off, Geofencing setup and optional sidebar controls on supported thermostat devices.
 
 ## Wireless room sensors and room priority
@@ -192,15 +203,15 @@ Open **Settings → Devices & services → Resideo Native → your thermostat**.
 
 | Entity | Purpose |
 | --- | --- |
-| **Heating schedule** (`switch`) | Native schedule On/Off; independent of manual holds |
-| **Switch to Geofencing** (`switch`) | Right/On opens Geofencing setup; left/Off opens timed setup |
+| **Heating schedule** (`switch`) | Native schedule On/Off for heating-only Jasper thermostats, independent of manual holds |
+| **Switch to Geofencing** (`switch`) | Opens Geofencing or timed setup on heating-only Jasper thermostats |
 | **Add scheduler to sidebar** (`switch`) | Optional shared shortcut, Off by default; saved per account |
 | **Schedule editor** (`sensor`) | Opens the full schedule page for this thermostat |
 | **Heating schedule profile** or **Hot water schedule profile** (`select`) | Appears after the first saved profile for the target. Choosing a saved name immediately applies the routine. See the [profile guide](docs/PROFILES.md). |
 
 The picker reads the Resideo entities in the Home Assistant registry. An account-scoped link limits discovery to that config entry. Eligible heating devices and hot-water zones open their own schedules. A recognized read-only heating schedule shows its reported periods.
 
-From the thermostat page, **Switch to Geofencing** opens setup over the current HA page. Enter Home and Away temperatures, optionally set Sleep, then review and confirm the change. To return to Timed, use the stored week, a saved backup or your own periods. Opening the form, editing a draft and cancelling it send no schedule write. Heating schedule On/Off uses its own native action.
+On heating-only Jasper devices, **Switch to Geofencing** opens setup over the current HA page. Enter Home and Away temperatures, optionally set Sleep, then review and confirm the change. To return to Timed, use the stored week, a saved backup or your own periods. Opening the form, editing a draft and cancelling it send no schedule write. Heating schedule On/Off uses its own native action.
 
 Sleep supports overnight start and end times. New Sleep settings apply daily. Editing a returned Sleep profile with known day coverage keeps that coverage. Phone registration and location permissions belong to the Resideo app. [Sleep protocol](docs/SLEEP_PROTOCOL.md)
 
@@ -214,8 +225,8 @@ use `set_heating_schedule_mode` with explicit values, revision and confirmation.
 
 Existing heating/DHW period editing, backups, revision checks and bounded GET
 readback are retained. No PUT is automatically replayed. DHW times follow the
-app's 10-minute grid. Heating period edits retain a populated weekday and weekend
-day; this minimum does not apply to native schedule On/Off.
+app's 10-minute grid. EMEA heating period edits retain a populated weekday and weekend
+day. North American heat/cool routines keep at least one active period in the week. Use the official app to pause, resume or change scheduling mode on these dual-mode thermostats.
 
 See [editor guide](docs/SCHEDULES.md), [switch and sleep tests](docs/MODE_SWITCH_TEST_PLAN.md),
 [sleep protocol](docs/SLEEP_PROTOCOL.md), and [validation](VALIDATION.md).
@@ -376,7 +387,7 @@ is required unless Resideo independently requires reauthentication.
 
 | Requirement | Details |
 | --- | --- |
-| Home Assistant | 2026.10.0 or newer according to the HACS metadata; tested with 2026.10.2 |
+| Home Assistant | 2026.10.0 or newer per HACS metadata. See [validation](VALIDATION.md) for the 2026.10.2 and 2026.12.2 test environments |
 | Resideo account | The account that already controls the thermostat in the official Resideo Smart Home app |
 | Thermostat | Registered to that account and visible in the official app |
 | Internet | Home Assistant must be able to reach Resideo's authentication and device services |
@@ -400,6 +411,16 @@ identifiers, firmware obtained from the official app, or a fresh demonstration.
 See [VALIDATION.md](VALIDATION.md) for scope and limitations.
 
 ## Installation
+
+Already configured? Follow [Updating](#updating) to keep your account and saved profiles.
+
+### Home Assistant Marketplace
+
+1. In **Settings → Marketplace**, search for **Resideo Native**. If needed, choose **Add from link**, enter `https://github.com/Kosztyk/resideo_native` and select **Add**. Connect GitHub if prompted.
+2. Open **Resideo Native**, install the stable release and restart Home Assistant.
+3. Under **Settings → Devices & services → Add integration**, choose **Resideo Native** and sign in.
+
+See the [Marketplace guide](https://www.home-assistant.io/integrations/marketplace/) for repository discovery and updates.
 
 ### Manual installation
 
@@ -426,7 +447,7 @@ If you use HACS, add this GitHub repository as a custom repository:
 3. Add the repository and download **Resideo Native**.
 4. Restart Home Assistant and add the integration under **Settings → Devices & services**.
 
-Use the custom-repository installation until HACS maintainers approve inclusion in the default catalog. See the [HACS custom repository guide](https://www.hacs.xyz/docs/faq/custom_repositories/) for help.
+If the integration already appears in your catalog, open it directly. See the [HACS custom repository guide](https://www.hacs.xyz/docs/faq/custom_repositories/) for help.
 
 ## Sign-in
 
@@ -568,11 +589,12 @@ One account poll serves all its thermostats for climate updates. Runtime reports
 
 ## Updating
 
-Back up Home Assistant and finish any unsaved schedule edits. If upgrading directly from 0.4.1b1, keep the time zone unchanged through the first complete report. See [runtime upgrade notes](docs/RUNTIME.md#missing-readings-and-upgrades).
+1. Back up Home Assistant, including settings. Finish any unsaved edits and keep the existing integration entry, entities and profiles.
+2. **Marketplace** users can install v0.5.3 from **Settings → Updates**. If you tested v0.5.3b1, turn off the repository's **Pre-release** switch for future stable updates. If you use **HACS**, install the Resideo Native update there.
+3. For a **manual install**, download [resideo_native_v0.5.3_home_assistant.zip](https://github.com/Kosztyk/resideo_native/releases/download/v0.5.3/resideo_native_v0.5.3_home_assistant.zip) and replace only `/config/custom_components/resideo_native/` with the extracted folder.
+4. Restart Home Assistant and refresh your browser or reopen the companion app. Check **Resideo schedules** against the official app. If a beta backup came from a partial week, export a new one from a complete schedule before using it.
 
-For manual installations, replace `/config/custom_components/resideo_native/` with the complete folder from the new release and restart Home Assistant. For HACS installations, use HACS to download the update and restart Home Assistant.
-
-Keep the existing account and entities. After restarting, hard-refresh the dashboard or reopen the companion app so the updated scheduler loads. Check the thermostat device for the new runtime sensors.
+If you need to revert, restore your pre-update Home Assistant backup. Restoring settings also rolls back other changes made since the backup. Any live routine changes remain in the Resideo cloud. See [Home Assistant backups](https://www.home-assistant.io/common-tasks/general/backups/) and [runtime upgrade notes](docs/RUNTIME.md#missing-readings-and-upgrades).
 
 ## Troubleshooting
 
@@ -591,7 +613,7 @@ Keep the existing account and entities. After restarting, hard-refresh the dashb
 | Thermostat displays a retained reading or a command is refused | Check `cloud_connected` and `data_stale` (when grace is enabled). Wait for a fresh observation; do not assume cached activity is current. |
 | Runtime totals are temporarily unavailable during startup | Wait for Core startup and Recorder commit recovery. Check `recorder_recovery_timing` and `pending_recorder_recovery`; do not clear historical statistics. |
 | Requests are rate limited | Wait for the server's retry period. Reloading an existing account preserves API and authentication deadlines. |
-| T9/T10 Permanent Hold is unconfirmed | Check the actual preset and both targets in the app before retrying. Confirmation needs two fresh readings at least 15 seconds apart. See the [T10 verification guide](docs/FLYCATCHER_HOLD.md). |
+| T9/T10 Permanent Hold is unconfirmed | Check the schedule type, preset and both targets in the app. Active Geofencing can cause a permanent request to come back as Temporary Hold. See the [T10 verification guide](docs/FLYCATCHER_HOLD.md). |
 | Hot-water schedule identity is rejected | Enable [optional identity diagnostics](docs/DHW_IDENTITY_DIAGNOSTICS.md), repeat the read and disable diagnostics after collecting the result. |
 | A command times out | Check the thermostat or official app before repeating it; a timed-out write may already have reached the device. |
 
@@ -660,7 +682,7 @@ for local results and separately attributed physical evidence. The
 [validation workflow](https://github.com/Kosztyk/resideo_native/actions/workflows/validate.yml)
 runs packaging, Python/HA, JavaScript/browser, HACS and Hassfest checks.
 The release workflow publishes only after successful validation of the current
-main commit; the release notes link the exact run and commit.
+main commit. The published release links the exact run and commit.
 
 ## License and attribution
 

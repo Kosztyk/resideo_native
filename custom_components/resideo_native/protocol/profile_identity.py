@@ -29,10 +29,16 @@ def schedule_evidence(target):
     return sorted(reported)
 
 
-def active_mode(raw, water):
+def active_mode(raw, water, device=None):
     mode = raw.get("scheduleType")
-    if raw.get("scheduleSubType") not in (None, "None", "EMEA"):
+    subtype = raw.get("scheduleSubType")
+    if subtype == "NA":
+        if water or mode != "Timed":
+            raise CommandError("North American profiles require a timed thermostat schedule")
+    elif subtype not in (None, "None", "EMEA"):
         raise CommandError("Profiles require a supported schedule format")
+    if not water and device is not None and device.dual_schedule != (subtype == "NA"):
+        raise CommandError("The schedule format does not match this thermostat")
     if mode == "Timed" and raw.get("timedSchedule") is None:
         raise CommandError(
             "The active timed routine is missing. Reload it before using profiles"
@@ -83,14 +89,18 @@ def _canonical(value):
     return value
 
 
-def _period(row, water, *, geofence=False):
+def _period(row, water, *, geofence=False, na=False):
     if water:
         return _normalized_times(row)
     row = _normalized_period(row)
-    if not geofence:
+    if na:
+        # The app treats omitted and null flags as enabled periods.
+        if row.get("isCancelled") is None:
+            row["isCancelled"] = False
+    elif not geofence:
         for key in ("periodType", "isCancelled"):
             row.pop(key, None)
-    if type(row.get("coolSetPoint")) in (int, float) and row["coolSetPoint"] == 0:
+    if not na and type(row.get("coolSetPoint")) in (int, float) and row["coolSetPoint"] == 0:
         row.pop("coolSetPoint")
     for key in ("fanSwitch", "priority", "schedSysSwitch"):
         if row.get(key) is None:
@@ -111,10 +121,20 @@ def fingerprint(scope, raw, water, days):
             k: _period(v, False, geofence=True) for k, v in geo.items() if v is not None
         }
     else:
+        # NA slots retain their identity and cancellation state, including
+        # the periods that the ordinary weekly editor omits from display.
+        na = raw.get("scheduleSubType") == "NA"
+        if na:
+            if len(days) != len(DAYS):
+                raise CommandError("North American profiles require a complete week")
+            mode = (mode, "NA")
         routine = {day: {"periods": []} for day in DAYS}
         for day in days:
             values = deepcopy(day)
-            rows = [_canonical(_period(row, water)) for row in values["periods"]]
+            rows = [
+                _canonical(_period(row, water, na=na))
+                for row in values["periods"]
+            ]
             values["periods"] = sorted(rows, key=_digest)
             routine[values.pop("day")] = values
     return _digest([scope, mode, _canonical(routine)])

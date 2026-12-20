@@ -1,4 +1,43 @@
-# Resideo Native v0.5.2 verification
+# Resideo Native v0.5.3 verification
+
+## What the tester confirmed
+
+The [issue #21 reporter](https://github.com/Kosztyk/resideo_native/issues/21#issuecomment-7856714088) saw **Open schedule** on v0.5.3b1, loaded a North American T6 Pro routine and confirmed that it matched the Resideo app. The report does not establish that all four properties were checked or that a live edit, profile application or scheduled transition succeeded. Release testing used simulated devices. It sent no commands to an installed thermostat.
+
+The [issue #20 follow-up](https://github.com/Kosztyk/resideo_native/issues/20#issuecomment-7778388122) documented five days of Permanent Hold on one T10 Pro with scheduling paused, including a restart. The [Geofencing test](https://github.com/Kosztyk/resideo_native/issues/20#issuecomment-7632981271) returned Temporary Hold. This supersedes the earlier open-status notes in the historical validation records. The test did not cover an active timed transition.
+
+## Release candidate checks
+
+| Local check | Result |
+| --- | --- |
+| Python 3.14.11, pinned Home Assistant 2026.10.2 | 1,442 tests and 133 subtests passed |
+| Python 3.14.11, Home Assistant 2026.12.2 compatibility run | 1,442 tests and 133 subtests passed |
+| Node.js 24 editor logic | 137 passed |
+| Chromium 158, simulated Home Assistant | 99 passed |
+| Component and changed Python test lint, compilation and repository packaging | Passed |
+
+The unchanged beta also passed 1,419 Python tests, 133 subtests, 135 editor tests and 99 browser checks. Additional regression cases cover incomplete backups, first-week profile creation, missing or conflicting device labels, automatic changeover limits, reactivated periods, target rounding and the Celsius input grid. Home Assistant HTTP tests cover the previous beta and stable editor URLs.
+
+The login test server now allows both IPv4 and IPv6 loopback. This resolves the 12 warnings seen when the beta's local login client tried IPv6. The separately installed December environment uses the October test plugin with the obsolete private logger import deferred until the unused logger helper is called. Home Assistant loads before pytest for compatibility with the December HTTP and schema modules. Pytest reported an assertion-rewriting warning for the already loaded anyio module. The compatibility run used the same tests and unmodified Home Assistant core.
+
+The [GitHub validation workflow](https://github.com/Kosztyk/resideo_native/actions/workflows/validate.yml?query=branch%3Amain) runs packaging, Python, editor and browser tests, HACS and Hassfest. The [v0.5.3 release](https://github.com/Kosztyk/resideo_native/releases/tag/v0.5.3) links the exact run and commit. See the [release notes](RELEASE_NOTES_0.5.3.md) for user-facing changes.
+
+## T6 Pro evidence
+
+The comparison used the supplied Resideo Android 6.21.2 APK, SHA-256 `07ebff6f684f49df74c3ffe5dfd86ecbdfd820674b06a3eb3cb1d5a5a9d2b6b8`. Neither the app nor its extracted files are included.
+
+| Android reference | Behavior checked |
+| --- | --- |
+| `y9/p.onData`, `y9/p.i`, `y9/p.h` | Read the existing subtype and serialize a Timed NA week for the selected thermostat |
+| `y9/w.l`, `la/c.t`, `ca/c.a` and `ca/c.b` | Default missing increments to 15 minutes, distinguish the 10-minute EMEA path, expand first-week templates |
+| `V9/a`, `Y9/a.a`, `Y9/a.c`, `Ja/f.F`, `ga/a` | Jasper named slots, active and cancelled periods, both setpoints and no free-form custom slot creation |
+| `ef/c.S` and `ef/c.A0` | Location template GET and thermostat schedule PUT |
+
+Automated coverage includes changing only cooling, mixed heating and cooling edits, time changes, disabled periods, Fahrenheit and Celsius conversions, device limits, template changes, profile persistence, identical names across properties, backups, stale revisions, mismatched readback, inactive routine preservation and existing T6R, T9/T10 and domestic hot-water behavior.
+
+The integration uses the Home Assistant editor. It requires a user to resolve conflicting targets before saving and keeps complete schedule deletion, dual-mode geofencing and status changes in the Resideo app. It cannot establish exact live payload compatibility without the affected device data.
+
+## Previous v0.5.2 verification
 
 The stable package retains the thermostat, scheduling, availability and Recorder logic of v0.5.2b8. Changes for promotion cover version identifiers, frontend compatibility, tests, documentation and the release workflow.
 

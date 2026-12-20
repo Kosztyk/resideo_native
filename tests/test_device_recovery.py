@@ -5,13 +5,17 @@ from copy import deepcopy
 from datetime import timedelta
 from unittest.mock import AsyncMock
 
+import test_homeassistant as fixtures
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import async_fire_time_changed
 
-from test_homeassistant import client, custom_integrations, entry
 from custom_components.resideo_native.protocol import CannotConnect, NativeClient
 from custom_components.resideo_native.protocol.device import Thermostat
+
+client = fixtures.client
+entry = fixtures.entry
+custom_integrations = fixtures.custom_integrations
 
 
 async def test_geofencing_recovers_after_first_schedule_read_fails(hass, entry, client):
@@ -52,8 +56,12 @@ async def test_editor_tracks_parent_availability_and_capability(hass, entry, cli
     device.raw["isAlive"] = True
     device.thermostat["allowedModes"].append("Cool")
     update(client.devices)
+    assert hass.states.get(entity).state == "Open"
+    device.thermostat["allowedModes"].remove("Heat")
+    update(client.devices)
     assert hass.states.get(entity).state == "unavailable"
     device.thermostat["allowedModes"].remove("Cool")
+    device.thermostat["allowedModes"].append("Heat")
     update({})
     assert hass.states.get(entity).state == "unavailable"
     update(client.devices)

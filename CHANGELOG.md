@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.5.3](RELEASE_NOTES_0.5.3.md) — Stable
+
+- Add North American timed schedules and profiles for compatible Jasper T6 Pro thermostats. The [issue #21 reporter](https://github.com/Kosztyk/resideo_native/issues/21#issuecomment-7856714088) confirmed schedule display and agreement with the app.
+- Prevent missing days becoming blank days in backups and require all four named slots per day when creating a first schedule from a saved profile.
+- Check time increments on reactivation, align Celsius controls, verify converted temperatures and block automatic changeover writes when the minimum temperature gap is unknown.
+- Preserve conflicting model evidence across partial polls and keep v0.5.3b1 dashboard links working.
+
+## [0.5.3b1](RELEASE_NOTES_0.5.3b1.md) — GitHub prerelease
+
+- Add North American timed schedules and profiles for dual-mode Jasper T6 Pro thermostats in [issue #21](https://github.com/Kosztyk/resideo_native/issues/21).
+- Preserve both targets and disabled named slots. Review the selected thermostat by entity ID when multiple properties use the same name.
+- Validate one device and location per save, compare the cloud readback and retain existing heating-only and hot-water behavior.
+
 ## [0.5.2](RELEASE_NOTES_0.5.2.md) — Stable
 
 - Extend offline grace to incomplete or missing thermostat observations. Restore compatible Jasper hot-water schedules and add optional identity diagnostics.

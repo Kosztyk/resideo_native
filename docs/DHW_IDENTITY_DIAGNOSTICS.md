@@ -1,4 +1,4 @@
-# Hot-water schedule identity diagnostics (v0.5.2)
+# Hot-water schedule identity diagnostics (v0.5.3)
 
 A successful HTTP 200 response does not establish that the schedule belongs to the requested thermostat or hot-water zone. The legacy Jasper DHW schedule endpoint continues to use the parent thermostat's device ID. The existing identity validator checks recognized explicit identity fields in the response root, `timedSchedule` and `geoFenceSchedule`.
 
@@ -8,7 +8,7 @@ On December 9 at 09:02 UTC Ryan reported two rejections of root `deviceID`: none
 
 ## Collect the evidence without changing the schedule
 
-1. Install v0.5.2, restart Home Assistant, and confirm the integration diagnostics show `integration_version: 0.5.2`. Keep the account, saved profiles, poll interval and offline grace setting.
+1. Install v0.5.3, restart Home Assistant, and confirm the integration diagnostics show `integration_version: 0.5.3`. Keep the account, saved profiles, poll interval and offline grace setting.
 2. In **Settings → Devices & services → Resideo Native → Configure**, enable **Enable hot-water schedule identity diagnostics (optional)** and save. The same option is available in Resideo schedules → Integration settings. It is disabled by default and enabling/disabling it reloads the account. Once enabled, the rejection history is collected without requiring debug logging. Debug logging is optional.
 3. Open the **hot-water** schedule card in Resideo schedules. Alternatively, use **Developer Tools → Actions** and run the read-only action below with your actual water heater entity. Do not send a write or change the schedule to reproduce the error.
 

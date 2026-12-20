@@ -22,14 +22,31 @@ const hot=()=>Object.fromEntries(DAYS.map(d=>[d,[{time:'07:00:00',state:'On'},{t
 const make=(days,kind='heating')=>({revision:'r0',days,schedule_kind:kind,schedule_type:'Timed',temperature_unit:kind==='heating'?'Celsius':null,temperature_limits:[5,35],write_supported:true,requires_full_week:false,requires_conversion:false,max_periods_per_day:6,schedule_controls_supported:kind==='heating',schedule_following:kind==='heating'?true:null,schedule_enabled:kind==='heating'?true:null,geofence_settings:null,verification_status:'verified'});
 const stores={'climate.upstairs':make(heat()),'climate.downstairs':{...make({}),schedule_type:'Geofence',requires_conversion:true,requires_full_week:true,geofence_settings:{home_temperature:20,away_temperature:16,has_sleep:false}},'water_heater.hot_water':make(hot(),'hot_water'),'climate.other_account':make(heat())};
 stores['climate.upstairs'].days.Tuesday=[];
+if(new URLSearchParams(location.search).get('config_entry')==='t6-properties'){
+  for(const [index,property] of ['lake','city','valley','coast'].entries()){
+    const days=Object.fromEntries(DAYS.map(day=>[day,[
+      {time:'06:00:00',period_type:'Wake',temperature:68,cool_temperature:75+index},
+      {time:'22:00:00',period_type:'Sleep',temperature:65,cool_temperature:76}
+    ]]));
+    stores['climate.'+property]={
+      ...make(days),revision:'rev-'+property,dual_setpoints:true,temperature_unit:'Fahrenheit',
+      temperature_limits:[50,90],cool_temperature_limits:[60,99],minimum_setpoint_gap:3,
+      time_step_minutes:15,period_types:['Wake','Away','Home','Sleep'],max_periods_per_day:4,
+      minimum_weekday_days:0,minimum_weekend_days:0,
+      grouping_keys:Object.fromEntries(DAYS.map(day=>[day,['','']])),
+      schedule_controls_supported:false,native_schema:{schedule_subtype:'NA'}
+    };
+  }
+}
 window.__test={stores,calls:[],optionCalls:[],failNext:false,unconfirmedNext:false,failSidebarNext:false,options:JSON.parse(sessionStorage.getItem('resideo-options') || 'null') || {poll_interval:60,default_hold:'TemporaryHold',show_schedule_sidebar:false,offline_grace_period:0}};
 const states=Object.fromEntries(Object.keys(stores).map(id=>[id,{
   entity_id:id, state:id.startsWith('water_heater.')?'auto':'heat',
-  attributes:{friendly_name:id.split('.')[1],hvac_modes:['off','heat'],model:'Jasper',device_type:'Jasper'}
+  attributes:{friendly_name:id.split('.')[1],hvac_modes:['off','heat'],model:'Jasper',device_type:'Jasper',
+    ...(stores[id].dual_setpoints?{friendly_name:'Hall',model:'T6 Pro',hvac_modes:['off','heat','cool','heat_cool'],schedule_supported:true}:{})}
 }]));
 const registry=Object.keys(stores).map(entity_id=>({
   entity_id,unique_id:'uid-'+entity_id,platform:'resideo_native',disabled_by:null,device_id:entity_id.split('.')[1],
-  config_entry_id:entity_id==='climate.other_account'?'account-b':'account-a'
+  config_entry_id:stores[entity_id].dual_setpoints?'t6-properties':entity_id==='climate.other_account'?'account-b':'account-a'
 }));
 const devices=Object.fromEntries(registry.map(e=>[e.device_id,{id:e.device_id,model:'Jasper',manufacturer:'Resideo',identifiers:[['resideo_native',e.device_id]]}]));
 window.__test.registry=registry;
@@ -49,7 +66,16 @@ const connection={async sendMessagePromise(req){
    const target=req.service==='set_heating_schedule_mode'?data.mode:'Timed';
    if(req.service==='set_heating_schedule_mode' && !data.confirm_change)throw new Error('Confirmation required');
    if(target==='Geofence'){store.geofence_settings={...store.geofence_settings,...data.geofence,has_sleep:Object.hasOwn(data.geofence,'sleep')?data.geofence.sleep!==null:!!store.geofence_settings?.has_sleep};store.days={};}
-   else {const changes=Object.fromEntries(Object.entries(data.days).map(([day,periods])=>[day,periods.map(({source_time,source_index,...period})=>period)]));const days={...store.days,...changes};if(id.startsWith('climate.') && (!DAYS.slice(0,5).some(d=>days[d]?.length) || !DAYS.slice(5).some(d=>days[d]?.length)))throw new Error('Keep a weekday and weekend day');store.days=days;}
+   else {
+     const changes=Object.fromEntries(Object.entries(data.days).map(([day,periods])=>[day,periods.map(({source_time,source_index,...period})=>period)]));
+     const days={...store.days,...changes};
+     if(store.dual_setpoints){
+       if(!DAYS.some(day=>days[day]?.length))throw new Error('Keep at least one active period');
+     }else if(id.startsWith('climate.') && (!DAYS.slice(0,5).some(d=>days[d]?.length) || !DAYS.slice(5).some(d=>days[d]?.length))){
+       throw new Error('Keep a weekday and weekend day');
+     }
+     store.days=days;
+   }
    if(states['switch.upstairs_geofencing'] && id==='climate.upstairs')states['switch.upstairs_geofencing'].state=target==='Geofence'?'on':'off';store.schedule_type=target;store.requires_conversion=target==='Geofence';store.requires_full_week=target==='Geofence';
   }
   store.revision='r'+window.__test.calls.length;
@@ -1333,9 +1359,7 @@ try {
  // Exercise the real scheduler with the same response envelope as the HA
  // profile service. Each target owns its snapshots. Cloud writes are counted
  // separately so editing a saved copy can never silently become a live save.
- const profilesPage=await newPage('config_entry=account-a',320);
- await card(profilesPage,upstairs).waitFor();
- await profilesPage.evaluate(()=>{
+ const setupProfiles=scope=>scope.evaluate(()=>{
    const api=window.__hass.connection, send=api.sendMessagePromise.bind(api);
    const local=new Map(), state=window.__test;
    state.profileCalls=[];state.profileWrites=0;
@@ -1360,6 +1384,10 @@ try {
        delete draft.profiles;
        draft.revision='saved-'+tag;
        Object.assign(draft.days,data.days);
+       if(draft.dual_setpoints && draft.schedule_type==='None' && data.days){
+         draft.schedule_type='Timed';draft.requires_full_week=false;
+         delete draft.template_days;
+       }
        if(data.geofence)Object.assign(draft.geofence_settings,data.geofence);
        saved.set(name || profile,{version:tag,schedule:draft});
      }else if(op==='duplicate'||op==='rename'){
@@ -1384,7 +1412,175 @@ try {
      return {response:{[id]:structuredClone({...answer,profiles:cloud.profiles})}};
    };
  });
- const pp=profilesPage;
+ const t6=await newPage('config_entry=t6-properties',375);
+ const lake='climate.lake',city='climate.city';
+ await card(t6,lake).waitFor();
+ await setupProfiles(t6);
+ assert.equal(await t6.locator('[data-open]').count(),4);
+ for(const button of await t6.locator('[data-open]').all()){
+   assert.ok(await button.isEnabled());
+   assert.match(await button.innerText(),/Heating and cooling/i);
+   assert.ok(await button.getByText(await button.getAttribute('data-open'),{exact:true}).isVisible());
+ }
+ assert.equal(await t6.evaluate(()=>window.__test.calls.length),0);
+ const otherProperties=()=>t6.evaluate(()=>['city','valley','coast'].map(name=>window.__test.stores['climate.'+name]));
+ const untouched=await otherProperties();
+ await card(t6,lake).click();
+ await ready(t6);
+ assert.equal(await week(t6,'day').count(),1);
+ // On phone screens the picker must leave space for the label, even with no saved profiles.
+ assert.ok(await t6.locator('[data-profile=create]').first().evaluate(button=>button.clientHeight<80));
+ assert.equal(await control(t6,'geofence').count(),0);
+ assert.equal(await control(t6,'status').count(),0);
+ assert.match(await t6.locator('.rw-periods').innerText(),/Heat 68 °F.*Cool 75 °F/);
+ await expectNoOverflow(t6);
+ await individual(t6);
+ const wake=await edit(t6);
+ assert.equal(await wake.getByLabel('Period',{exact:true}).inputValue(),'Wake');
+ assert.ok(await wake.getByLabel('Period',{exact:true}).isDisabled());
+ await setStart(wake,'06:15');
+ await wake.getByLabel('Heat temperature').fill('69');
+ await wake.getByLabel('Cool temperature').fill('71');
+ await wake.locator('[data-apply]').click();
+ await wake.getByText(/at least 3° above heating/).first().waitFor();
+ assert.equal((await writeCalls(t6)).length,0);
+ await wake.getByLabel('Cool temperature').fill('77');
+ await wake.locator('[data-apply]').click();
+ await week(t6,'add').click();
+ const away=dialog(t6);
+ assert.deepEqual(await away.getByLabel('Period',{exact:true}).locator('option').allTextContents(),['Away','Home']);
+ await away.getByLabel('Period',{exact:true}).selectOption('Away');
+ await setStart(away,'08:30');
+ await away.getByLabel('Heat temperature').fill('63');
+ await away.getByLabel('Cool temperature').fill('81');
+ await away.locator('[data-apply]').click();
+ await act(t6,'review').click();
+ assert.deepEqual(await reviewedDays(t6),['Monday']);
+ assert.match(await t6.locator('.modal').innerText(),/Hall · climate\.lake/);
+ assert.match(await t6.locator('.reviewday').innerText(),/Wake.*Heat 69°.*Cool 77°/);
+ assert.match(await t6.locator('.reviewday').innerText(),/Away.*Heat 63°.*Cool 81°/);
+ await expectNoOverflow(t6);
+ assert.equal((await writeCalls(t6)).length,0);
+ await save(t6);
+ const t6Write=await lastWrite(t6);
+ assert.equal(t6Write.service,'set_heating_schedule');
+ assert.equal(t6Write.target.entity_id,lake);
+ assert.equal(t6Write.service_data.expected_revision,'rev-lake');
+ assert.deepEqual(t6Write.service_data.days,{Monday:[
+   {time:'06:15',period_type:'Wake',temperature:69,cool_temperature:77},
+   {time:'08:30',period_type:'Away',temperature:63,cool_temperature:81},
+   {time:'22:00',period_type:'Sleep',temperature:65,cool_temperature:76}
+ ]});
+ assert.equal((await writeCalls(t6)).length,1);
+ assert.deepEqual(await otherProperties(),untouched);
+ pass('four T6 Pros open without writes, enforce the deadband and review both targets before saving one property');
+
+ const coolingEdit=await edit(t6);
+ await coolingEdit.getByLabel('Cool temperature').fill('78');
+ await coolingEdit.locator('[data-apply]').click();
+ await t6.locator('[data-profile=create]').first().click();
+ await dialog(t6).locator('[name=profile]').fill('Summer');
+ await dialog(t6).locator('[data-profile-confirm]').click();
+ const profileDraft=await t6.evaluate(()=>window.__test.profileCalls.at(-1));
+ assert.equal(profileDraft.id,lake);
+ assert.equal(profileDraft.days.Monday[0].cool_temperature,78);
+ assert.equal((await routine(t6,lake)).days.Monday[0].cool_temperature,77);
+ await t6.locator('[data-profile=apply]').click();
+ assert.equal(await dialog(t6).locator('.reviewday').count(),7);
+ assert.match(await dialog(t6).locator('.reviewday').first().innerText(),/Wake.*Heat 69 °F.*Cool 78 °F/);
+ assert.equal(await t6.evaluate(()=>window.__test.profileWrites),0);
+ await dialog(t6).locator('[data-profile-confirm]').click();
+ assert.equal(await t6.evaluate(()=>window.__test.profileWrites),1);
+ assert.equal((await routine(t6,lake)).days.Monday[0].cool_temperature,78);
+ assert.deepEqual(await otherProperties(),untouched);
+ await goBack(t6);
+ await card(t6,city).click();
+ await ready(t6);
+ assert.ok(await t6.locator('[data-profile-picker]').isDisabled());
+ assert.match(await t6.locator('.rw-periods').innerText(),/Heat 68 °F.*Cool 76 °F/);
+ pass('T6 Pro cooling-only profile changes stay local until reviewed and remain isolated by thermostat');
+ await control(t6,'backup').click();
+ const downloadT6=t6.waitForEvent('download');
+ await act(t6,'export').click();
+ const t6Backup=JSON.parse(fs.readFileSync(await (await downloadT6).path(),'utf8'));
+ assert.equal(t6Backup.schedule_kind,'heat_cool');
+ assert.deepEqual(t6Backup.days.Monday[0],{time:'06:00',period_type:'Wake',temperature:68,cool_temperature:76});
+ await goBack(t6);
+ await goBack(t6);
+ await t6.evaluate(()=>{
+   for(const name of ['valley','coast']){
+     const store=window.__test.stores['climate.'+name];
+     for(const rows of Object.values(store.days))rows.splice(1,0,
+       {time:'08:00:00',period_type:'Away',temperature:62,cool_temperature:82},
+       {time:'18:00:00',period_type:'Home',temperature:69,cool_temperature:75});
+     Object.assign(store,{template_days:store.days,days:{},grouping_keys:{},schedule_type:'None',requires_full_week:true});
+   }
+ });
+ await card(t6,'climate.valley').click();
+ await control(t6,'create').click();
+ await ready(t6);
+ assert.match(await t6.locator('.rw-periods').innerText(),/Heat 68 °F.*Cool 77 °F/);
+ assert.equal(await week(t6,'edit').count(),4);
+ await week(t6,'grouped').click();
+ await act(t6,'manual-week').click();
+ await day(t6,'Monday').click();
+ assert.equal(await t6.locator('[data-field=cool_temperature]').first().inputValue(),'77');
+ await t6.locator('[data-field=cool_temperature]').first().fill('80');
+ await expectNoOverflow(t6);
+ await act(t6,'visual-week').click();
+ await act(t6,'review').click();
+ assert.deepEqual(await reviewedDays(t6),allDays);
+ assert.ok(await act(t6,'save').isDisabled());
+ assert.equal((await writeCalls(t6)).length,1);
+ await t6.locator('#confirm-conversion').check();
+ await save(t6);
+ const firstWeek=await lastWrite(t6);
+ assert.equal(firstWeek.service,'set_heating_schedule');
+ assert.equal(firstWeek.target.entity_id,'climate.valley');
+ assert.equal(firstWeek.service_data.expected_revision,'rev-valley');
+ for(const name of allDays)assert.deepEqual(firstWeek.service_data.days[name][0],
+   {time:'06:00',period_type:'Wake',temperature:68,cool_temperature:name==='Monday'?80:77});
+ pass('a T6 Pro template survives manual editing and requires explicit confirmation before creating the week');
+ await goBack(t6);
+ await card(t6,'climate.coast').click();
+ await t6.getByRole('button',{name:'Import backup'}).click();
+ await t6.locator('#file').setInputFiles({name:'t6.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(t6Backup))});
+ await t6.getByText(/Backup imported into draft only/).waitFor();
+ await t6.locator('[data-profile=create]').first().click();
+ await dialog(t6).locator('[name=profile]').fill('First week');
+ await dialog(t6).locator('[data-profile-confirm]').click();
+ assert.equal((await routine(t6,'climate.coast')).schedule_type,'None');
+ await t6.locator('[data-profile=apply]').click();
+ assert.match(await dialog(t6).innerText(),/Creates a timed schedule/);
+ assert.equal(await t6.evaluate(()=>window.__test.profileWrites),1);
+ await dialog(t6).locator('[data-profile-confirm]').click();
+ assert.equal(await t6.evaluate(()=>window.__test.profileWrites),2);
+ assert.equal((await writeCalls(t6)).length,2);
+ const firstProfile=await routine(t6,'climate.coast');
+ assert.equal(firstProfile.schedule_type,'Timed');
+ assert.deepEqual(firstProfile.days,t6Backup.days);
+ pass('a named heat/cool backup can become a first local profile before creating a schedule in Resideo');
+ await t6.evaluate(()=>{
+   const store=window.__test.stores['climate.coast'];
+   delete store.days.Sunday;
+   store.write_supported=false;
+   store.read_only_reason='The cloud did not return a complete seven-day schedule.';
+ });
+ await act(t6,'load').click();
+ await t6.getByText(/did not return a complete seven-day schedule/).waitFor();
+ assert.equal(await week(t6,'edit').count(),0);
+ assert.ok(await t6.locator('[data-profile=apply]').isDisabled());
+ await control(t6,'backup').click();
+ assert.ok(await act(t6,'export').isDisabled());
+ assert.ok(await act(t6,'import').isDisabled());
+ await t6.getByText(/complete seven-day schedule/).waitFor();
+ assert.equal((await writeCalls(t6)).length,2);
+ await t6.close();
+ pass('an incomplete NA week stays read-only and cannot be exported with a missing day cleared');
+
+ const pp=await newPage('config_entry=account-a',320);
+ await card(pp,upstairs).waitFor();
+ await setupProfiles(pp);
  const profileButton=op=>pp.locator('[data-profile="'+op+'"]').first();
  const profilePick=pp.locator('[data-profile-picker]'), match=pp.locator('[data-profile-active]');
  const confirmProfile=async (op,name)=>{

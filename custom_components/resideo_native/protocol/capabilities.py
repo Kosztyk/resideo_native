@@ -11,6 +11,7 @@ from .device import (
     FAHRENHEIT_WIRE_MODELS,
     FLYCATCHER_MODEL_NAMES,
     GENERIC_DEVICE_TYPES,
+    OTHER_SCHEDULE_MODELS,
     Thermostat,
 )
 from .rooms import discover_group_ids
@@ -25,6 +26,20 @@ _FLYCATCHER_HASHES = {
 _FAHRENHEIT_HASHES = {
     sha256(value.encode()).hexdigest() for value in FAHRENHEIT_WIRE_MODELS
 }
+_JASPER_HASH = sha256(b"jasper").hexdigest()
+_OTHER_MODEL_HASHES = (_FAHRENHEIT_HASHES - {_JASPER_HASH}) | {
+    sha256(value.encode()).hexdigest() for value in OTHER_SCHEDULE_MODELS
+}
+
+
+def _dual_family_conflict(record: dict[str, Any]) -> bool:
+    """Missing labels cannot undo a known contradiction or grant Jasper support."""
+    identity = record.get("identity")
+    return (
+        not isinstance(identity, dict)
+        or identity.get("type", _JASPER_HASH) != _JASPER_HASH
+        or (isinstance(model := identity.get("model"), str) and model in _OTHER_MODEL_HASHES)
+    )
 
 
 def _note_group(record: dict[str, Any], group: int) -> None:
@@ -158,6 +173,7 @@ class DeviceCapabilities:
                 known.pop("type", None)
                 known.pop("model", None)
         known.update(observed)
+        device.retained_dual_conflict = _dual_family_conflict(record)
         if device.has_flycatcher_evidence:
             record["requires_flycatcher_controls"] = True
         if record.get("requires_flycatcher_controls") is True:
@@ -223,8 +239,13 @@ class DeviceCapabilities:
 
     def permits_heating_schedule(self, device: Thermostat) -> bool:
         """A newer location read can veto a still-published older snapshot."""
-        if not device.heating_only:
-            return False
+        return device.heating_only and self._schedule_modes_match(device, dual=False)
+
+    def permits_dual_schedule(self, device: Thermostat) -> bool:
+        """Only explicit Heat and Cool declarations qualify a Jasper thermostat."""
+        return device.dual_schedule and self._schedule_modes_match(device, dual=True)
+
+    def _schedule_modes_match(self, device: Thermostat, *, dual: bool) -> bool:
         record = self._records.get(sha256(device.device_id.encode()).hexdigest())
         if record is None:
             return True
@@ -234,7 +255,8 @@ class DeviceCapabilities:
             and isinstance(modes := record.get("modes"), list)
             and all(isinstance(mode, str) for mode in modes)
             and set(modes) == set(device.effective_modes)
-            and not record.get("observed_cooling")
+            and not record.get("requires_flycatcher_controls" if dual else "observed_cooling")
+            and (not dual or not _dual_family_conflict(record))
         )
 
     def note_room_group(self, device: Thermostat, group: int) -> None:

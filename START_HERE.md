@@ -1,16 +1,22 @@
-# Resideo Native 0.5.2
+# Resideo Native 0.5.3
 
-Follow the [release notes](RELEASE_NOTES_0.5.2.md). The optional [DHW identity diagnostics](docs/DHW_IDENTITY_DIAGNOSTICS.md) are disabled by default. Read the model-specific hold behavior before changing the fan. Keep the existing account, profiles and Recorder history when upgrading.
+For a new installation, follow [Setup](README.md#installation). For an existing installation, follow [Updating](README.md#updating). Keep your account, stored profiles and Recorder history. Restart Home Assistant and refresh the browser after the update.
+
+## North American T6 Pro
+
+1. Open **Resideo schedules** at `/resideo-schedules`. Use **Show entity IDs** to check the property, then choose **Open schedule** on a **Heating and cooling** card.
+2. Compare the times and both temperatures with the Resideo app. **Save as profile** makes a local copy. You can stop here if you only need a backup or use **Follow schedule** to clear holds.
+3. To change the weekly routine, check each affected day before saving. Applying a profile can replace the whole week. Use the official app to change schedule type or switch scheduling on or off.
+
+See [T6 Pro schedules](docs/SCHEDULES.md#north-american-t6-pro) and [release notes](RELEASE_NOTES_0.5.3.md).
 
 ## FlyCatcher hold and mode sequencing
 
-For T9/T10, see the [hold and command-confirmation guide](docs/FLYCATCHER_HOLD.md). Mode, temperature and preset actions now wait for fresh confirmation before returning success. Standalone preset changes use the APK-backed hold-only endpoint; temperature writes use native schedule-dependent hold semantics. Permanent Hold requires two matching observations. Test through a schedule change before relying on it for unattended use. Jasper normal request payloads and refresh behavior are unchanged; stricter fresh-data safety applies to all models.
+For T9/T10, see the [hold and command-confirmation guide](docs/FLYCATCHER_HOLD.md). Mode, temperature and preset actions now wait for fresh confirmation before returning success. Standalone preset changes use the APK-backed hold-only endpoint; temperature writes use native schedule-dependent hold semantics. Permanent Hold requires two matching observations. A T10 Pro tester verified persistence with scheduling paused. Active Geofencing returned Temporary Hold on that device. For a timed schedule, test through a schedule change before relying on it for unattended use. Jasper normal request payloads and refresh behavior are unchanged; stricter fresh-data safety applies to all models.
 
 ## Offline grace period and startup recovery
 
-For brief offline interruptions, enable **Offline grace period** under **Settings → Devices & services → Resideo Native → Configure** (or the scheduler's integration settings). The default is 0 seconds (disabled). Try 90 seconds with a 30-second refresh interval. Retained values are marked stale; commands still require fresh connectivity. This release extends the window to previously known parent records that are temporarily absent or incomplete, including missing temperature units, malformed connectivity and essential heating data. An independently valid DHW zone stays fresh when only heating values are incomplete. Retain your existing account and settings. See the [configuration guide](docs/OFFLINE_GRACE.md). Initial schedule reads no longer block registration; cumulative runtime recovery waits for Core startup and retains its Recorder safety checks.
-
-For a first installation, follow the [setup guide](README.md#installation). To update, back up Home Assistant and replace the complete `/config/custom_components/resideo_native/` folder from the installation ZIP. Restart Home Assistant and hard-refresh the dashboard. Keep your existing account and entities.
+For brief offline interruptions, enable **Offline grace period** under **Settings → Devices & services → Resideo Native → Configure** (or the scheduler's integration settings). The default is 0 seconds (disabled). Try 90 seconds with a 30-second refresh interval. Retained values are marked stale; commands still require fresh connectivity. The window also covers previously known parent records that are temporarily absent or incomplete, including missing temperature units, malformed connectivity and essential heating data. An independently valid DHW zone stays fresh when only heating values are incomplete. Retain your existing account and settings. See the [configuration guide](docs/OFFLINE_GRACE.md). Initial schedule reads no longer block registration; cumulative runtime recovery waits for Core startup and retains its Recorder safety checks.
 
 ## Named schedules and automations
 
@@ -37,12 +43,12 @@ reports a boolean `fanRunning`, a separate Fan running binary sensor appears. Th
 
 ## Schedule editor and hot water
 
-Beta 6 addresses the reported unmatched root identifier on legacy T6R DHW schedules. First read the schedule and compare with the official app; then make and verify a single reversible change. Keep the existing optional diagnostics preference. See [DHW compatibility and retest](docs/DHW_IDENTITY_DIAGNOSTICS.md).
+For legacy T6R hot water, compare the loaded schedule with the Resideo app. Leave optional identity diagnostics disabled unless you need to investigate a rejected schedule. See [DHW compatibility and retest](docs/DHW_IDENTITY_DIAGNOSTICS.md).
 
 1. After installing the update, restart Home Assistant and refresh the browser.
 2. Open **Resideo schedules** and select the thermostat or hot-water card. You can also open a thermostat directly through its **Schedule editor** entity under **Settings → Devices & services → Resideo Native**.
 3. Choose matching days to edit together, select one exception, or copy a routine to different days. For heating, enter a time and temperature. For hot water, select the On and Off times. Review the affected days and confirm the save.
-4. On a supported thermostat, open Geofencing setup to edit Home, Away and optional Sleep. Returning to Timed requires a week to review. A timed JSON backup is useful if the cloud omits the inactive week.
-5. Use Pause/Resume for native heating schedule status. The account settings include the optional sidebar shortcut, refresh interval and default hold.
+4. On a heating-only Jasper thermostat, open Geofencing setup to edit Home, Away and optional Sleep. Returning to Timed requires a week to review. A timed JSON backup is useful if the cloud omits the inactive week.
+5. Use Pause/Resume on heating-only Jasper thermostats for native scheduling status. The account settings include the optional sidebar shortcut, refresh interval and default hold.
 
-The device's **Switch to Geofencing** switch opens a setup popup over the current HA page. Phone geofence registration and location permissions are managed in the official app. [Scheduler guide](docs/SCHEDULES.md)
+On a heating-only Jasper thermostat, **Switch to Geofencing** opens a setup popup over the current HA page. Phone geofence registration and location permissions are managed in the official app. [Scheduler guide](docs/SCHEDULES.md)

@@ -14,7 +14,9 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 from test_protocol import locations
 
 from custom_components.resideo_native.const import VERSION
-from custom_components.resideo_native.diagnostics import async_get_config_entry_diagnostics
+from custom_components.resideo_native.diagnostics import (
+    async_get_config_entry_diagnostics,
+)
 from custom_components.resideo_native.protocol import (
     AuthenticationError,
     InteractionRequired,
@@ -258,7 +260,7 @@ async def test_account_flow_stores_tokens_and_no_password(hass, client):
         await hass.async_block_till_done()
 
 
-@pytest.mark.usefixtures("socket_enabled")
+@pytest.mark.usefixtures("local_http_server")
 async def test_account_flow_completes_redirected_login_without_pasting_a_url(hass, client):
     import base64
     import hashlib
@@ -600,7 +602,8 @@ async def test_reauth_rejects_a_different_resideo_account(hass, entry, client):
 async def test_wireless_room_entities_share_sensor_device_linked_to_thermostat(
     hass, entry, client, caplog,
 ):
-    from homeassistant.helpers import device_registry as dr, entity_registry as er
+    from homeassistant.helpers import device_registry as dr
+    from homeassistant.helpers import entity_registry as er
 
     from custom_components.resideo_native.protocol.rooms import parse_room_response
 
@@ -648,6 +651,7 @@ async def test_wireless_room_entities_share_sensor_device_linked_to_thermostat(
 async def test_jasper_fan_service_and_external_updates(hass, entry, client):
     from homeassistant.components.climate import ClimateEntityFeature
     from homeassistant.helpers.aiohttp_client import async_get_clientsession
+
     from custom_components.resideo_native.protocol import NativeClient, ResideoAuth
 
     coordinator = entry.runtime_data

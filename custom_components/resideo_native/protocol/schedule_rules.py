@@ -15,6 +15,16 @@ WEEK_COVERAGE_ERROR = (
 )
 
 
+def time_value(value):
+    if not isinstance(value, str) or not re.fullmatch(
+        r"(?:[01]\d|2[0-3]):[0-5]\d(?::00)?", value
+    ):
+        raise CommandError(
+            "Use local wall-clock times HH:MM, with optional :00 seconds"
+        )
+    return value[:5] + ":00"
+
+
 def _match_unordered(expected, actual, matches):
     """Assign distinct returned rows, even when some have additional fields."""
     if not isinstance(actual, list) or len(expected) != len(actual):

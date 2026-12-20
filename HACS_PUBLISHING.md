@@ -1,9 +1,9 @@
-# Publishing Resideo Native v0.5.2
+# Publishing Resideo Native v0.5.3
 
-The source archive is prepared for the stable release. The install archive contains the integration folder only. HACS reads the integration from the tagged source tree.
+The [validation workflow](.github/workflows/validate.yml) checks packaging, Python and Home Assistant, the editor and browser, HACS, and Hassfest. The [stable release workflow](.github/workflows/release.yml) accepts version 0.5.3 only. It requires all five jobs to pass on the current main commit. It skips an existing release and rejects an existing tag on a different commit.
 
-Before pushing, review the changes against the current main branch. A push to main can publish this release automatically. The [validation workflow](.github/workflows/validate.yml) checks packaging, Python and Home Assistant, the editor and browser, HACS, and Hassfest.
+The v0.5.3b1 publication job remains on the beta branch. The stable workflow uses the [v0.5.3 release notes](RELEASE_NOTES_0.5.3.md) and attaches the validated commit and run. It produces a source ZIP and `resideo_native_v0.5.3_home_assistant.zip` with SHA-256 checksums. The install ZIP starts with the `resideo_native/` folder. HACS uses the integration from the tag.
 
-The [release workflow](.github/workflows/release.yml) accepts version 0.5.2 only. It checks all five job conclusions and verifies that the validated commit is still the tip of main. It skips an existing release and rejects an existing tag on a different commit. It uses [the release notes](RELEASE_NOTES_0.5.2.md) and generates source and installation archives with SHA-256 checksums.
+After publishing, compare the main and tag commits, verify the release is stable, download both assets and check their contents and checksums. See [updating](README.md#updating) for Marketplace, HACS and manual upgrades.
 
-After publication, verify the release tag, assets and HACS availability. Keep issue #20 open until hardware evidence establishes whether Permanent Hold survives the next scheduled transition.
+Keep [issue #21](https://github.com/Kosztyk/resideo_native/issues/21) feedback on schedule display separate from physical write verification. The [T10 results](docs/FLYCATCHER_HOLD.md) cover Geofencing and paused scheduling. Timed transitions remain unverified.

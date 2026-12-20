@@ -1,4 +1,4 @@
-# Optional offline grace period (v0.5.2)
+# Optional offline grace period (v0.5.3)
 
 [Issue #19](https://github.com/Kosztyk/resideo_native/issues/19) describes brief Wi-Fi reconnects that can cause a thermostat to become unavailable even when the account poll succeeds. The related [issue #5](https://github.com/Kosztyk/resideo_native/issues/5) describes failed account polls affecting several entities. The feature is opt-in; it does not repair Wi-Fi or change the cloud polling interval.
 
@@ -46,7 +46,7 @@ This guard intentionally requires the option to be enabled, because disabled ent
 
 ## Physical test plan (issue #19)
 
-1. Install v0.5.2 over v0.5.1 or an earlier beta, retaining the account, profiles and Recorder history. Restart HA and confirm the integration version, all existing entities and controls, and the saved grace setting (0 for entries that have never enabled it).
+1. Install v0.5.3 over your current version, retaining the account, profiles and Recorder history. Restart HA and confirm the integration version, all existing entities and controls, and the saved grace setting (0 for entries that have never enabled it).
 2. Set 90 seconds with the existing 30-second poll interval. Confirm the thermostat reports `data_stale: false` and `cloud_connected: true` when online. Capture sanitized diagnostics and relevant timestamps; do not share raw tokens or device/account IDs.
 3. Observe one natural brief reconnect. Verify the last target, current temperature, mode and action remain displayed with stale metadata. If the device recovers within 90 seconds of the first observation, verify it never transitions to unavailable. A second thermostat should remain fresh. If applicable, check DHW separately.
 4. Observe a prolonged outage only if safe to do so. Verify unavailability after the configured deadline even without another successful poll, and no new deadline from repeated offline responses. Test an action in a controlled environment and verify it rejects while stale rather than queueing a command. Do not intentionally interrupt heating or safety equipment.

@@ -7,13 +7,12 @@ const escape = value => String(value ?? "").replace(/[&<>"']/g, char => (
 function scheduleSupport(isWater, attrs, model, parentModel, hasEditor) {
   if (typeof attrs.schedule_supported === "boolean") return attrs.schedule_supported;
   const modes = Array.isArray(attrs.hvac_modes) && attrs.hvac_modes.length ? attrs.hvac_modes : null;
-  if (!isWater && modes && (!modes.includes("heat") || modes.includes("cool"))) return false;
-  // The integration creates the editor sensor only for heating-only Jasper devices.
-  if (!isWater && hasEditor) return true;
+  if (!isWater && modes && !modes.includes("heat")) return false;
   if (isWater && Array.isArray(attrs.operation_list)) return attrs.operation_list.length > 0;
   const models = [attrs.device_type, attrs.device_model, model, parentModel].map(value => text(value).toLowerCase());
-  if (models.includes("jasper")) return isWater || modes ? true : null;
   if (models.some(name => name.startsWith("flycatcher") || ["storm", "focus pro", "houdini", "blackbeard"].includes(name))) return false;
+  if (!isWater && hasEditor) return true;
+  if (models.includes("jasper")) return isWater || modes ? true : null;
   // Older entities may have only a friendly name. A schedule GET determines support.
   return null;
 }
@@ -53,12 +52,19 @@ export function scheduleCardsFromStates(hass, rows) {
     const stale = attrs.data_stale === true || attrs.offline_grace_active === true;
     const available = !stale && attrs.cloud_connected !== false && !["unknown", "unavailable"].includes(state.state);
     cards.set(id, {
-      id, name, model, kind: isWater ? "Hot water" : "Heating", available, stale,
+      id, name, model, available, stale,
+      kind: isWater ? "Hot water" : Array.isArray(attrs.hvac_modes) && attrs.hvac_modes.includes("cool")
+        ? "Heating and cooling" : "Heating",
       entryId: text(row.config_entry_id), uniqueId: text(row.unique_id) || text(row.id), deviceId: text(row.device_id),
       displayTemperature: available && Number.isFinite(attrs.current_temperature) ? attrs.current_temperature : null,
       supported: scheduleSupport(isWater, attrs, model, parentModel, editors.has(row.config_entry_id + "/" + row.device_id)),
     });
   }
+  // Two properties can expose the same thermostat name. Keep the local HA
+  // entity visible in the picker and in the final confirmation for both.
+  const counts = new Map();
+  for (const {name} of cards.values()) counts.set(name,(counts.get(name) || 0)+1);
+  for (const card of cards.values()) if (counts.get(card.name)>1) card.duplicateName=true;
   return [...cards.values()].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
 }
 
@@ -88,11 +94,11 @@ function cardHTML(card) {
   const art = water
     ? '<span class="tank"><i class="gauge"></i><i class="pipes"></i></span>'
     : '<span class="thermo"><span class="glass"><span class="digits">' + temperature + '</span></span><i class="points"></i></span>';
-  return `<button type="button" class="card ${water ? "dhw" : "heat"}" data-open="${escape(card.id)}" ${disabled ? "disabled" : ""} aria-label="${escape(card.name)} · ${action}">
+  return `<button type="button" class="card ${water ? "dhw" : "heat"}" data-open="${escape(card.id)}" ${disabled ? "disabled" : ""} aria-label="${escape(card.name)}${card.duplicateName?" · "+escape(card.id):""} · ${action}">
     <span class="art" aria-hidden="true"><span class="emblem">${icon(water ? "drop" : "home")}</span>${art}</span>
-    <span class="card-body"><span class="kind">${icon(water ? "drop" : "flame")}${water ? "Hot water" : "Heating"}</span>
+    <span class="card-body"><span class="kind">${icon(water ? "drop" : "flame")}${escape(card.kind)}</span>
     <strong class="card-name">${escape(card.name)}</strong>${card.model ? '<span class="model">' + escape(card.model) + '</span>' : ""}
-    <code class="entity">${escape(card.id)}</code><span class="open">${icon("calendar")}${action}${disabled ? "" : icon("arrow")}</span></span></button>`;
+    <code class="entity${card.duplicateName?" duplicate":""}">${escape(card.id)}</code><span class="open">${icon("calendar")}${action}${disabled ? "" : icon("arrow")}</span></span></button>`;
 }
 
 export function renderSchedulePicker(cards, {showIds = false, loading = false, error = "", showMenu = true, title = ""} = {}) {
@@ -266,7 +272,7 @@ export const pickerStyle = `
   display:none; margin-top:9px; color:var(--muted);
   overflow-wrap:anywhere; font-size:.76rem;
 }
-.schedule-picker .with-ids .entity { display:block }
+.schedule-picker .with-ids .entity, .schedule-picker .entity.duplicate { display:block }
 .schedule-picker .card-body { max-width:100%; min-width:0 }
 .schedule-picker .card-name, .schedule-picker .model { overflow-wrap:anywhere }
 .schedule-picker .kind { color:color-mix(in srgb,var(--ink) 55%,var(--tint)) }

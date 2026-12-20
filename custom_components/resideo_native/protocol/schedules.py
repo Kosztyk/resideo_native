@@ -9,8 +9,18 @@ from hashlib import sha256
 from urllib.parse import quote
 
 from .device import number
-from .errors import CommandError, InvalidResponse
-from .profile_identity import live_fingerprint
+from .errors import CannotConnect, CommandError, InvalidResponse
+from .profile_identity import inactive_preserved, live_fingerprint
+from .schedule_na import (
+    PERIOD_TYPES,
+    location_template,
+    minimum_gap,
+    na_day_matches,
+    na_timed_body,
+    na_write_reason,
+    portable_dual_period,
+    template_days,
+)
 from .schedule_readback import verification_result, verify_readback
 from .schedule_rules import (
     DAYS,
@@ -20,6 +30,7 @@ from .schedule_rules import (
     geofence_profile,
     heat_value,
     retained_replacement_options,
+    time_value,
     update_heat,
     validate_heating_week,
 )
@@ -58,16 +69,6 @@ def response_structure(raw):
 def revision(raw, device, hot_water=False):
     """Calculate a revision for a standalone complete device snapshot."""
     return ScheduleTarget(device, hot_water).revision(raw)
-
-
-def time_value(value):
-    if not isinstance(value, str) or not re.fullmatch(
-        r"(?:[01]\d|2[0-3]):[0-5]\d(?::00)?", value
-    ):
-        raise CommandError(
-            "Use local wall-clock times HH:MM, with optional :00 seconds"
-        )
-    return value[:5] + ":00"
 
 
 def replacement_clocks(raw, changes):
@@ -161,12 +162,28 @@ def present(raw, device, hot_water, *, target=None):
         and raw.get("scheduleSubType") in ("EMEA", "None", None)
     )
     native_days = schedule_days(raw)
-    copied = copied_setpoints(native_days, device) if not hot_water and write_supported else {}
+    dual = not hot_water and device.dual_schedule
+    extra = {}
+    if dual:
+        reason = na_write_reason(raw, native_days, device)
+        write_supported = reason is None
+        extra = {
+            "dual_setpoints": True,
+            "cool_temperature_limits": list(device.temperature_limits("cool")),
+            "minimum_setpoint_gap": minimum_gap(device),
+            "period_types": list(PERIOD_TYPES),
+        }
+        if reason:
+            extra["read_only_reason"] = reason
+    copied = copied_setpoints(native_days, device) if not hot_water and write_supported and not dual else {}
     for day in native_days:
         periods = []
         keys = []
         precision = []
-        for p in day["periods"]:
+        rows = day["periods"]
+        if dual:
+            rows = sorted(rows, key=lambda row: str(row.get("startTime")))
+        for p in rows:
             # Cancellation flags belong to the NA period schema. EMEA's
             # native period list is authoritative; its PUT forbids this flag.
             if (
@@ -174,6 +191,16 @@ def present(raw, device, hot_water, *, target=None):
                 and raw.get("scheduleSubType") == "NA"
                 and p.get("isCancelled") is True
             ):
+                continue
+            if dual:
+                periods.append(portable_dual_period(p, device))
+                # The UI compares clocks, named slots and both targets. Group
+                # only equal retained settings without exposing vendor values.
+                keys.append(label({k: v for k, v in p.items() if k not in {
+                    "startTime", "heatSetPoint", "heatSetpoint", "coolSetPoint",
+                    "coolSetpoint", "periodType", "isCancelled",
+                }}))
+                precision.append("")
                 continue
             item = {"time": p.get("startTime")}
             if hot_water:
@@ -197,9 +224,14 @@ def present(raw, device, hot_water, *, target=None):
         grouping_keys[day["day"]] = keys
         precision_keys[day["day"]] = precision
     target = target or ScheduleTarget(device, hot_water)
+    if dual and target.template and raw.get("scheduleType") == "None":
+        extra["template_days"] = template_days(target.template, device)
     return {
+        **extra,
         "revision": target.revision(raw),
-        "profile_fingerprint": live_fingerprint(target, raw, native_days),
+        "profile_fingerprint": (
+            None if dual and not write_supported else live_fingerprint(target, raw, native_days)
+        ),
         "temperature_unit": device.unit if not hot_water else None,
         "schedule_type": raw.get("scheduleType"),
         "native_schema": {
@@ -247,14 +279,14 @@ def present(raw, device, hot_water, *, target=None):
         "temperature_limits": list(device.temperature_limits("heat"))
         if not hot_water
         else None,
-        "max_periods_per_day": 6,
+        "max_periods_per_day": len(PERIOD_TYPES) if dual else 6,
         "time_basis": "thermostat_local",
-        "minimum_weekday_days": 0 if hot_water else 1,
-        "minimum_weekend_days": 0 if hot_water else 1,
-        "geofence_settings": None if hot_water else geofence_profile(raw, device),
+        "minimum_weekday_days": 0 if hot_water or dual else 1,
+        "minimum_weekend_days": 0 if hot_water or dual else 1,
+        "geofence_settings": None if hot_water or dual else geofence_profile(raw, device),
         "schedule_enabled": None if hot_water else device.schedule_enabled,
         "time_step_minutes": 10 if hot_water else device.schedule_time_step,
-        "schedule_controls_supported": not hot_water and write_supported,
+        "schedule_controls_supported": not hot_water and not dual and write_supported,
         "schedule_following": None if hot_water else device.schedule_following(raw.get("scheduleType")),
     }
 
@@ -474,8 +506,11 @@ def merge_days(raw, changes, device, hot_water):
     return result
 
 
-def timed_body(raw, changes, device):
-    """The EMEA writer excludes read-only period flags across every day."""
+def timed_body(raw, changes, device, *, template=None):
+    """Select the native format before processing any period or draft."""
+    if device.dual_schedule:
+        return na_timed_body(raw, schedule_days(raw), changes, device, template=template)
+    # The EMEA writer excludes read-only period flags across every day.
     if raw.get("scheduleSubType") not in ("EMEA", "None", None):
         raise CommandError("Only EMEA heating schedules are supported")
     days = merge_days(raw, changes, device, False)
@@ -494,6 +529,8 @@ class ScheduleClientMixin:
         device = (
             self._hot_water_device(device_id) if hot_water else self._device(device_id)
         )
+        if not hot_water and self.capabilities.permits_dual_schedule(device):
+            return device
         if str(device.raw.get("deviceType") or device.model).casefold() != "jasper":
             raise CommandError(
                 "Schedule support is limited to legacy Jasper thermostats"
@@ -579,6 +616,10 @@ class ScheduleClientMixin:
         # A status-only observation may omit both labels. The published
         # parent is already confirmed Jasper and wire units were checked.
         family = latest.raw.get("deviceType") or latest.raw.get("deviceModel")
+        if target.dual:
+            if not self.capabilities.permits_dual_schedule(latest):
+                raise CommandError("Heating and cooling capabilities changed. Reload the schedule")
+            return latest
         if str(family).casefold() != "jasper" and (
             family or target.parent not in self._command_observations
         ):
@@ -635,11 +676,29 @@ class ScheduleClientMixin:
             self.telemetry.dhw_identity()
         return raw
 
+    async def _read_editor_schedule(self, target):
+        """Fetch optional location defaults only for a new Jasper NA week."""
+        raw = await self._read_schedule(target)
+        target.template = None
+        if target.dual and raw.get("scheduleType") == "None":
+            device = self._current_schedule_device(target)
+            if na_write_reason(raw, schedule_days(raw), device) is None:
+                # Android y9/u.x. A failed template request must still allow
+                # loading the device and entering a complete manual routine.
+                path = f"api/v2/locations/{quote(device.location_id, safe='')}/DefaultScheduleTemplates"
+                try:
+                    defaults = await self._request("GET", path)
+                except (CannotConnect, InvalidResponse, CommandError):
+                    defaults = None
+                device = self._current_schedule_device(target)
+                target.template = location_template(defaults, device)
+        return raw
+
     async def get_schedule(self, device_id, *, hot_water=False):
         target = ScheduleTarget(self._schedule_device(device_id, hot_water), hot_water)
         async with self._command_lock:
             try:
-                raw = await self._read_schedule(target)
+                raw = await self._read_editor_schedule(target)
                 device = self._current_schedule_device(target)
             except InvalidResponse as err:
                 if "Structure: " not in str(err):
@@ -666,7 +725,7 @@ class ScheduleClientMixin:
         target = ScheduleTarget(self._schedule_device(device_id, hot_water), hot_water)
         async with self._command_lock:
             try:
-                raw = await self._read_schedule(target)
+                raw = await self._read_editor_schedule(target)
                 device = self._current_schedule_device(target)
                 target.check_revision(raw, expected_revision)
                 if type(confirm_conversion) is not bool:
@@ -688,11 +747,13 @@ class ScheduleClientMixin:
                     body = {"timedSchedule": {"days": days}}
                     path = self._path(device, "dhw/schedule", "v3/")
                 else:
-                    body = timed_body(raw, days, device)
+                    if target.dual and days is None:
+                        raise CommandError("Provide the days to update")
+                    body = timed_body(raw, days, device, template=target.template)
                     path = f"api/v3/locations/{quote(device.location_id, safe='')}/ThermostatSchedule"
             except CommandError as err:
                 raise CommandError(f"{err}; no write was sent") from err
-            fresh = {} if hot_water else replacement_clocks(raw, days)
+            fresh = {} if hot_water or target.dual else replacement_clocks(raw, days)
             await self._request("PUT", path, ScheduleWrite(body, target))
             return await self._verify_written_schedule(
                 device, body, hot_water, target, previous=raw, fresh=fresh
@@ -712,7 +773,10 @@ class ScheduleClientMixin:
                 empty = {"day": day, "periods": []}
                 expected = expected_rows.get(day, empty)
                 actual = observed_rows.get(day, empty)
-                if not hot_water and retained_replacement_options(
+                if target.dual:
+                    if day not in observed_rows or not na_day_matches(expected, actual):
+                        changed.append(day)
+                elif not hot_water and retained_replacement_options(
                     previous_rows.get(day, empty)["periods"],
                     expected["periods"],
                     actual["periods"],
@@ -758,6 +822,8 @@ class ScheduleClientMixin:
                 )
             if result.get("scheduleType") != body.get("scheduleType"):
                 return False
+            if target.dual:
+                return subtype == "NA" and na_write_reason(result, schedule_days(result), device) is None
             if subtype not in ("EMEA", "None", None):
                 return False
             # A Geofence response can omit the timed subtype. Also accept
@@ -773,6 +839,10 @@ class ScheduleClientMixin:
                 return False
             if raw_matcher is not None:
                 return raw_matcher(result)
+            if target.dual and not inactive_preserved(
+                previous, result, False, schedule_days(previous), schedule_days(result)
+            ):
+                return False
             # A native null DHW week is also a valid readback after clearing
             # the last window. _read_schedule requires the field to be present.
             changed, _ = differences(result)

@@ -193,7 +193,7 @@
     },
     "set_heating_schedule_enabled": {
       "name": "Turn heating schedule on/off",
-      "description": "Enable or disable the native schedule through Schedule/Status. Does not send a thermostat hold command.",
+      "description": "Turn the native schedule on or off on a heating-only Jasper thermostat. This preserves manual holds and the saved routine.",
       "fields": {
         "enabled": {
           "name": "Follow schedule",
@@ -207,7 +207,7 @@
     },
     "set_heating_schedule_mode": {
       "name": "Set heating schedule type",
-      "description": "Select Timed or Geofence for one Jasper thermostat after explicit review. Phone geofencing remains in the official app.",
+      "description": "Select Timed or Geofence for one heating-only Jasper thermostat after explicit review. Phone geofencing remains in the official app.",
       "fields": {
         "mode": {
           "name": "Schedule type",
@@ -232,12 +232,12 @@
       }
     },
     "set_heating_schedule": {
-      "name": "Set heating schedule",
-      "description": "Update selected days of a Jasper heating schedule.",
+      "name": "Set thermostat schedule",
+      "description": "Update selected days of a Jasper schedule. Fetch the current revision first. Include periods on at least one weekday and one weekend day. Supply all seven days when creating a schedule.",
       "fields": {
         "days": {
           "name": "Days and periods",
-          "description": "Each supplied list replaces all periods for that day. For a moved period, source_time is its original local time on the same day. A source_time of null marks a new period."
+          "description": "Each supplied list replaces all periods for that day. For heat/cool, use time, temperature, cool_temperature and period_type (Wake, Away, Home or Sleep). For heating only, use time and temperature. Set source_time to the original time for a moved period or null for a new one."
         },
         "expected_revision": {
           "name": "Expected revision",
@@ -299,6 +299,10 @@
           "name": "Geofencing settings"
         }
       }
+    },
+    "get_heating_schedule": {
+      "name": "Get thermostat schedule",
+      "description": "Fetch the current cloud schedule and revision. Times use the thermostat's local time and temperatures use its display unit."
     }
   }
 }
