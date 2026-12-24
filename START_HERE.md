@@ -1,4 +1,8 @@
-# Resideo Native 0.5.3
+# Resideo Native 0.5.4b1 (beta)
+
+For short account connection failures in [issue #22](https://github.com/Kosztyk/resideo_native/issues/22), follow the [beta test and rollback guide](docs/OFFLINE_GRACE.md#testing-v054b1). Keep your existing polling and grace settings for 48–72 hours. The beta retries eligible account polls once after two seconds. Commands still require fresh online data. See the [beta release notes](RELEASE_NOTES_0.5.4b1.md).
+
+## Stable v0.5.3
 
 For a new installation, follow [Setup](README.md#installation). For an existing installation, follow [Updating](README.md#updating). Keep your account, stored profiles and Recorder history. Restart Home Assistant and refresh the browser after the update.
 

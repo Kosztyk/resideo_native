@@ -1,8 +1,14 @@
 # Changelog
 
+## [0.5.4b1](RELEASE_NOTES_0.5.4b1.md) — GitHub prerelease
+
+- Retry the account locations GET once after two seconds on a transient connection failure before headers or during a 2xx response body. [Issue #22](https://github.com/Kosztyk/resideo_native/issues/22) describes brief interruptions affecting all targets together.
+- Keep commands and schedule reads blocked while recovery is pending or data is stale. No new retries for writes, authorization, command verification, schedule requests, timeouts, HTTP errors or malformed data. Keep existing polling intervals and cooldowns.
+- Add [transport diagnostics](docs/OFFLINE_GRACE.md#testing-v054b1) with exception types, the last 50 failures and account poll retry outcomes. Distinguish sign-in from token refresh.
+
 ## [0.5.3](RELEASE_NOTES_0.5.3.md) — Stable
 
-- Add North American timed schedules and profiles for compatible Jasper T6 Pro thermostats. The [issue #21 reporter](https://github.com/Kosztyk/resideo_native/issues/21#issuecomment-7856714088) confirmed schedule display and agreement with the app.
+- Add North American timed schedules and profiles for compatible Jasper T6 Pro thermostats. The [issue #21 reporter](https://github.com/Kosztyk/resideo_native/issues/21) confirmed scheduling on four units, saving a profile and a reversible temperature edit on one unit. Both changes appeared in the official app and the other three units were unaffected.
 - Prevent missing days becoming blank days in backups and require all four named slots per day when creating a first schedule from a saved profile.
 - Check time increments on reactivation, align Celsius controls, verify converted temperatures and block automatic changeover writes when the minimum temperature gap is unknown.
 - Preserve conflicting model evidence across partial polls and keep v0.5.3b1 dashboard links working.

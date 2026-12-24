@@ -1,8 +1,34 @@
+# Resideo Native v0.5.4b1 verification
+
+This beta is based on [v0.5.3](https://github.com/Kosztyk/resideo_native/releases/tag/v0.5.3). The tests simulate the account in [issue #22](https://github.com/Kosztyk/resideo_native/issues/22). They do not establish why the reporter's connections drop or how many failures will recover on a live installation.
+
+## Local checks
+
+| Environment | Result |
+| --- | --- |
+| Python 3.14.11 and pinned Home Assistant 2026.10.2 | 1,482 tests and 133 subtests passed |
+| Python 3.14.11 and Home Assistant 2026.12.3 | 1,482 tests and 133 subtests passed |
+| Node.js 24 editor logic | 137 passed |
+| Chromium 158 with simulated Home Assistant | 99 passed |
+| Ruff on the integration and changed tests, compilation and repository packaging | Passed |
+
+The December compatibility run uses unmodified Home Assistant core with the October test plugin. The harness defers an obsolete private logger import in an unused helper and loads Home Assistant before pytest. Pytest reported one warning about assertion rewriting for the already loaded anyio module.
+
+## Account poll recovery
+
+- Forty new cases cover recovery and failure, timeout and HTTP exclusions, rate limiting, authorization, privacy, cancellation, reloads and overlapping reads. The Home Assistant cases exercise two thermostats and hot water with grace at both 0 and 120 seconds. During retry, listener updates keep the entities available while temperature commands and schedule reads are blocked. The tests check the actual readings, diagnostics, subsequent recovery and actions.
+- A separate local HTTP server running with aiohttp 3.14.5 dropped real connections and cut bodies short after HTTP 200. One disconnect on a reused connection recovered inside aiohttp. After two drops, the integration saw a disconnect and recovered about two seconds later. An incomplete body also recovered after two seconds. Two consecutive incomplete bodies exhausted the retry, and the next poll succeeded.
+- Counters reflect integration attempts. The HTTP library can retry internally. No shared Home Assistant connection settings changed. The tests contacted no Resideo account and sent no physical commands.
+
+The [beta workflow](https://github.com/Kosztyk/resideo_native/actions/workflows/validate.yml?query=branch%3Abeta) requires packaging, runtime, browser, HACS and Hassfest checks before publication. See the [prerelease](https://github.com/Kosztyk/resideo_native/releases/tag/v0.5.4b1) for the exact run and the [test guide](docs/OFFLINE_GRACE.md#testing-v054b1) for a 48–72 hour comparison.
+
+---
+
 # Resideo Native v0.5.3 verification
 
 ## What the tester confirmed
 
-The [issue #21 reporter](https://github.com/Kosztyk/resideo_native/issues/21#issuecomment-7856714088) saw **Open schedule** on v0.5.3b1, loaded a North American T6 Pro routine and confirmed that it matched the Resideo app. The report does not establish that all four properties were checked or that a live edit, profile application or scheduled transition succeeded. Release testing used simulated devices. It sent no commands to an installed thermostat.
+The [issue #21 reporter](https://github.com/Kosztyk/resideo_native/issues/21) confirmed scheduling on all four North American T6 Pro thermostats, agreement with the app and saving a local profile. They edited one period on one unit, confirmed it in the app, restored the original temperature and checked the app again. The other three units were unaffected. Live profile application and scheduled transitions remain unverified. The release tests used simulated devices and sent no commands to an installed thermostat.
 
 The [issue #20 follow-up](https://github.com/Kosztyk/resideo_native/issues/20#issuecomment-7778388122) documented five days of Permanent Hold on one T10 Pro with scheduling paused, including a restart. The [Geofencing test](https://github.com/Kosztyk/resideo_native/issues/20#issuecomment-7632981271) returned Temporary Hold. This supersedes the earlier open-status notes in the historical validation records. The test did not cover an active timed transition.
 

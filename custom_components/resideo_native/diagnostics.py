@@ -22,6 +22,10 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigE
             coordinator.client.telemetry.snapshot()
             if isinstance(coordinator.client, NativeClient) else None
         ),
+        "transport_diagnostics": (
+            coordinator.client.telemetry.transport_snapshot()
+            if isinstance(coordinator.client, NativeClient) else None
+        ),
         "dhw_schedule_identity": (
             coordinator.client.telemetry.dhw_identity_snapshot()
             if isinstance(coordinator.client, NativeClient) else None

@@ -38,7 +38,7 @@ class HACSWriteVerificationTests(unittest.TestCase):
                                 ("0.5.2b4", "BETA_052B4"), ("0.5.2b5", "BETA_052B5"),
                                 ("0.5.2b6", "BETA_052B6"), ("0.5.2b7", "BETA_052B7"),
                                 ("0.5.2b8", "BETA_052B8"), ("0.5.2", "STABLE_052"),
-                                ("0.5.3b1", "BETA_053B1")):
+                                ("0.5.3b1", "BETA_053B1"), ("0.5.3", "STABLE_053")):
             for kind, asset in (("EDITOR", "editor"), ("ENTITY", "entity")):
                 key = f"{prefix}_{kind}_URL"
                 self.assertEqual(assignments[key], f"/resideo_native/schedule-{asset}-{version}.js")

@@ -2,7 +2,7 @@
 
 ## North American T6 Pro
 
-The [issue #21 reporter](https://github.com/Kosztyk/resideo_native/issues/21#issuecomment-7856714088) verified schedule display on a physical T6 Pro. Automated tests cover edits and profile application. Confirmation of those writes on the reported thermostat remains outstanding.
+The [issue #21 reporter](https://github.com/Kosztyk/resideo_native/issues/21) confirmed scheduling on four T6 Pro thermostats and saved a local profile. They changed one scheduled temperature on one thermostat and restored it, verifying both changes in the Resideo app. The other three thermostats were unaffected. Applying a saved profile to a thermostat has been tested in simulations.
 
 A legacy Jasper thermostat reporting both Heat and Cool can open its schedule regardless of which HVAC mode is currently selected. The integration checks the cloud routine before allowing edits. Devices with the same name show their local Home Assistant entity IDs for easier identification.
 

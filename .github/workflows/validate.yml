@@ -68,3 +68,65 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: home-assistant/actions/hassfest@master
+
+  beta-release:
+    name: Publish v0.5.4b1 prerelease
+    needs: [packaging, runtime-tests, editor-tests, hacs, hassfest]
+    if: >-
+      github.event_name == 'push' &&
+      github.repository == 'Kosztyk/resideo_native' &&
+      github.ref == 'refs/heads/beta'
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    concurrency: publish-resideo-native-v0.5.4b1
+    env:
+      TAG: v0.5.4b1
+      INSTALL: resideo_native-v0.5.4b1-install.zip
+      SOURCE: resideo-native-0.5.4b1-source.zip
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Package the tested integration and tagged source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(jq -r .version custom_components/resideo_native/manifest.json)" = "${TAG#v}"
+          test "$(git rev-parse HEAD:custom_components)" = "19fa117fdb11aa7fb5af1d848a866d56ca95ff0e"
+          git archive --format=zip --prefix="resideo-native-${TAG#v}/" \
+            --output="$RUNNER_TEMP/$SOURCE" "$GITHUB_SHA"
+          git archive --format=zip --output="$RUNNER_TEMP/$INSTALL" "$GITHUB_SHA:custom_components"
+          cp "RELEASE_NOTES_${TAG#v}.md" "$RUNNER_TEMP/notes.md"
+          cd "$RUNNER_TEMP"
+          unzip -tq "$INSTALL"
+          unzip -tq "$SOURCE"
+          test "$(unzip -p "$INSTALL" resideo_native/manifest.json | jq -r .version)" = "${TAG#v}"
+          sha256sum "$INSTALL" > "$INSTALL.sha256"
+          sha256sum "$SOURCE" > "$SOURCE.sha256"
+          cat >> notes.md <<EOF
+
+          [Validated commit]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA) · [All five checks]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)
+          EOF
+      - name: Publish only the validated beta tip
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [[ "$(git ls-remote origin refs/heads/beta | cut -f1)" != "$GITHUB_SHA" ]]; then
+            echo "Skipping an outdated beta commit."
+            exit 0
+          fi
+          existing="$(git ls-remote --tags origin "refs/tags/$TAG" | cut -f1)"
+          if [[ -n "$existing" ]]; then
+            test "$existing" = "$GITHUB_SHA"
+            test "$(gh release view "$TAG" --json isPrerelease,isDraft --jq '.isPrerelease and (.isDraft | not)')" = true
+            exit 0
+          fi
+          cd "$RUNNER_TEMP"
+          gh release create "$TAG" "$INSTALL" "$INSTALL.sha256" "$SOURCE" "$SOURCE.sha256" \
+            --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "Resideo Native $TAG · Account poll recovery beta" --notes-file notes.md

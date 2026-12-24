@@ -261,6 +261,9 @@ class ResideoCoordinator(DataUpdateCoordinator[dict[str, Thermostat]]):
         if not self.target_connected(device_id, hot_water):
             raise CommandError(message)
         if isinstance(self.client, NativeClient):
+            # A pending retry blocks actions without changing entity availability.
+            if self.client.awaiting_poll_recovery:
+                raise CommandError(message)
             # During optional room reads a newer discovery snapshot may already
             # be staged while the entity still shows the previous full poll.
             # Recheck at dispatch, including when display grace is disabled.
@@ -435,6 +438,8 @@ class ResideoCoordinator(DataUpdateCoordinator[dict[str, Thermostat]]):
             if current.fan_family != "flycatcher":
                 raise CommandError("Thermostat family changed")
             if isinstance(self.client, NativeClient):
+                if self.client.awaiting_poll_recovery:
+                    return None
                 if device_id not in self.client.grace_observation_devices(self.data):
                     return None
                 observed = self.client.observed_device(device_id)

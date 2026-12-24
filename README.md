@@ -12,13 +12,19 @@ This is an independent community integration for the legacy Resideo / Honeywell 
 
 **Quick links:** [Installation](#installation) · [Runtime and charts](docs/RUNTIME.md) · [Offline grace period](docs/OFFLINE_GRACE.md) · [Room sensors and priority](#wireless-room-sensors-and-room-priority) · [Schedule profiles and automations](#schedule-profiles-and-home-assistant-automations) · [Schedule editor](#schedule-entities-and-editor) · [Validation](VALIDATION.md) · [Updating](#updating) · [Troubleshooting](#troubleshooting)
 
+## What's new in v0.5.4b1 (beta)
+
+**Short connection failures during account polling.** If the connection drops before the response headers arrive or while reading a successful response, the integration can retry the account locations GET once after two seconds. A successful retry with fresh online data can avoid a full polling interval in grace. Commands and schedule reads still require fresh connectivity, including while the retry is pending. The polling interval and cooldown rules stay the same.
+
+The retry excludes writes, authorization, command verification, schedule requests, timeouts, HTTP errors and malformed data. To investigate [issue #22](https://github.com/Kosztyk/resideo_native/issues/22), compare the new `transport_diagnostics` with grace events over 48–72 hours using your usual settings. See the [beta test guide](docs/OFFLINE_GRACE.md#testing-v054b1) and [beta release notes](RELEASE_NOTES_0.5.4b1.md). **v0.5.3 remains the stable release.**
+
 ## What's new in v0.5.3
 
 **North American T6 Pro schedules.** Open **Resideo schedules** at `/resideo-schedules` and choose **Open schedule** on a **Heating and cooling** card. Compatible Jasper thermostats support Wake, Away, Home and Sleep periods with separate heating and cooling targets. If you have several properties, turn on **Show entity IDs** to check the selected thermostat.
 
 **Follow schedule** resumes the existing routine. **Save as profile** keeps a copy in Home Assistant. Applying that profile can replace the selected thermostat's entire week. Review the temperatures, days and property before saving to Resideo.
 
-The [issue #21 reporter](https://github.com/Kosztyk/resideo_native/issues/21#issuecomment-7856714088) confirmed that the beta opened the schedule and matched the app. Live schedule writes on that T6 Pro still await confirmation. The stable release also protects incomplete backups, first-time schedules, automatic changeover limits and Celsius editing.
+The [issue #21 reporter](https://github.com/Kosztyk/resideo_native/issues/21) confirmed scheduling on all four T6 Pro thermostats and saved a local profile. They changed one scheduled temperature on one thermostat, restored it and verified both changes in the Resideo app. The other three thermostats were unaffected. The stable release also protects incomplete backups, first-time schedules, automatic changeover limits and Celsius editing.
 
 [Release notes](RELEASE_NOTES_0.5.3.md) · [Upgrade from v0.5.2 or the beta](#updating) · [T6 Pro schedule guide](docs/SCHEDULES.md#north-american-t6-pro) · [Validation](VALIDATION.md)
 
@@ -98,7 +104,7 @@ See the [v0.3.5 release notes](RELEASE_NOTES_0.3.5.md).
 | Device or service | Support |
 | --- | --- |
 | Honeywell Home Lyric T6 Pro (internally `Jasper`), firmware `6.0.1.50` | Maintainer reports successful physical operation of mode, setpoint and hold commands | 
-| North American T6 Pro, legacy Jasper with Heat and Cool | Timed schedules and profiles in v0.5.3. [Schedule display verified by the reporter](https://github.com/Kosztyk/resideo_native/issues/21#issuecomment-7856714088). Writes and application of saved profiles tested with simulations. |
+| North American T6 Pro, legacy Jasper with Heat and Cool | Timed schedules and profiles in v0.5.3. The [reporter](https://github.com/Kosztyk/resideo_native/issues/21) verified scheduling on four thermostats, saving a local profile and a reversible edit on one unit. Applying a saved profile has been tested in simulations. |
 | Honeywell Home Lyric T6R `T6H700RW4011` (internally `Jasper`), firmware `6.0.1.50`, UK/EMEA | Requester confirms heating/DHW schedule reads, edits, deletion/restoration, DHW boost and real HVAC Off on HA OS 2026.10.4; see [testing evidence](docs/TESTING_2026-10-27.md) |
 | Other European Lyric T6 / T6R variants on the legacy Resideo Smart Home backend | Discovered/supported by code; device/firmware write behavior requires separate verification |
 | Honeywell Home T9/T10 family reported by the legacy cloud as `FlyCatcher` | Wireless Smart Room Sensor entities and room priority when reported by the cloud. Room support was tested in [issue #9](https://github.com/Kosztyk/resideo_native/issues/9). T9 fan control was confirmed in [issue #16](https://github.com/Kosztyk/resideo_native/issues/16) on v0.4.2b1; T10 fan writes remain unverified. See [model scope](docs/ROOM_SENSORS.md#supported-devices) and [fan behavior](docs/FAN_CONTROL.md). |
@@ -589,6 +595,8 @@ One account poll serves all its thermostats for climate updates. Runtime reports
 
 ## Updating
 
+For the optional **v0.5.4b1** test, follow the [beta installation and rollback steps](docs/OFFLINE_GRACE.md#testing-v054b1). To install **stable v0.5.3**, use the steps below.
+
 1. Back up Home Assistant, including settings. Finish any unsaved edits and keep the existing integration entry, entities and profiles.
 2. **Marketplace** users can install v0.5.3 from **Settings → Updates**. If you tested v0.5.3b1, turn off the repository's **Pre-release** switch for future stable updates. If you use **HACS**, install the Resideo Native update there.
 3. For a **manual install**, download [resideo_native_v0.5.3_home_assistant.zip](https://github.com/Kosztyk/resideo_native/releases/download/v0.5.3/resideo_native_v0.5.3_home_assistant.zip) and replace only `/config/custom_components/resideo_native/` with the extracted folder.
@@ -610,6 +618,7 @@ If you need to revert, restore your pre-update Home Assistant backup. Restoring 
 | Paired wireless room sensors are missing | Confirm the thermostat uses the FlyCatcher family on the legacy account and the sensor is visible in the Resideo app. Check [entity availability and reporting](docs/ROOM_SENSORS.md#troubleshooting). |
 | Room Priority returns to the scheduled rooms | Check the active hold and the selected rooms in the Resideo app. See [room priority readback](docs/ROOM_SENSORS.md#troubleshooting). |
 | Thermostat is unavailable | Check the device in the official app, its connection, and Resideo service availability. For short interruptions, consider the [optional offline grace period](docs/OFFLINE_GRACE.md). |
+| All targets briefly enter grace together | On v0.5.4b1, compare `account_poll_failed` timestamps with the failure phase, exception type and [retry results](docs/OFFLINE_GRACE.md#testing-v054b1). |
 | Thermostat displays a retained reading or a command is refused | Check `cloud_connected` and `data_stale` (when grace is enabled). Wait for a fresh observation; do not assume cached activity is current. |
 | Runtime totals are temporarily unavailable during startup | Wait for Core startup and Recorder commit recovery. Check `recorder_recovery_timing` and `pending_recorder_recovery`; do not clear historical statistics. |
 | Requests are rate limited | Wait for the server's retry period. Reloading an existing account preserves API and authentication deadlines. |

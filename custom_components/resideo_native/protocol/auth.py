@@ -32,6 +32,7 @@ from .errors import (
     InvalidCallback,
     InvalidResponse,
 )
+from .telemetry import RequestTelemetry
 
 AUTHORITY = "https://lyricprod.b2clogin.com/lyricprod.onmicrosoft.com"
 CLIENT_ID = "d7baddb4-d9f3-4575-af28-f1b04a7883f2"
@@ -113,6 +114,7 @@ class ResideoAuth:
         self.token = token
         self.on_token = on_token
         self._lock = asyncio.Lock()
+        self.telemetry = RequestTelemetry()
         self.auth_limit = Cooldown()
         self.api_limit = Cooldown()
         self._login_stage = "not_started"
@@ -390,10 +392,14 @@ class ResideoAuth:
         **kwargs: Any,
     ) -> tuple[str, int, Any]:
         self.auth_limit.check()
+        telemetry = self.telemetry
+        status = None
+        started = time.perf_counter()
         try:
             async with session.request(
                 method, url, timeout=TIMEOUT, allow_redirects=False, **kwargs
             ) as response:
+                status = response.status
                 if self._login_stage not in ("not_started", "complete"):
                     self._login_status = response.status
                     self._login_cookies = len(session.cookie_jar)
@@ -406,4 +412,10 @@ class ResideoAuth:
         except UnicodeError:
             raise CannotConnect("Resideo returned an unreadable sign-in response") from None
         except (TimeoutError, aiohttp.ClientError) as err:
+            data = kwargs.get("data")
+            refresh = isinstance(data, dict) and data.get("grant_type") == "refresh_token"
+            telemetry.transport_failure(
+                "token_refresh" if refresh else "sign_in", method, err, status,
+                time.perf_counter() - started,
+            )
             raise CannotConnect("Cannot connect to Resideo sign-in service") from err

@@ -51,7 +51,7 @@ from .rooms import (
 from .schedule_modes import ScheduleModesMixin
 from .schedule_target import ScheduleTargetChanged, ScheduleWrite
 from .schedules import ScheduleClientMixin
-from .telemetry import RequestTelemetry, request_category
+from .telemetry import TRANSIENT_READ_ERRORS, RequestTelemetry, request_category
 from .thermostat_hold import auto_setpoint_mode, flycatcher_hold, native_hold_matches
 from .validation_error import schedule_validation_detail
 
@@ -60,9 +60,14 @@ _LOGGER = logging.getLogger(__name__)
 # reversal that still looks like a duplicate needs extra reads.
 _FAN_RECHECK_DELAYS = (2, 5, 15)
 _FAN_PENDING_SECONDS = 30
+POLL_RETRY_DELAY = 2.0
 BASE_URL = "https://lyric.alarmnet.com/"
 # Public subscription identifier shipped with the Resideo app; not a user's key.
 APP_SUBSCRIPTION = "8c9485374bab4b1aa4b3555ac2f032c4"
+
+
+class _InterruptedLocationsRead(CannotConnect):
+    """First API attempt interrupted before a complete locations response."""
 
 
 class NativeClient(ScheduleClientMixin, ScheduleModesMixin, ScheduleProfilesMixin):
@@ -77,6 +82,7 @@ class NativeClient(ScheduleClientMixin, ScheduleModesMixin, ScheduleProfilesMixi
         self.capabilities = DeviceCapabilities()
         self.persist_capabilities: Callable[[], None] = lambda: None
         self._poll_sequence = 0
+        self._interrupted_poll = 0
         self._command_observations: dict[str, tuple[int, Thermostat | None]] = {}
         self.location_generation = 0
         self._staged_devices: dict[str, Thermostat] | None = None
@@ -90,6 +96,10 @@ class NativeClient(ScheduleClientMixin, ScheduleModesMixin, ScheduleProfilesMixi
         self.api_limit = auth.api_limit if isinstance(auth, ResideoAuth) else Cooldown()
         self._room_backoffs: dict[tuple[str, str], tuple[float, str]] = {}
         self.telemetry = RequestTelemetry()
+        if isinstance(auth, ResideoAuth):
+            # Token ownership can outlive a client across entry reloads. Bind
+            # fresh diagnostics without carrying over the previous session.
+            auth.telemetry = self.telemetry
 
     @property
     def _retry_at(self) -> float:
@@ -197,14 +207,49 @@ class NativeClient(ScheduleClientMixin, ScheduleModesMixin, ScheduleProfilesMixi
             raise InvalidResponse("A newer location update is still in progress")
         return self.devices
 
+    @property
+    def awaiting_poll_recovery(self) -> bool:
+        """A transport failure invalidates control evidence until a fresh poll arrives."""
+        return self._interrupted_poll > self.location_generation
+
+    async def _poll_locations(
+        self, generation: int, evidence: DiscoveryEvidence,
+    ) -> dict[str, Thermostat]:
+        """Retry only discovery, preserving the original ordering against commands."""
+        try:
+            payload = await self._request("GET", "api/v4/locations")
+        except _InterruptedLocationsRead:
+            self.check_active()
+            if generation < self.location_generation:
+                return self._superseded_poll()
+            self._interrupted_poll = max(self._interrupted_poll, generation)
+        else:
+            return parse_locations(payload, evidence=evidence)
+
+        await asyncio.sleep(POLL_RETRY_DELAY)
+        self.check_active()
+        if generation < self.location_generation:
+            return self._superseded_poll()
+        self._check_api_limit()
+        self.telemetry.poll_retry("attempted")
+        try:
+            payload = await self._request("GET", "api/v4/locations")
+            devices = parse_locations(payload, evidence=evidence)
+        except asyncio.CancelledError:
+            self.telemetry.poll_retry("cancelled")
+            raise
+        except ResideoError:
+            self.telemetry.poll_retry("failed")
+            raise
+        self.telemetry.poll_retry("succeeded")
+        return devices
+
     async def update(self) -> dict[str, Thermostat]:
         await self.initialize()
         generation = self.begin_location_read()
         pending = self._pending_fan.copy()
         evidence = DiscoveryEvidence()
-        devices = parse_locations(
-            await self._request("GET", "api/v4/locations"), evidence=evidence
-        )
+        devices = await self._poll_locations(generation, evidence)
         self.check_active()
         if generation < self.location_generation:
             return self._superseded_poll()
@@ -403,10 +448,11 @@ class NativeClient(ScheduleClientMixin, ScheduleModesMixin, ScheduleProfilesMixi
                 ):
                     raise RecheckFan()
                 payload = dict(body)
+            status = None
+            started = perf_counter()
             try:
                 self.check_active()
                 self._check_grace_write(body)
-                started = perf_counter()
                 async with self.session.request(
                     method,
                     BASE_URL + path,
@@ -415,7 +461,8 @@ class NativeClient(ScheduleClientMixin, ScheduleModesMixin, ScheduleProfilesMixi
                     timeout=TIMEOUT,
                     allow_redirects=False,
                 ) as response:
-                    self.telemetry.response(category, method, response.status, perf_counter() - started)
+                    status = response.status
+                    self.telemetry.response(category, method, status, perf_counter() - started)
                     # A late 429 still applies to the account across reloads.
                     if response.status != 429:
                         self.check_active()
@@ -493,6 +540,13 @@ class NativeClient(ScheduleClientMixin, ScheduleModesMixin, ScheduleProfilesMixi
                         raise InvalidResponse("Resideo returned an invalid JSON response") from None
             except (TimeoutError, aiohttp.ClientError) as err:
                 self.telemetry.event("timeout" if isinstance(err, TimeoutError) else "transport_error")
+                self.telemetry.transport_failure(category, method, err, status, perf_counter() - started)
+                if (
+                    not attempt and method == "GET" and category == "locations"
+                    and (status is None or 200 <= status < 300)
+                    and type(err) in TRANSIENT_READ_ERRORS
+                ):
+                    raise _InterruptedLocationsRead("Cannot reach Resideo") from err
                 # A timed-out write may already have executed. Never replay it.
                 message = "Cannot reach Resideo"
                 if method != "GET":
