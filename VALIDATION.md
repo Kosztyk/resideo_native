@@ -12,6 +12,8 @@ This beta is based on [v0.5.3](https://github.com/Kosztyk/resideo_native/release
 | Chromium 158 with simulated Home Assistant | 99 passed |
 | Ruff on the integration and changed tests, compilation and repository packaging | Passed |
 
+The [first hosted run](https://github.com/Kosztyk/resideo_native/actions/runs/51479381585) installed habluetooth 10.0.1. The Home Assistant test fixture could not patch `habluetooth.util.recover_adapter`, so setup failed before any test ran. The test requirements now pin habluetooth 9.0.0, matching the passing local environment. This only affects the test harness. The integration has no new runtime dependency.
+
 The December compatibility run uses unmodified Home Assistant core with the October test plugin. The harness defers an obsolete private logger import in an unused helper and loads Home Assistant before pytest. Pytest reported one warning about assertion rewriting for the already loaded anyio module.
 
 ## Account poll recovery

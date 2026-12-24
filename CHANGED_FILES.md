@@ -24,6 +24,7 @@ See the [beta release notes](RELEASE_NOTES_0.5.4b1.md) and [validation](VALIDATI
 - `docs/SCHEDULES.md`
 - `package-lock.json`
 - `package.json`
+- `requirements-test.txt`
 - `tests/test_account_poll_recovery.py`
 - `tests/test_poll_transport.py`
 - `tests/test_review_evidence.py`
