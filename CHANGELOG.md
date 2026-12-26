@@ -1,10 +1,17 @@
 # Changelog
 
+## [0.5.4b2](RELEASE_NOTES_0.5.4b2.md) — GitHub prerelease
+
+- Check the account again after two seconds when a successful poll first omits an eligible online thermostat. The [missing-device check](docs/OFFLINE_GRACE.md#testing-v054b2) shares one extra GET per poll with transport recovery and works even with grace disabled.
+- Keep healthy thermostats usable. Block commands and schedule reads for missing targets until fresh online data arrives. If recovery fails, count grace from the initial omission. Persistent absences do not cause repeated checks.
+- Track `missing_device_retries` separately from transport retries and add [DNS troubleshooting](README.md#dns-lookup-failures) for [issue #22](https://github.com/Kosztyk/resideo_native/issues/22).
+- Preserve both schedule editor and launcher URLs from v0.5.4b1.
+
 ## [0.5.4b1](RELEASE_NOTES_0.5.4b1.md) — GitHub prerelease
 
 - Retry the account locations GET once after two seconds on a transient connection failure before headers or during a 2xx response body. [Issue #22](https://github.com/Kosztyk/resideo_native/issues/22) describes brief interruptions affecting all targets together.
 - Keep commands and schedule reads blocked while recovery is pending or data is stale. No new retries for writes, authorization, command verification, schedule requests, timeouts, HTTP errors or malformed data. Keep existing polling intervals and cooldowns.
-- Add [transport diagnostics](docs/OFFLINE_GRACE.md#testing-v054b1) with exception types, the last 50 failures and account poll retry outcomes. Distinguish sign-in from token refresh.
+- Add [transport diagnostics](docs/OFFLINE_GRACE.md#read-the-results) with exception types, the last 50 failures and account poll retry outcomes. Distinguish sign-in from token refresh.
 
 ## [0.5.3](RELEASE_NOTES_0.5.3.md) — Stable
 

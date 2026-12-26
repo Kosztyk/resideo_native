@@ -30,7 +30,7 @@ class Cloud:
         self.block = None
         self.status_delay = 0
 
-    async def request(self, method, path, body=None):
+    async def request(self, method, path, body=None, *, poll=None):
         if method == "PUT":
             self.puts.append(path)
             if path.endswith("/Schedule/Status"):
@@ -78,7 +78,9 @@ async def load(raw):
 @pytest.mark.parametrize(
     "change", ["cooling", "replacement", "offline", "units", "removed"]
 )
-async def test_all_devices_checked_before_optional_rooms(raw, first, change):
+async def test_all_devices_checked_before_optional_rooms(raw, first, change, monkeypatch):
+    # The timeout below isolates the pending room read, not the recovery delay.
+    monkeypatch.setattr("custom_components.resideo_native.protocol.client.POLL_RETRY_DELAY", 0)
     api, cloud, revision = await load(raw)
     stored = []
     api.persist_capabilities = lambda: stored.append(api.capabilities.snapshot())

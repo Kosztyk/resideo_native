@@ -505,6 +505,8 @@ class DiscoveryEvidence:
 
     rejected: dict[str, tuple[str | None, dict[str, Any]]] = field(default_factory=dict)
     conflicts: set[str] = field(default_factory=set)
+    # Anchor grace to the initial omission even if a supplemental read is slow.
+    missing_since: dict[str, float] = field(default_factory=dict)
 
 
 def _discovery_identifier(value: Any) -> str | None:

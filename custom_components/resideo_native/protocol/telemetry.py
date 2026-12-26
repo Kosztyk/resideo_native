@@ -65,6 +65,7 @@ class RequestTelemetry:
         self._transport_counts: Counter[str] = Counter()
         self._failures: deque[dict] = deque(maxlen=50)
         self._poll_retries = dict.fromkeys(("attempted", "succeeded", "failed", "cancelled"), 0)
+        self._missing_device_retries = self._poll_retries.copy()
         self._dhw_identity_enabled = False
         self._dhw_identity_counts: Counter[str] = Counter()
         self._dhw_identity_rejections: deque[dict] = deque(maxlen=32)
@@ -110,15 +111,17 @@ class RequestTelemetry:
         self._failures.append(row)
         _LOGGER.debug("Resideo transport failure %s", row)
 
-    def poll_retry(self, outcome: str) -> None:
-        self._poll_retries[outcome] += 1
-        _LOGGER.debug("Resideo account poll retry %s", outcome)
+    def poll_retry(self, outcome: str, *, missing: bool = False) -> None:
+        counts = self._missing_device_retries if missing else self._poll_retries
+        counts[outcome] += 1
+        _LOGGER.debug("Resideo %s retry %s", "missing device" if missing else "account poll", outcome)
 
     def transport_snapshot(self) -> dict:
         return {
             "counts": dict(self._transport_counts),
             "recent_failures": deepcopy(list(self._failures)),
             "poll_retries": self._poll_retries.copy(),
+            "missing_device_retries": self._missing_device_retries.copy(),
         }
 
     @property

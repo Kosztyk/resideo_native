@@ -1,12 +1,12 @@
 # Publishing Resideo Native
 
-## v0.5.4b1 prerelease
+## v0.5.4b2 prerelease
 
-Push the beta commit to `beta`. The [validation workflow](.github/workflows/validate.yml) checks packaging, Python and Home Assistant, the editor and browser, HACS, and Hassfest. Verify that all five jobs passed on the same commit before accepting the `beta-release` job's result.
+Start from [v0.5.4b1](https://github.com/Kosztyk/resideo_native/releases/tag/v0.5.4b1). Confirm the publication job references v0.5.4b2 and the tested `custom_components` tree before pushing to `beta`. The [validation workflow](.github/workflows/validate.yml) checks packaging, Python and Home Assistant, the editor and browser, HACS, and Hassfest. Verify that all five jobs passed on the same commit before accepting the `beta-release` job's result.
 
-Confirm the [GitHub prerelease](https://github.com/Kosztyk/resideo_native/releases/tag/v0.5.4b1) points to the validated beta commit, includes the [beta notes](RELEASE_NOTES_0.5.4b1.md) and leaves v0.5.3 as the latest stable release. Verify `resideo_native-v0.5.4b1-install.zip` and `resideo-native-0.5.4b1-source.zip` against their `.sha256` files. The install archive should contain `resideo_native/manifest.json` with version `0.5.4b1`. HACS uses the integration from the tag.
+Confirm the [GitHub prerelease](https://github.com/Kosztyk/resideo_native/releases/tag/v0.5.4b2) points to the validated beta commit, includes the [beta notes](RELEASE_NOTES_0.5.4b2.md) and leaves v0.5.3 as the latest stable release. Verify `resideo_native-v0.5.4b2-install.zip` and `resideo-native-0.5.4b2-source.zip` against their `.sha256` files. The install archive should contain `resideo_native/manifest.json` with version `0.5.4b2`. HACS uses the integration from the tag.
 
-For [issue #22](https://github.com/Kosztyk/resideo_native/issues/22), see the [beta installation, comparison and rollback guide](docs/OFFLINE_GRACE.md#testing-v054b1).
+For [issue #22](https://github.com/Kosztyk/resideo_native/issues/22), see the [beta installation, comparison and rollback guide](docs/OFFLINE_GRACE.md#testing-v054b2).
 
 ## v0.5.3 stable release
 

@@ -163,7 +163,7 @@ async def test_room_identity_across_reload_with_missing_fields(hass, entry, onli
     rooms = _rooms()
     token = entry.data["token"]
 
-    async def respond(method, path):
+    async def respond(method, path, *, poll=None):
         if path.endswith("/locations"):
             return [{"locationID": 123, "devices": [deepcopy(raw)]}]
         if path.endswith("/priority"):
@@ -218,7 +218,7 @@ async def test_upgrade_uses_registry_to_block_ambiguous_fallback_without_new_req
     api = NativeClient(None, None)
     api._initialized = True
 
-    async def respond(method, path):
+    async def respond(method, path, *, poll=None):
         if path.endswith("/locations"):
             return [{"locationID": 123, "devices": [deepcopy(raw)]}]
         if path.endswith("/priority"):

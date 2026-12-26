@@ -61,6 +61,7 @@ class ResideoCoordinator(DataUpdateCoordinator[dict[str, Thermostat]]):
         self._current_credentials = current_credentials
         client.check_active = self._check_client
         client.check_write_ready = self._check_write_ready
+        client.can_retry_missing = self._can_retry_missing
         client.persist_capabilities = self._persist_capabilities
         self._capabilities = DeviceCapabilities(entry.data.get("device_capabilities"))
         registered: dict[str, set[int]] = {}
@@ -167,6 +168,22 @@ class ResideoCoordinator(DataUpdateCoordinator[dict[str, Thermostat]]):
             self._schedule_grace_expiry()
 
     @callback
+    def _owns_device(self, key: str) -> bool:
+        """Verify both live ownership and the registry without claiming a device."""
+        entry_id = self.config_entry.entry_id
+        registry = er.async_get(self.hass)
+        entity_id = registry.async_get_entity_id("climate", DOMAIN, key)
+        entity = registry.async_get(entity_id) if entity_id else None
+        owner = entity.config_entry_id if entity else None
+        return self._owners.get(key, entry_id) == entry_id and not (
+            owner and owner != entry_id and self.hass.config_entries.async_get_entry(owner) is not None
+        )
+
+    @callback
+    def _can_retry_missing(self, key: str) -> bool:
+        return self.target_connected(key) and self._owns_device(key)
+
+    @callback
     def _observe_grace(self, data: dict[str, Thermostat]) -> None:
         if self.offline_grace.seconds:
             blocked = set(self.shared_thermostats_skipped)
@@ -178,18 +195,7 @@ class ResideoCoordinator(DataUpdateCoordinator[dict[str, Thermostat]]):
                 observed = self.client.grace_observation_devices(data)
             # Missing is not equivalent to losing ownership. Registry moves
             # must invalidate the old account's cache even during an omission.
-            registry = er.async_get(self.hass)
-            entry_id = self.config_entry.entry_id
-            for key in self.offline_grace.device_ids():
-                entity_id = registry.async_get_entity_id("climate", DOMAIN, key)
-                entity = registry.async_get(entity_id) if entity_id else None
-                owner = entity.config_entry_id if entity else None
-                if (
-                    (owner and owner != entry_id
-                     and self.hass.config_entries.async_get_entry(owner) is not None)
-                    or self._owners.get(key, entry_id) != entry_id
-                ):
-                    blocked.add(key)
+            blocked.update(key for key in self.offline_grace.device_ids() if not self._owns_device(key))
             self.offline_grace.observe(observed, evidence=evidence, blocked=blocked)
             self._schedule_grace_expiry()
 
@@ -307,19 +313,11 @@ class ResideoCoordinator(DataUpdateCoordinator[dict[str, Thermostat]]):
         Claim new devices synchronously, before concurrent account setups can
         register the same IDs. Never reroute commands on an owner's outage.
         """
-        registry = er.async_get(self.hass)
         entry_id = self.config_entry.entry_id
         owned = {}
         for key, device in devices.items():
-            entity_id = registry.async_get_entity_id("climate", DOMAIN, key)
-            entity = registry.async_get(entity_id) if entity_id else None
-            owner = entity.config_entry_id if entity else None
-            if (
-                owner and owner != entry_id
-                and self.hass.config_entries.async_get_entry(owner) is not None
-            ):
-                continue
-            if self._owners.setdefault(key, entry_id) == entry_id:
+            if self._owns_device(key):
+                self._owners.setdefault(key, entry_id)
                 owned[key] = device
         skipped = devices.keys() - owned.keys()
         if skipped - self.shared_thermostats_skipped:

@@ -1,29 +1,48 @@
 # Optional offline grace period and account poll recovery
 
-[Issue #19](https://github.com/Kosztyk/resideo_native/issues/19) describes brief Wi-Fi reconnects that can cause a thermostat to become unavailable even when the account poll succeeds. [Issue #5](https://github.com/Kosztyk/resideo_native/issues/5) and [issue #22](https://github.com/Kosztyk/resideo_native/issues/22) describe failed account polls affecting several entities. The optional grace period retains the last display values. The [v0.5.4b1 beta](../RELEASE_NOTES_0.5.4b1.md) also tries to recover an interrupted account poll, even when grace is disabled.
+[Issue #19](https://github.com/Kosztyk/resideo_native/issues/19) describes brief Wi-Fi reconnects that can cause a thermostat to become unavailable even when the account poll succeeds. [Issue #5](https://github.com/Kosztyk/resideo_native/issues/5) and [issue #22](https://github.com/Kosztyk/resideo_native/issues/22) describe failed account polls affecting several entities. The optional grace period retains the last display values. The [v0.5.4b2 beta](../RELEASE_NOTES_0.5.4b2.md) can recover a dropped connection or a missing thermostat before a full polling interval passes, even with grace disabled.
 
-## Testing v0.5.4b1
+## Testing v0.5.4b2
 
-The integration waits two seconds and retries the account locations GET **once** for eligible transient failures before response headers arrive or while reading a 2xx response body. A successful retry can provide fresh data before grace starts. If the poll still fails, the existing availability and grace rules apply. Commands and schedule reads stay blocked while recovery is pending or data is stale. No command is queued for later.
+An HTTP 200 response can still omit a thermostat. The first time an otherwise valid account poll leaves out a previously healthy online thermostat managed by this entry, Resideo Native waits two seconds and requests the account's locations again. This check also covers any domestic hot water (DHW) attached to the missing thermostat.
 
-This retry leaves the normal polling interval and cooldowns unchanged. It excludes writes, authorization, command verification, schedule requests, timeouts, HTTP errors and malformed data. A successful poll that reports an offline or missing thermostat also follows the existing rules without a retry.
+**At most one recovery GET per account poll.** A single request covers all eligible missing thermostats. If the poll has already retried a connection failure, it will not retry again for a missing device. If the missing-device check loses its connection, it will not trigger another attempt. The normal polling interval and rate-limit cooldowns stay the same.
+
+| What the integration sees | What happens |
+| --- | --- |
+| First complete omission of an eligible thermostat | The integration checks the account once more. Until fresh online data returns, commands and schedule reads for the missing thermostat and its DHW are rejected. Other healthy thermostats remain usable. |
+| The missing thermostat returns online with valid data | The integration uses the fresh observation. No new grace period is needed for that target. |
+| The thermostat stays absent | With grace enabled, the original omission starts the clock. The retry never extends that deadline. With grace disabled, the missing target becomes unavailable. Later polls follow the usual schedule without repeatedly retrying the same absence. |
+| A thermostat is explicitly offline, incomplete, filtered or has conflicting identity evidence | The normal availability and identity checks apply. The record does not trigger a missing-device retry. |
+| The thermostat is present but its DHW zone is absent | The missing zone is invalidated. There is no missing-thermostat retry. |
+| The first account request loses its connection | The [v0.5.4b1 transport retry](#testing-v054b1) still handles eligible failures. Unconfirmed account connectivity blocks commands and schedule reads for the account. |
+
+Neither recovery path adds retries to writes, sign-in or token refresh, command verification, schedule requests, timeouts, HTTP errors or malformed data. No command is queued for later.
 
 ### Install and compare
 
 1. Save your current diagnostics and note the observation period. Back up Home Assistant including settings. Keep the existing integration entry and profiles.
-2. Use your existing installation method. In **HACS**, open Resideo Native, choose **Redownload**, enable beta versions if needed and select **v0.5.4b1**. In **Marketplace**, enable **Pre-release** for Resideo Native and select **Install another version → v0.5.4b1**. For a manual installation, keep a copy of the old folder outside `custom_components`, extract [resideo_native-v0.5.4b1-install.zip](https://github.com/Kosztyk/resideo_native/releases/download/v0.5.4b1/resideo_native-v0.5.4b1-install.zip) and replace only `/config/custom_components/resideo_native/`.
-3. Restart Home Assistant. Open **Settings → Devices & services → Resideo Native → ⋮ → Download diagnostics** and check that `integration_version` is `0.5.4b1`. Observe normal use for **48–72 hours** with the same poll and grace settings as before. No thermostat changes or deliberate outages are needed.
-4. Download diagnostics again. Compare `availability_observations.counts.grace_started` per day and any refused actions with the earlier period. Note restarts or integration reloads because counters are held in memory. A single account failure can start grace on multiple targets. Look for `account_poll_failed` events around the same time in `availability_observations.recent_transitions`. Only the last 32 transitions are retained.
+2. Use your existing installation method.
+
+   - **HACS** — Open Resideo Native, choose **Redownload**, enable beta versions if needed and select **v0.5.4b2**.
+   - **Marketplace** — Enable **Pre-release** for Resideo Native and select **Install another version → v0.5.4b2**.
+   - **Manual** — Keep a copy of the old folder outside `custom_components`, extract [resideo_native-v0.5.4b2-install.zip](https://github.com/Kosztyk/resideo_native/releases/download/v0.5.4b2/resideo_native-v0.5.4b2-install.zip) and replace only `/config/custom_components/resideo_native/`. Check that the manifest is at `/config/custom_components/resideo_native/manifest.json`.
+
+3. Restart Home Assistant. Open **Settings → Devices & services → Resideo Native → ⋮ → Download diagnostics** and check that `integration_version` is `0.5.4b2`. Observe normal use for **48–72 hours** with the same poll and grace settings as before. No thermostat changes or deliberate outages are needed.
+4. Download diagnostics again. Compare `availability_observations.counts.grace_started` per day and any refused actions with the earlier period. Note restarts or integration reloads because counters are held in memory. A single account failure can start grace on multiple targets. With grace enabled, look for `device_missing_from_poll` and `account_poll_failed` in `availability_observations.recent_transitions`. This list keeps the last 32 transitions. A successful retry can prevent a new grace event, so check the retry counters too.
 
 ### Read the results
 
-The top-level `transport_diagnostics` section records transport failures even when a retry succeeds. It counts integration requests. The underlying HTTP library may recover a connection internally before the integration sees a failure. The two-second delay begins when the first eligible request fails. An active grace deadline is never reset by another retry.
+In `transport_diagnostics`, both retry counters show `attempted`, `succeeded`, `failed` and `cancelled`. They count recovery requests made by the integration. The underlying HTTP library may recover a connection internally. A complete response with a missing thermostat can increase `missing_device_retries` even if `counts` and `recent_failures` are empty.
 
 | Field | What to look for |
 | --- | --- |
 | `counts` | Failures grouped by request category, method and exception type, such as `locations:GET:ServerDisconnectedError`. The `sign_in` and `token_refresh` categories are separate. |
 | `recent_failures` | Last 50 failures with UTC `at`, `category`, `method`, `exception`, `phase`, `status` and `elapsed_ms`. A `before_headers` entry has no HTTP status. A `response_body` failure can show 200 because the headers arrived before the connection dropped. |
-| `poll_retries` | Counts of account poll retries `attempted`, `succeeded`, `failed` and `cancelled`. A successful retry can still report an individual device offline. |
+| `poll_retries` | Account GET retries caused by a transport failure. A successful response may still report a thermostat offline. |
+| `missing_device_retries` | Account GET retries caused by a missing thermostat. A retry succeeds only when all eligible missing thermostats recover. One retry can cover multiple thermostats and their DHW. |
+
+For example, if one thermostat and its hot water disappear together, then return on the extra read, expect one missing-device attempt and one success. A DNS failure on a separate heating schedule read can appear in `counts` without changing either retry counter. See [DNS troubleshooting](../README.md#dns-lookup-failures).
 
 For [issue #22](https://github.com/Kosztyk/resideo_native/issues/22), share only the sanitized `transport_diagnostics`, `availability_observations` and relevant `cloud_api_observations` sections, along with versions, settings, observation duration and UTC times of any refused actions. Keep full logs, identifiers, tokens and raw cloud responses private.
 
@@ -33,6 +52,12 @@ For [issue #22](https://github.com/Kosztyk/resideo_native/issues/22), share only
 - **Marketplace** — Turn off **Pre-release** to stop future beta offers. This leaves the installed version in place. To revert immediately, restore your pre-test backup, which also rolls back other selected settings.
 - **Manual** — Restore the saved integration folder or use the [stable installation ZIP](../README.md#updating) and restart Home Assistant.
 
+## Testing v0.5.4b1
+
+The [first beta](../RELEASE_NOTES_0.5.4b1.md) introduced one account locations GET retry after two seconds for eligible transport failures before response headers arrive or while reading a 2xx response body. It left successful responses with missing thermostats to the existing grace mechanism.
+
+The [issue #22 tester](https://github.com/Kosztyk/resideo_native/issues/22) reported seven DNS failures on account polls and three on separate heating schedule reads in one observation period. All seven account retries succeeded. During a later 16-hour period, the tester reported two missing-thermostat events. Every recorded response had status 200 and diagnostics showed no transport errors. Grace covered both until the next regular poll. A restart cleared the counters between observation periods. The report cannot establish the source of the DNS issues or quantify the effect of changing resolvers.
+
 ## Configuration
 
 Open **Settings → Devices & services → Resideo Native → Configure**, or **Resideo schedules → Integration settings**. Set **Offline grace period (seconds; 0 = disabled)** to an integer from 0 through 300. Changes to this option reload the account. Start with 90 seconds for a 30-second polling interval, or 120 seconds for a 60-second polling interval. The deadline is measured from the first observed transient failure, not from the unobservable physical Wi-Fi disconnection. Existing entries have a default of 0; they need no migration. Disabling grace disables snapshot retention, not the new requirement for explicit online status and complete essential heating observations. Optional humidity, fan, room and demand telemetry are not required.
@@ -41,7 +66,7 @@ Open **Settings → Devices & services → Resideo Native → Configure**, or **
 | --- | --- |
 | Previously online target reports offline | Retain its last valid display snapshot for the configured window |
 | Transient account connection failure/timeout (including GET HTTP 408) or rate limit | Independently retain eligible last-known states, respecting existing cooldown |
-| Previously known parent omitted from a successful poll | Retain eligible previous heating/DHW display snapshots until the original deadline |
+| Previously known parent still absent after any eligible retry | Retain eligible previous heating/DHW display snapshots until the deadline measured from the first omission |
 | Parent record filtered because its legacy thermostat/class information is absent | Retain only if explicit identity evidence is consistent |
 | Connectivity missing, null or malformed | Retain eligible previous snapshots; do not treat as online |
 | Heating changeableValues missing, malformed, missing recognized mode or active setpoint(s) | Retain eligible heating snapshot; a valid separate DHW zone remains fresh |
@@ -52,7 +77,7 @@ Open **Settings → Devices & services → Resideo Native → Configure**, or **
 | Authentication rejected, malformed/terminal response, explicit conflicting identity/ownership, or missing/invalid DHW zone on a published parent | Immediately invalidate the relevant snapshot |
 | Restart or integration reload | No persisted grace snapshot; wait for fresh data |
 
-Grace applies to climate and water-heater entities and their DHW state sensors. Each target has its own deadline. Independent devices remain live when only one target is offline. Starting with v0.5.2b1, an omitted parent in a successful poll is treated as unconfirmed rather than immediately removed: it may be a temporary omission or a real removal. A prior snapshot is retained only for the existing bounded grace window; a persistent omission expires without any additional poll. A record with contradictory location, identity, model or units is not eligible. Missing DHW zone data on a successfully published parent still invalidates that zone, and an account transfer or explicitly readdressed physical device cannot retain the old snapshot. Room sensors, fan-running binary sensors, schedule switch/selector availability and runtime reporting continue to reflect actual raw observations. The scheduler blocks editing stale targets; a successful retained UI display does not grant cloud writes. There is no automatic command queue. Retaining snapshots adds no cloud requests. The beta’s extra GET is independent of this setting.
+Grace applies to climate and water-heater entities and their DHW state sensors. Each target has its own deadline. Independent devices remain live when only one target is offline. A missing parent can mean a temporary omission or a real removal. Since v0.5.2b1 the integration treats this as unconfirmed connectivity. A prior snapshot expires at the original deadline even if there is no further poll. A record with contradictory location, identity, model or units is not eligible. Missing DHW zone data on a successfully published parent still invalidates that zone, and an account transfer or explicitly readdressed physical device cannot retain the old snapshot. Room sensors, fan-running binary sensors, schedule switch/selector availability and runtime reporting continue to reflect actual raw observations. The scheduler blocks editing stale targets. Retained values cannot authorize cloud writes. There is no automatic command queue. Retaining snapshots adds no cloud requests. The beta can retry an eligible account poll regardless of this setting.
 
 ## Distinguishing fresh from retained data
 
@@ -75,7 +100,7 @@ conditions:
 
 This guard intentionally requires the option to be enabled, because disabled entries do not publish those new attributes. A write during grace is rejected by the integration even if the caller omits this guard. Wait for a fresh online account update; verify the thermostat's current state before retrying. Do not automatically replay uncertain writes. A cloud response from an earlier command must never be treated as confirmation from a retained snapshot.
 
-## Physical test plan (issue #19)
+## Stable v0.5.3 physical test plan (issue #19)
 
 1. Install v0.5.3 over your current version, retaining the account, profiles and Recorder history. Restart HA and confirm the integration version, all existing entities and controls, and the saved grace setting (0 for entries that have never enabled it).
 2. Set 90 seconds with the existing 30-second poll interval. Confirm the thermostat reports `data_stale: false` and `cloud_connected: true` when online. Capture sanitized diagnostics and relevant timestamps; do not share raw tokens or device/account IDs.

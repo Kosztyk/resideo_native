@@ -13,6 +13,7 @@ import logging
 import re
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from time import perf_counter
 from typing import Any
@@ -29,6 +30,7 @@ from .control import (
 )
 from .cooldown import Cooldown
 from .device import DiscoveryEvidence, Thermostat, number, parse_locations
+from .discovery import missing_parents, reconcile_locations
 from .errors import (
     AuthenticationError,
     CannotConnect,
@@ -66,6 +68,14 @@ BASE_URL = "https://lyric.alarmnet.com/"
 APP_SUBSCRIPTION = "8c9485374bab4b1aa4b3555ac2f032c4"
 
 
+@dataclass(slots=True)
+class _LocationPoll:
+    """One initial GET and at most one more, including a 401 replay."""
+
+    generation: int
+    remaining: int = 2
+
+
 class _InterruptedLocationsRead(CannotConnect):
     """First API attempt interrupted before a complete locations response."""
 
@@ -75,6 +85,7 @@ class NativeClient(ScheduleClientMixin, ScheduleModesMixin, ScheduleProfilesMixi
         self.session = session
         self.check_active: Callable[[], None] = lambda: None
         self.check_write_ready: Callable[[str, bool], None] = lambda _id, _water: None
+        self.can_retry_missing: Callable[[str], bool] = lambda _id: True
         self.auth = auth
         self.account_id: str | None = None
         self.username: str | None = None
@@ -189,6 +200,8 @@ class NativeClient(ScheduleClientMixin, ScheduleModesMixin, ScheduleProfilesMixi
 
     def observed_device(self, device_id: str) -> Thermostat:
         """Validate commands against discovery even while room reads are pending."""
+        if self._staged_devices is not None and device_id not in self._staged_devices:
+            raise CommandError("Resideo connectivity is not confirmed; wait for a fresh online update")
         if recent := self._command_observations.get(device_id):
             current = recent[1]
             if current is None:
@@ -213,19 +226,30 @@ class NativeClient(ScheduleClientMixin, ScheduleModesMixin, ScheduleProfilesMixi
         return self._interrupted_poll > self.location_generation
 
     async def _poll_locations(
-        self, generation: int, evidence: DiscoveryEvidence,
+        self, poll: _LocationPoll, evidence: DiscoveryEvidence,
     ) -> dict[str, Thermostat]:
         """Retry only discovery, preserving the original ordering against commands."""
+        generation = poll.generation
         try:
-            payload = await self._request("GET", "api/v4/locations")
+            payload = await self._request("GET", "api/v4/locations", poll=poll)
         except _InterruptedLocationsRead:
             self.check_active()
             if generation < self.location_generation:
                 return self._superseded_poll()
             self._interrupted_poll = max(self._interrupted_poll, generation)
         else:
-            return parse_locations(payload, evidence=evidence)
+            devices = parse_locations(payload, evidence=evidence)
+            if poll.remaining and self.location_generation and generation > self.location_generation:
+                missing = missing_parents(
+                    self.devices, devices, evidence, self.grace_blocked_devices(self.devices),
+                )
+                eligible = {key for key in missing if self.can_retry_missing(key)}
+                if eligible:
+                    return await self._recover_missing(poll, devices, evidence, eligible)
+            return devices
 
+        # A transport retry spends this poll's single recovery attempt, even
+        # if the fresh response is itself missing a previously seen parent.
         await asyncio.sleep(POLL_RETRY_DELAY)
         self.check_active()
         if generation < self.location_generation:
@@ -233,7 +257,7 @@ class NativeClient(ScheduleClientMixin, ScheduleModesMixin, ScheduleProfilesMixi
         self._check_api_limit()
         self.telemetry.poll_retry("attempted")
         try:
-            payload = await self._request("GET", "api/v4/locations")
+            payload = await self._request("GET", "api/v4/locations", poll=poll)
             devices = parse_locations(payload, evidence=evidence)
         except asyncio.CancelledError:
             self.telemetry.poll_retry("cancelled")
@@ -244,17 +268,8 @@ class NativeClient(ScheduleClientMixin, ScheduleModesMixin, ScheduleProfilesMixi
         self.telemetry.poll_retry("succeeded")
         return devices
 
-    async def update(self) -> dict[str, Thermostat]:
-        await self.initialize()
-        generation = self.begin_location_read()
-        pending = self._pending_fan.copy()
-        evidence = DiscoveryEvidence()
-        devices = await self._poll_locations(generation, evidence)
-        self.check_active()
-        if generation < self.location_generation:
-            return self._superseded_poll()
-        # Publish safety evidence for every device before any optional I/O.
-        # Keep the UI snapshot intact until the accessories have arrived.
+    def _stage_locations(self, generation: int, devices: dict[str, Thermostat]) -> None:
+        """Gate commands against the latest response before any further await."""
         self.location_generation = generation
         self._command_observations = {
             key: seen for key, seen in self._command_observations.items()
@@ -265,6 +280,69 @@ class NativeClient(ScheduleClientMixin, ScheduleModesMixin, ScheduleProfilesMixi
             if not self._superseded_device(device):
                 self.capabilities.apply_modes(device)
         self.persist_capabilities()
+
+    async def _recover_missing(
+        self, poll: _LocationPoll, devices: dict[str, Thermostat],
+        evidence: DiscoveryEvidence, missing: set[str],
+    ) -> dict[str, Thermostat]:
+        """One account GET for all omissions. A failed extra read cannot erase siblings."""
+        generation = poll.generation
+        self.check_active()
+        evidence.missing_since = dict.fromkeys(missing, asyncio.get_running_loop().time())
+        self._stage_locations(generation, devices)
+        await asyncio.sleep(POLL_RETRY_DELAY)
+        self.check_active()
+        if generation != self.location_generation:
+            return self._superseded_poll()
+        if not any(self.can_retry_missing(key) for key in missing):
+            return devices
+        try:
+            self._check_api_limit()
+        except RateLimited:
+            return devices
+        self.telemetry.poll_retry("attempted", missing=True)
+        outcome = "failed"
+        try:
+            try:
+                payload = await self._request("GET", "api/v4/locations", poll=poll)
+                extra = DiscoveryEvidence()
+                second = parse_locations(payload, evidence=extra)
+            except (CannotConnect, InvalidResponse, RateLimited):
+                # Respect cooldowns, but keep the first successful response.
+                # Authentication and lifecycle failures must still propagate.
+                return devices
+            self.check_active()
+            if generation != self.location_generation:
+                outcome = "cancelled"
+                return self._superseded_poll()
+            merged = reconcile_locations(self.devices, devices, evidence, second, extra)
+            self._stage_locations(generation, merged)
+            if all(
+                key in merged and merged[key].heating_observation_reason is None
+                and not self._superseded_device(merged[key]) and self.can_retry_missing(key)
+                for key in missing
+            ):
+                outcome = "succeeded"
+            return merged
+        except asyncio.CancelledError:
+            outcome = "cancelled"
+            raise
+        finally:
+            self.telemetry.poll_retry(outcome, missing=True)
+
+    async def update(self) -> dict[str, Thermostat]:
+        await self.initialize()
+        generation = self.begin_location_read()
+        pending = self._pending_fan.copy()
+        evidence = DiscoveryEvidence()
+        devices = await self._poll_locations(_LocationPoll(generation), evidence)
+        self.check_active()
+        if generation < self.location_generation:
+            return self._superseded_poll()
+        # Publish safety evidence for every device before any optional I/O.
+        # Keep the UI snapshot intact until the accessories have arrived.
+        if self._staged_devices is not devices:
+            self._stage_locations(generation, devices)
         # A poll started before a command cannot acknowledge that command.
         for key, request in pending.items():
             location, device_id = key
@@ -395,7 +473,10 @@ class NativeClient(ScheduleClientMixin, ScheduleModesMixin, ScheduleProfilesMixi
         elif isinstance(body, FanWrite):
             self.check_write_ready(body.target.device_id, False)
 
-    async def _request(self, method: str, path: str, body: dict[str, Any] | None = None) -> Any:
+    async def _request(
+        self, method: str, path: str, body: dict[str, Any] | None = None,
+        *, poll: _LocationPoll | None = None,
+    ) -> Any:
         category = request_category(path)
         for attempt in range(2):
             self.check_active()
@@ -453,6 +534,10 @@ class NativeClient(ScheduleClientMixin, ScheduleModesMixin, ScheduleProfilesMixi
             try:
                 self.check_active()
                 self._check_grace_write(body)
+                if poll is not None:
+                    if poll.generation < self.location_generation:
+                        raise InvalidResponse("A newer location update has superseded this poll")
+                    poll.remaining -= 1
                 async with self.session.request(
                     method,
                     BASE_URL + path,
@@ -475,6 +560,9 @@ class NativeClient(ScheduleClientMixin, ScheduleModesMixin, ScheduleProfilesMixi
                         except ResideoError:
                             self.telemetry.event("authorization_unavailable")
                             raise
+                        if poll is not None and not poll.remaining:
+                            # Keep the renewed token for the next poll. No third GET.
+                            raise CannotConnect("Authorization renewed. Waiting for the next account poll")
                         if isinstance(body, ProfileWrite):
                             raise RecheckProfile(unauthorized=True)
                         if isinstance(body, ControlWrite) and body.generation is not None:

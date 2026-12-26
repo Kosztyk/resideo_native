@@ -1,6 +1,8 @@
-# Resideo Native 0.5.4b1 (beta)
+# Resideo Native 0.5.4b2 (beta)
 
-For short account connection failures in [issue #22](https://github.com/Kosztyk/resideo_native/issues/22), follow the [beta test and rollback guide](docs/OFFLINE_GRACE.md#testing-v054b1). Keep your existing polling and grace settings for 48–72 hours. The beta retries eligible account polls once after two seconds. Commands still require fresh online data. See the [beta release notes](RELEASE_NOTES_0.5.4b1.md).
+If a successful account poll unexpectedly omits an online thermostat, this beta checks once more after two seconds. The check shares a single retry with [v0.5.4b1 connection recovery](docs/OFFLINE_GRACE.md#testing-v054b1). Healthy thermostats remain usable. Commands for a missing thermostat require fresh online data.
+
+For [issue #22](https://github.com/Kosztyk/resideo_native/issues/22), follow the [installation, comparison and rollback guide](docs/OFFLINE_GRACE.md#testing-v054b2). Keep your existing polling and grace settings for 48–72 hours. Save diagnostics before restarting. See the [release notes](RELEASE_NOTES_0.5.4b2.md) and [DNS troubleshooting](README.md#dns-lookup-failures).
 
 ## Stable v0.5.3
 

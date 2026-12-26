@@ -11,7 +11,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from time import monotonic
 
-from .device import GENERIC_DEVICE_TYPES, DiscoveryEvidence, Thermostat
+from .device import DiscoveryEvidence, Thermostat
+from .discovery import compatible_model, matching_family, observed_identities
 from .errors import ResideoError
 from .schedule_target import ScheduleTarget, internal_hash
 
@@ -57,29 +58,11 @@ class OfflineGrace:
         return device.heating_observation_reason is None
 
     @staticmethod
-    def _compatible_model(old: Thermostat, raw: Mapping) -> bool:
-        # Compare known fields independently; a common family label must not
-        # conceal a conflicting specific model. Missing labels are not conflicts.
-        for field in ("deviceType", "deviceModel"):
-            before, after = old.raw.get(field), raw.get(field)
-            if after is not None and not isinstance(after, str):
-                return False
-            if isinstance(before, str) and isinstance(after, str):
-                before, after = before.strip().casefold(), after.strip().casefold()
-                if before not in GENERIC_DEVICE_TYPES and after not in GENERIC_DEVICE_TYPES and before != after:
-                    return False
-        return True
-
-    @classmethod
-    def _same_target(cls, record: _Snapshot, device: Thermostat, water: bool) -> bool:
+    def _same_target(record: _Snapshot, device: Thermostat, water: bool) -> bool:
         # Pin new identity evidence across partial observations, without
         # altering the cached Thermostat itself.
-        if not cls._compatible_model(record.device, device.raw):
-            return False
         old = record.device
-        if old.model_identifiers and device.model_identifiers and not (
-            set(old.model_identifiers) & set(device.model_identifiers)
-        ):
+        if not matching_family(old, device):
             return False
         if not water and (
             (device.unit is not None and device.unit != old.unit)
@@ -111,7 +94,7 @@ class OfflineGrace:
             or (isinstance(thermostat, dict) and "changeableValues" in thermostat
                 and thermostat["changeableValues"] is not None
                 and not isinstance(thermostat["changeableValues"], dict))
-            or not cls._compatible_model(record.device, raw)
+            or not compatible_model(record.device, raw)
         ):
             return False
         # This temporary object carries identity evidence only. If the nested
@@ -179,17 +162,7 @@ class OfflineGrace:
         blocked = blocked | evidence.conflicts
         # A readdressed device may still have an offline row at its old ID.
         # Check both omitted and incomplete rows before retaining a snapshot.
-        observed_internal: dict[str, set[str]] = {}
-        for device_id, raw in (
-            [(key, device.raw) for key, device in devices.items()]
-            + [(key, raw) for key, (_, raw) in evidence.rejected.items()]
-        ):
-            try:
-                identity = internal_hash(raw)
-            except ResideoError:
-                continue
-            if identity:
-                observed_internal.setdefault(identity, set()).add(device_id)
+        observed_internal = observed_identities(devices, evidence)
 
         def readdressed(record: _Snapshot) -> bool:
             ids = observed_internal.get(record.identity.parent_internal, set())
@@ -240,7 +213,8 @@ class OfflineGrace:
                                   else "connectivity_unconfirmed")
                     else:
                         reason = "device_offline" if water else device.heating_observation_reason
-                    self._mark(key, previous, now, reason or "incomplete_device_data")
+                    self._mark(key, previous, min(now, evidence.missing_since.get(device_id, now)),
+                               reason or "incomplete_device_data")
                     records[key] = previous
         for key, record in self._records.items():
             if key in records:
@@ -250,12 +224,14 @@ class OfflineGrace:
                 filtered = evidence.rejected.get(device_id)
                 compatible = filtered is None or self._compatible_filtered(record, *filtered, water)
                 if compatible and not readdressed(record):
-                    self._mark(key, record, now,
+                    self._mark(key, record, min(now, evidence.missing_since.get(device_id, now)),
                                "incomplete_device_data" if filtered else "device_missing_from_poll")
                     records[key] = record
                     continue
             self._event(key, record, "invalidated", "target_conflict_or_removed")
         self._records = records
+        if evidence.missing_since:
+            self.expire()
 
     def fail(self, reason: str) -> None:
         """Mark a transient account failure without refreshing old deadlines."""

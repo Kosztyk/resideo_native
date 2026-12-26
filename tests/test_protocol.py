@@ -6,6 +6,7 @@ import asyncio
 import base64
 import hashlib
 import json
+import socket
 import sys
 import time
 import unittest
@@ -13,8 +14,6 @@ from copy import deepcopy
 from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlencode, urlsplit
-
-import socket
 
 import aiohttp
 from aiohttp import web
@@ -726,9 +725,9 @@ class ProtocolTests(unittest.IsolatedAsyncioTestCase):
         original = self.client._request
         first = True
 
-        async def delayed_get(method, path, *args):
+        async def delayed_get(method, path, *args, **kwargs):
             nonlocal first
-            response = await original(method, path, *args)
+            response = await original(method, path, *args, **kwargs)
             if first:
                 first = False
                 # A separate poll confirms On while the reversal's old Auto
@@ -1114,6 +1113,7 @@ class ProtocolTests(unittest.IsolatedAsyncioTestCase):
 class RoomPriorityTests(unittest.IsolatedAsyncioTestCase):
     async def test_follow_me_uses_scheduled_override_and_preserves_existing_hold(self):
         from unittest.mock import AsyncMock
+
         from protocol.rooms import RoomPriority
 
         devices = parse_locations(locations())

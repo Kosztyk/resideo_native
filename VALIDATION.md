@@ -1,3 +1,30 @@
+# Resideo Native v0.5.4b2 verification
+
+The beta starts at [v0.5.4b1](https://github.com/Kosztyk/resideo_native/releases/tag/v0.5.4b1). The [field report for issue #22](https://github.com/Kosztyk/resideo_native/issues/22) describes seven successful retries after DNS failures on account polls in beta 1. The tester also recorded missing thermostats while all HTTP statuses were 200. Those are separate observations. A DNS change and a gap in the counters prevent attributing the entire improvement to the integration.
+
+## Missing thermostat recovery
+
+- The Home Assistant tests cover two thermostats, one with hot water. They check a successful recovery, persistent absence, and a disconnect during the supplemental GET, each with grace set to 120 seconds and disabled. Affected controls and schedule reads are blocked while the other thermostat can still read its schedule. A listener refresh during the wait keeps the display available.
+- Protocol cases cover multiple missing devices, different omissions on successive responses, failed and interrupted reads, identity conflicts, location and model changes, rate limits, superseded observations, cancellation, ownership and authentication renewal. A transport retry or a replay after HTTP 401 uses the same one extra account GET. Separate schedule requests and writes have no new retry.
+- A local aiohttp 3.14.5 HTTP server served five account polls with seven GETs. The two delays measured 2.004 and 2.003 seconds. The first retry recovered the missing parent. The second left it absent. The following regular poll still omitted it without another retry. The final poll restored both thermostats. The new counters recorded two attempts, one success and one failure.
+- The previous beta's frontend URLs are still served. The scheduler, profile, room sensor, authentication, offline grace and command tests run alongside the new cases.
+
+## Local verification
+
+| Check | Result |
+| --- | --- |
+| Python 3.14.11 and pinned Home Assistant 2026.10.2 | 1,527 tests and 133 subtests passed |
+| Python 3.14.11 and Home Assistant 2026.12.3 | 1,527 tests and 133 subtests passed |
+| Node.js 24 editor logic | 137 passed |
+| Chromium 158 with simulated Home Assistant | 99 passed |
+| Component and changed test lint, compilation, repository packaging | Passed |
+
+The December compatibility run uses unmodified Home Assistant core and the previously described October test plugin with a deferred import for its obsolete logger helper. Home Assistant loads before pytest. Pytest reports one warning about assertion rewriting for the already loaded anyio module.
+
+The checks use synthetic data and a loopback server. They do not measure recovery on a physical installation. The [beta test guide](docs/OFFLINE_GRACE.md#testing-v054b2) covers a 48–72 hour comparison. The [prerelease](https://github.com/Kosztyk/resideo_native/releases/tag/v0.5.4b2) links to the exact GitHub validation run, including HACS and Hassfest.
+
+---
+
 # Resideo Native v0.5.4b1 verification
 
 This beta is based on [v0.5.3](https://github.com/Kosztyk/resideo_native/releases/tag/v0.5.3). The tests simulate the account in [issue #22](https://github.com/Kosztyk/resideo_native/issues/22). They do not establish why the reporter's connections drop or how many failures will recover on a live installation.

@@ -12,11 +12,19 @@ This is an independent community integration for the legacy Resideo / Honeywell 
 
 **Quick links:** [Installation](#installation) · [Runtime and charts](docs/RUNTIME.md) · [Offline grace period](docs/OFFLINE_GRACE.md) · [Room sensors and priority](#wireless-room-sensors-and-room-priority) · [Schedule profiles and automations](#schedule-profiles-and-home-assistant-automations) · [Schedule editor](#schedule-entities-and-editor) · [Validation](VALIDATION.md) · [Updating](#updating) · [Troubleshooting](#troubleshooting)
 
+## What's new in v0.5.4b2 (beta)
+
+**A thermostat can disappear from a successful cloud response.** When a poll first omits a previously online thermostat, the integration waits two seconds and checks the account once more. Other healthy thermostats remain usable. Until fresh online data arrives, commands and schedule reads for the missing thermostat and its hot water are rejected. They are never queued for later.
+
+There is at most one recovery request per poll, shared with the connection retry introduced in v0.5.4b1. A thermostat that stays absent does not trigger a retry every cycle. Recovery works with the offline grace period enabled or disabled.
+
+[Install, test and roll back](docs/OFFLINE_GRACE.md#testing-v054b2) · [DNS troubleshooting](#dns-lookup-failures) · [Beta release notes](RELEASE_NOTES_0.5.4b2.md) · **[Stable v0.5.3](RELEASE_NOTES_0.5.3.md)**
+
 ## What's new in v0.5.4b1 (beta)
 
 **Short connection failures during account polling.** If the connection drops before the response headers arrive or while reading a successful response, the integration can retry the account locations GET once after two seconds. A successful retry with fresh online data can avoid a full polling interval in grace. Commands and schedule reads still require fresh connectivity, including while the retry is pending. The polling interval and cooldown rules stay the same.
 
-The retry excludes writes, authorization, command verification, schedule requests, timeouts, HTTP errors and malformed data. To investigate [issue #22](https://github.com/Kosztyk/resideo_native/issues/22), compare the new `transport_diagnostics` with grace events over 48–72 hours using your usual settings. See the [beta test guide](docs/OFFLINE_GRACE.md#testing-v054b1) and [beta release notes](RELEASE_NOTES_0.5.4b1.md). **v0.5.3 remains the stable release.**
+The retry excludes writes, authorization, command verification, schedule requests, timeouts, HTTP errors and malformed data. To investigate [issue #22](https://github.com/Kosztyk/resideo_native/issues/22), compare the new `transport_diagnostics` with grace events over 48–72 hours using your usual settings. See the [v0.5.4b1 field results](docs/OFFLINE_GRACE.md#testing-v054b1) and [v0.5.4b1 release notes](RELEASE_NOTES_0.5.4b1.md).
 
 ## What's new in v0.5.3
 
@@ -38,7 +46,7 @@ See the [release notes](RELEASE_NOTES_0.5.2.md), [upgrade instructions](#updatin
 
 ## What's new in v0.5.1
 
-**Optional offline grace period — [issue #19](https://github.com/Kosztyk/resideo_native/issues/19) and related [issue #5](https://github.com/Kosztyk/resideo_native/issues/5).** Configure **Offline grace period** in the integration options or scheduler settings (0–300 seconds, default 0). A transient account-poll failure or an explicitly offline thermostat can retain its last valid climate or domestic-hot-water display state for a bounded period. Each target has its own deadline; repeated failures do not extend it. Stale data is identified explicitly, commands still require confirmed connectivity, and authentication failures and removed/replaced devices are not hidden. No extra cloud polling is introduced. Start with 90 seconds when polling every 30 seconds. See [configuration, automation guards and testing](docs/OFFLINE_GRACE.md).
+**Optional offline grace period — [issue #19](https://github.com/Kosztyk/resideo_native/issues/19) and related [issue #5](https://github.com/Kosztyk/resideo_native/issues/5).** Configure **Offline grace period** in the integration options or scheduler settings (0–300 seconds, default 0). A transient account-poll failure or an explicitly offline thermostat can retain its last valid climate or domestic-hot-water display state for a bounded period. Each target has its own deadline; repeated failures do not extend it. Stale data is identified explicitly, commands still require confirmed connectivity, and authentication failures and removed/replaced devices are not hidden. Retaining a display snapshot adds no cloud requests. Start with 90 seconds when polling every 30 seconds. See [configuration, automation guards and testing](docs/OFFLINE_GRACE.md).
 
 - **Faster startup:** the initial Geofencing schedule read runs in an entry-owned background task rather than blocking entity registration. The switch is unavailable until its real schedule mode is observed; duplicate reads and obsolete tasks are prevented.
 - **Recorder recovery:** restored cumulative runtime sensors wait until Home Assistant has fully started before requesting Recorder synchronization. The 30-second genuine-recovery warning is retained. Reset timestamps, coverage validation and the shared commit barrier remain protected; totals may still be temporarily unavailable while Recorder catches up.
@@ -595,10 +603,10 @@ One account poll serves all its thermostats for climate updates. Runtime reports
 
 ## Updating
 
-For the optional **v0.5.4b1** test, follow the [beta installation and rollback steps](docs/OFFLINE_GRACE.md#testing-v054b1). To install **stable v0.5.3**, use the steps below.
+For the optional **v0.5.4b2** test, follow the [beta installation and rollback steps](docs/OFFLINE_GRACE.md#testing-v054b2). To install **stable v0.5.3**, use the steps below.
 
 1. Back up Home Assistant, including settings. Finish any unsaved edits and keep the existing integration entry, entities and profiles.
-2. **Marketplace** users can install v0.5.3 from **Settings → Updates**. If you tested v0.5.3b1, turn off the repository's **Pre-release** switch for future stable updates. If you use **HACS**, install the Resideo Native update there.
+2. **Marketplace** users can install v0.5.3 from **Settings → Updates**. After testing a beta, turn off the repository's **Pre-release** switch for future stable updates. This does not downgrade an installed beta. If you use **HACS**, install the Resideo Native update there.
 3. For a **manual install**, download [resideo_native_v0.5.3_home_assistant.zip](https://github.com/Kosztyk/resideo_native/releases/download/v0.5.3/resideo_native_v0.5.3_home_assistant.zip) and replace only `/config/custom_components/resideo_native/` with the extracted folder.
 4. Restart Home Assistant and refresh your browser or reopen the companion app. Check **Resideo schedules** against the official app. If a beta backup came from a partial week, export a new one from a complete schedule before using it.
 
@@ -618,7 +626,9 @@ If you need to revert, restore your pre-update Home Assistant backup. Restoring 
 | Paired wireless room sensors are missing | Confirm the thermostat uses the FlyCatcher family on the legacy account and the sensor is visible in the Resideo app. Check [entity availability and reporting](docs/ROOM_SENSORS.md#troubleshooting). |
 | Room Priority returns to the scheduled rooms | Check the active hold and the selected rooms in the Resideo app. See [room priority readback](docs/ROOM_SENSORS.md#troubleshooting). |
 | Thermostat is unavailable | Check the device in the official app, its connection, and Resideo service availability. For short interruptions, consider the [optional offline grace period](docs/OFFLINE_GRACE.md). |
-| All targets briefly enter grace together | On v0.5.4b1, compare `account_poll_failed` timestamps with the failure phase, exception type and [retry results](docs/OFFLINE_GRACE.md#testing-v054b1). |
+| All targets briefly enter grace together | Compare `account_poll_failed` timestamps with the failure phase, exception type and [retry results](docs/OFFLINE_GRACE.md#read-the-results). |
+| One thermostat disappears despite HTTP 200 | Check for `device_missing_from_poll`. On v0.5.4b2 compare `missing_device_retries` with [availability transitions](docs/OFFLINE_GRACE.md#read-the-results). |
+| Diagnostics show `ClientConnectorDNSError` | Check the [DNS lookup steps](#dns-lookup-failures) before changing any network settings. |
 | Thermostat displays a retained reading or a command is refused | Check `cloud_connected` and `data_stale` (when grace is enabled). Wait for a fresh observation; do not assume cached activity is current. |
 | Runtime totals are temporarily unavailable during startup | Wait for Core startup and Recorder commit recovery. Check `recorder_recovery_timing` and `pending_recorder_recovery`; do not clear historical statistics. |
 | Requests are rate limited | Wait for the server's retry period. Reloading an existing account preserves API and authentication deadlines. |
@@ -627,6 +637,17 @@ If you need to revert, restore your pre-update Home Assistant backup. Restoring 
 | A command times out | Check the thermostat or official app before repeating it; a timed-out write may already have reached the device. |
 
 For an issue report, include the integration version, Home Assistant version, thermostat model, country code, and the error text. Use **Download diagnostics** from the integration's menu when available. The diagnostic report deliberately omits account details, tokens, device/location names, addresses, MAC addresses, and device IDs.
+
+### DNS lookup failures
+
+`ClientConnectorDNSError` means Home Assistant could not resolve the service name to an address. The lookup can fail before the server sends any HTTP response. This alone cannot tell you whether the cause was the local network, the DNS resolver, the ISP or the service's DNS records.
+
+1. Open **Settings → Devices & services → Resideo Native → ⋮ → Download diagnostics**. In `transport_diagnostics.recent_failures`, check the UTC time, request category and phase. A DNS failure typically has `phase` set to `before_headers` and `status` set to `null`.
+2. Compare those times with router outages, local DNS or filtering logs and other Home Assistant connections. If possible, test name resolution from the Home Assistant host. A phone on mobile data can use a different resolver.
+3. For an optional comparison, save the existing DNS settings and a way to restore them first. If your network permits public DNS, try an approved resolver such as Cloudflare (`1.1.1.1`) or Google (`8.8.8.8`). Changing resolvers can bypass filtering or break local hostnames. Keep the existing resolver if your network depends on it.
+4. Keep polling and grace settings unchanged. Compare failures over similar periods and restore the original settings after the test. Save diagnostics before restarting Home Assistant or reloading the integration, as both clear the counters.
+
+Resideo Native uses the Home Assistant network configuration. It never sets a DNS server. A successful response that omits a thermostat is a [separate case](docs/OFFLINE_GRACE.md#testing-v054b2).
 
 ## Current limitations
 

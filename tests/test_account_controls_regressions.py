@@ -5,11 +5,13 @@ from copy import deepcopy
 from unittest.mock import AsyncMock, Mock, patch
 
 from test_protocol import locations
+
+# isort: split
+# test_protocol puts the standalone protocol package on the import path.
 from protocol import CannotConnect, CommandError, NativeClient
 from protocol.device import parse_locations
 from protocol.rooms import parse_room_priority
 from protocol.schedules import revision
-
 
 PRIORITY = {"status": "NoHold", "currentPriority": {
     "priorityType": "PickARoom", "selectedRooms": [1], "rooms": [{"id": 1, "roomName": "Office"}],
@@ -48,7 +50,7 @@ class AccountControlTests(unittest.IsolatedAsyncioTestCase):
         clock.monotonic.return_value = 10
         recovered = False
 
-        async def read(method, path):
+        async def read(method, path, *, poll=None):
             if path.endswith("/locations"):
                 return deepcopy(self.locations)
             if path.endswith("/priority"):
