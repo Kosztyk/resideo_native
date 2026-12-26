@@ -40,7 +40,8 @@ def scenario():
     client.auth.access_token = AsyncMock(return_value="secret-token")
     client._initialized = True
     clock = [100.0]
-    grace = OfflineGrace(120, clock=lambda: clock[0],
+    client.poll_clock = lambda: clock[0]
+    grace = OfflineGrace(120, clock=client.poll_clock,
                          wall_clock=lambda: datetime(2026, 12, 8, 15, 53, tzinfo=UTC))
     return client, grace, clock, payload
 

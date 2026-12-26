@@ -94,7 +94,7 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(jq -r .version custom_components/resideo_native/manifest.json)" = "${TAG#v}"
-          test "$(git rev-parse HEAD:custom_components)" = "e62bfbc145fb8596fb72146bdfe3419ae8bd583e"
+          test "$(git rev-parse HEAD:custom_components)" = "bdd23a072b176c15c98bb734322ace1cf5e80367"
           git archive --format=zip --prefix="resideo-native-${TAG#v}/" \
             --output="$RUNNER_TEMP/$SOURCE" "$GITHUB_SHA"
           git archive --format=zip --output="$RUNNER_TEMP/$INSTALL" "$GITHUB_SHA:custom_components"

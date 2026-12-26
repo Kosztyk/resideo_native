@@ -181,8 +181,9 @@ async def test_optional_failure_preserves_cooldown_and_terminal_auth(api, status
 
 @pytest.mark.parametrize("outcome", ["absent", "offline", "incomplete", "expired"])
 async def test_first_omission_anchors_grace_even_for_slow_retry(api, outcome):
-    clock = [asyncio.get_running_loop().time()]
-    grace = OfflineGrace(30, clock=lambda: clock[0])
+    clock = [136.0]
+    api.poll_clock = lambda: clock[0]
+    grace = OfflineGrace(30, clock=api.poll_clock)
     grace.observe(api.devices)
     second = account(UP)
     if outcome in ("offline", "incomplete"):
@@ -195,6 +196,7 @@ async def test_first_omission_anchors_grace_even_for_slow_retry(api, outcome):
     api.session.request.side_effect = [response(200, account(UP)), response(200, second)]
     devices = await api.update()
     first_seen = api.discovery_evidence.missing_since[DOWN]
+    assert first_seen == 136.0
     clock[0] = first_seen + (32 if outcome == "expired" else 6)
     grace.observe(devices, evidence=api.discovery_evidence)
     assert counters(api)["failed"] == 1

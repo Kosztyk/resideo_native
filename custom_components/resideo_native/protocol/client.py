@@ -85,6 +85,7 @@ class NativeClient(ScheduleClientMixin, ScheduleModesMixin, ScheduleProfilesMixi
         self.session = session
         self.check_active: Callable[[], None] = lambda: None
         self.check_write_ready: Callable[[str, bool], None] = lambda _id, _water: None
+        self.poll_clock: Callable[[], float] = time.monotonic
         self.can_retry_missing: Callable[[str], bool] = lambda _id: True
         self.auth = auth
         self.account_id: str | None = None
@@ -288,7 +289,7 @@ class NativeClient(ScheduleClientMixin, ScheduleModesMixin, ScheduleProfilesMixi
         """One account GET for all omissions. A failed extra read cannot erase siblings."""
         generation = poll.generation
         self.check_active()
-        evidence.missing_since = dict.fromkeys(missing, asyncio.get_running_loop().time())
+        evidence.missing_since = dict.fromkeys(missing, self.poll_clock())
         self._stage_locations(generation, devices)
         await asyncio.sleep(POLL_RETRY_DELAY)
         self.check_active()

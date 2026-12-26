@@ -9,6 +9,8 @@ The beta starts at [v0.5.4b1](https://github.com/Kosztyk/resideo_native/releases
 - A local aiohttp 3.14.5 HTTP server served five account polls with seven GETs. The two delays measured 2.004 and 2.003 seconds. The first retry recovered the missing parent. The second left it absent. The following regular poll still omitted it without another retry. The final poll restored both thermostats. The new counters recorded two attempts, one success and one failure.
 - The previous beta's frontend URLs are still served. The scheduler, profile, room sensor, authentication, offline grace and command tests run alongside the new cases.
 
+The [first hosted run](https://github.com/Kosztyk/resideo_native/actions/runs/52021449204) exposed a clock mismatch in two grace tests. The client timestamp used runner uptime while the tests used a simulated grace clock. Both now share a single monotonic clock. The tests retain their original deadlines and check the exact simulated time of the first omission.
+
 ## Local verification
 
 | Check | Result |

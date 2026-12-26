@@ -96,7 +96,9 @@ class ResideoCoordinator(DataUpdateCoordinator[dict[str, Thermostat]]):
             or not 0 <= grace_seconds <= MAX_OFFLINE_GRACE_PERIOD
         ):
             grace_seconds = DEFAULT_OFFLINE_GRACE_PERIOD
-        self.offline_grace = OfflineGrace(grace_seconds, clock=hass.loop.time)
+        # Omission timestamps and grace deadlines must use the same time origin.
+        client.poll_clock = hass.loop.time
+        self.offline_grace = OfflineGrace(grace_seconds, clock=client.poll_clock)
         self._grace_timer: asyncio.TimerHandle | None = None
         self._read_back_tasks: dict[str, asyncio.Task[None]] = {}
         self._read_back_requests: dict[str, object] = {}
