@@ -1,8 +1,226 @@
+# Resideo Native v0.5.4 verification
+
+The starting tree matched the [published v0.5.4b7 commit](https://github.com/Kosztyk/resideo_native/commit/6b1d207f27dd608045eaa2e12deaf93120580df3). All 1,777 original Python tests and 133 subtests passed on Home Assistant 2026.10.2 before the production review. See the [release notes](RELEASE_NOTES_0.5.4.md) and [changed files](CHANGED_FILES.md).
+
+## Regression found during review
+
+During the delay before a missing-device retry, a separate command read could still see a thermostat online. If the retry reported the device offline, incomplete, missing or under a conflicting identity, the older display snapshot could authorize a command with grace disabled. Five new protocol cases reproduced the issue on b7, including a retry where room data was still loading. A Home Assistant test also demonstrated that retained data could confirm a result with grace disabled.
+
+The client now blocks control and schedule access for that target while observations disagree. The coordinator excludes retained snapshots from confirmation for every grace setting. Regression tests exercise both zero and 120 seconds of grace, verify that a healthy sibling stays usable and check recovery on the next consistent account poll.
+
+## Field evidence
+
+- [Issue #24](https://github.com/Kosztyk/resideo_native/issues/24#issuecomment-8292047921) reports consistent T6R boosts on b7. A 60-minute request at 21:51 set the expiry to 22:50. Requests closer to the hour selected 23:00. An automation using `preset_mode: none` resumed the current schedule. The report does not establish automatic expiry or a physical 10-minute or `rounding: next` test.
+- [Issue #22 on b1](https://github.com/Kosztyk/resideo_native/issues/22#issuecomment-8097201015) reports seven successful retries after account DNS failures. [The b2 follow-up](https://github.com/Kosztyk/resideo_native/issues/22#issuecomment-8286542021) reports two successful missing-device retries in 5.5 hours. A DNS change and a gap in the counters limit comparisons over time.
+- The [T10 user in #23](https://github.com/Kosztyk/resideo_native/issues/23#issuecomment-8199810866) confirmed fan control through automations. The [fan guide](docs/FAN_CONTROL.md) shows where to find the action and advertised modes.
+
+## Production build tests
+
+| Local check | Result |
+| --- | --- |
+| Python 3.14 and Home Assistant 2026.10.2 | 1,790 tests and 133 subtests passed |
+| Python 3.14 and Home Assistant 2026.12.4 | 1,790 tests and 133 subtests passed |
+| JavaScript editor logic | 137 passed |
+| Chromium browser scenarios | 99 passed |
+| Repository packaging, Python compilation and Ruff on the integration and changed tests | Passed |
+
+Six new Home Assistant cases exercise confirmed 60-minute and 10-minute boosts followed by cancellation. Seven new cases exercise overlapping reads, access checks and recovery. No local test sent a command to a physical thermostat. The additional 2026.12.4 environment uses the fixture adjustment described under b5. Pytest reported an assertion-rewriting warning for the preloaded `anyio` module in this environment.
+
+The [stable workflow](.github/workflows/release.yml) checks all five hosted job results including HACS and Hassfest. The [published release](https://github.com/Kosztyk/resideo_native/releases/tag/v0.5.4) links to the validated commit and run.
+
+---
+
+# Resideo Native v0.5.4b7 verification
+
+The working tree initially matched [v0.5.4b6](https://github.com/Kosztyk/resideo_native/commit/fe4ffbd24a87f17e2a7d3a2923fbfb088f2cf4cd). The [b7 test guide](docs/HEATING_BOOST.md#test-on-one-thermostat) covers the two rounding choices.
+
+## Short heating boosts on T6R
+
+The [physical b6 report in issue #24](https://github.com/Kosztyk/resideo_native/issues/24#issuecomment-8290105069) identified a 10-minute increment. A 20-minute boost at approximately 20:16:58 sent one PUT and confirmed on the second observation in 7.2 seconds. The selected end was four minutes later than the calculated minute, and the reported difference was zero. The log ended before expiry. The tester also reported a rejected 10-minute request.
+
+- The b7 service tests reproduce the successful 20-minute request and confirm a 10-minute request at the same starting minute. The latter selects 20:30, sends one PUT and requires an exact target, timer status and expiry on a fresh read.
+- Both rounding choices were checked at every starting minute of a 24-hour day on a simulated 10-minute thermostat. The tests include hour and day boundaries, aligned minutes, ties, different time zones, missing and malformed increments, clock changes, upper duration limits and suggestions after refusals. An excessively delayed command still stops before dispatch.
+- The Home Assistant tests cover the visual action selector, English, German and Romanian labels, omission of the optional field, invalid options and the climate attribute. A different expiry or next period alone cannot confirm a boost. The suite also checks blocked geofencing, other thermostat families, hot water, read retries and single-write behavior.
+- A [subsequent T6R test on b7](https://github.com/Kosztyk/resideo_native/issues/24#issuecomment-8292047921) confirmed 60-minute boosts and cancellation. The automated tests used synthetic responses.
+
+## Local results for v0.5.4b7
+
+| Check | Result |
+| --- | --- |
+| Python 3.14 and Home Assistant 2026.10.2, pinned dependencies | 1,777 tests and 133 subtests passed |
+| Python 3.14 and Home Assistant 2026.12.4, additional test environment | 1,777 tests and 133 subtests passed |
+| JavaScript and Chromium editor tests | 137 tests and 99 browser scenarios passed |
+| Packaging, Python compilation and Ruff on the integration and changed tests | Passed |
+
+The 2026.12.4 environment uses the local fixture adjustment described under b5. Pytest reported a warning about assertion rewriting for the preloaded `anyio` module. Test harness changes stay outside the release. The [beta workflow](https://github.com/Kosztyk/resideo_native/actions/workflows/validate.yml?query=branch%3Abeta) requires all five hosted checks including HACS and Hassfest to pass before publication.
+
+# Resideo Native v0.5.4b6 verification
+
+This beta starts from the [v0.5.4b5 tag](https://github.com/Kosztyk/resideo_native/commit/3dc9fb012f95838b2c3585b05de70f10c6505121). Its baseline Git tree matched the published tag before edits.
+
+## T6R expiry selection for issue #24
+
+The [b5 trace](https://github.com/Kosztyk/resideo_native/issues/24#issuecomment-8289514835) records a single successful PUT at 19:42:49 and six observations. Replaying a 10-minute, 22.5 °C request in b5 yielded an expected end of 19:52. The previous temperature and no hold on the first observation, followed by a hold ending at 19:50, reproduced all six mismatch lists. The original log does not include the step or the outgoing clock.
+
+The Android 6.21.2 legacy reader maps `allowedTimeIncrements` to the minute picker used for a specific hold time. The app establishes which times can be selected. In b6, choosing the nearest supported end time, breaking ties toward the earlier minute and limiting the adjustment to five minutes and 25% of the requested duration are integration decisions. The T6R’s own rounding behavior remains unverified.
+
+- With a simulated 5- or 10-minute increment, the same request sends one PUT for 19:50 and completes on the second observation. Both cases report an adjustment of −2 minutes and a difference of zero.
+- Without an advertised increment, the request keeps 19:52. A 19:50 response remains unconfirmed and reports a difference of −2. The scheduler fallback is never used to authorize an adjusted boost.
+- Tests cover expiry differences in both directions, a missing or malformed clock, incorrect hold status or target, a late failed read, a lost write response and protection against resubmission. Tests also cover local midnight, fractional time zones, clock changes, unsupported increments, oversized adjustments, delayed dispatch and a step change during authorization.
+- The [T6R test guide](docs/HEATING_BOOST.md#test-on-one-thermostat) describes aligned and adjusted tests. A [later physical b6 test](https://github.com/Kosztyk/resideo_native/issues/24#issuecomment-8290105069) confirmed the adjusted 20-minute request and identified a limit on shorter requests. Local tests used synthetic responses and sent no commands to physical equipment.
+
+## Local results for v0.5.4b6
+
+| Check | Result |
+| --- | --- |
+| Python 3.14 and Home Assistant 2026.10.2, pinned dependencies | 1,734 tests and 133 subtests passed |
+| Python 3.14 and Home Assistant 2026.12.4, additional test environment | 1,734 tests and 133 subtests passed |
+| JavaScript and Chromium editor tests | 137 tests and 99 browser scenarios passed |
+| Local HACS packaging, Python compilation and Ruff checks on integration and changed tests | Passed |
+
+The 2026.12.4 test environment uses the b5 fixture adjustment described below. Pytest reported one warning about assertion rewriting for the preloaded `anyio` module. Test harness changes stay outside the release. The [beta workflow](https://github.com/Kosztyk/resideo_native/actions/workflows/validate.yml?query=branch%3Abeta) requires all five hosted checks including HACS and Hassfest to pass before publication.
+
+# Resideo Native v0.5.4b5 verification
+
+This beta starts from the [published v0.5.4b4 commit](https://github.com/Kosztyk/resideo_native/commit/84fe0a53448f94bef246dc0533952aae2a036bff). Its original source tree matched the tagged tree before changes.
+
+## T6R temporary holds and heating boost
+
+The [issue #24 follow-up](https://github.com/Kosztyk/resideo_native/issues/24#issuecomment-8286261593) confirmed that a T6R applied a boost on b4. The attached log recorded one HTTP 200 write and four successful account reads during the next 32 seconds. It contained no returned hold fields. The precise reason Home Assistant failed to confirm that particular request remains unknown.
+
+The legacy Android 6.21.2 location reader passes `thermostatSetpointStatus` and `holdUntil` to `y9/w.k` separately from `nextPeriodTime`. The app's LyricTime reader uses hours and minutes and recognizes AM and PM. The Jasper reader validates clock fields before comparing local minutes. A different minute, malformed value, bare `TemporaryHold` or coincident schedule transition cannot confirm a timed hold. A fresh matching `HoldUntil` observation from the same thermostat can confirm a request even after a lost response.
+
+The local HTTP test server received two complete b4 timed commands when it dropped a connection after reading the body. Under b5 it received one. The test verifies that session middleware and GET recovery still work. Heating-only Jasper mode, target and preset changes are also protected from automatic replay on disconnect or authorization renewal. The dual-mode tests retain the previous authorization behavior.
+
+The Home Assistant script tests run the next action on a delayed matching observation and stop on a wrong expiry. Additional scenarios cover terminal read failures, late updates, cancellation, privacy, stale snapshots and the account poll completing after a local verification timeout. See [the testing and diagnostics guide](docs/HEATING_BOOST.md#test-on-one-thermostat).
+
+**Follow-up** — The [physical T6R test on b5](https://github.com/Kosztyk/resideo_native/issues/24#issuecomment-8289514835) later reproduced an expiry mismatch. No live thermostat requests were made during local validation. The table below reports local checks. The [beta workflow](https://github.com/Kosztyk/resideo_native/actions/workflows/validate.yml?query=branch%3Abeta) requires all five hosted checks, including HACS and Hassfest, to pass before publication.
+
+## Local results for v0.5.4b5
+
+| Check | Result |
+| --- | --- |
+| Python 3.14 and Home Assistant 2026.10.2, pinned dependencies | 1,679 tests and 133 subtests passed |
+| Python 3.14 and Home Assistant 2026.12.4, local test harness | 1,679 tests and 133 subtests passed |
+| Node.js 24 and Chromium 158 | 137 editor tests and 99 browser checks passed |
+| Local HACS packaging, version and release metadata, Python compilation | Passed |
+| Ruff on the integration and changed tests | Passed |
+
+The additional 2026.12.4 environment uses the same local adjustment to the test harness as b4. It loads Home Assistant first for its HTTP client aliases and updates a removed test fixture logger helper. Pytest reported an assertion-rewriting warning for the already loaded `anyio` module. The adjustment does not ship with the integration.
+
+## Previous v0.5.4b4 verification
+
+The starting point is the local v0.5.4b3 source archive. Its `custom_components` Git tree matched the v0.5.4b3 workflow pin, `d6bfea1c21cb2b97269c53c4571398dcdf6e54ab`. That build includes the v0.5.4b2 recovery changes.
+
+### Original v0.5.4b4 implementation
+
+[Issue #24](https://github.com/Kosztyk/resideo_native/issues/24) reports HTTP 400 on a T6R with v0.5.3. A loopback check of the v0.5.3 and v0.5.4b3 clients showed that both sent `TemporaryHold` to the hold endpoint with an unformatted next-period string when present. The simulated HTTP 400 checked error handling only. It does not establish which field the cloud rejected.
+
+In the legacy Jasper branch of Resideo Android 6.21.2, the hold-time picker selects `HOLD_UNTIL`. The heating path in `y9/u.E` and `y9/w.i` passes the heating target, `HoldUntil` status and local `HH:mm` expiry to `SetpointWithStatus`. The app uses the v2 heating setpoint endpoint. The hold-only route in the same dispatcher serves FlyCatcher and Storm.
+
+The [validation workflow](.github/workflows/validate.yml) covers packaging, Python and Home Assistant, editor and browser tests, HACS and Hassfest. See the [beta runs](https://github.com/Kosztyk/resideo_native/actions/workflows/validate.yml?query=branch%3Abeta) for results by commit. Previous beta results below refer only to their named versions.
+
+The [acceptance test](docs/HEATING_BOOST.md#test-on-one-thermostat) checks the preset, the two-hour boost, expiry and early cancellation. The later T6R report confirmed a working boost with a confirmation error. It did not establish the preset, expiry and cancellation results.
+
+## Local results for v0.5.4b4
+
+| Check | Result |
+| --- | --- |
+| Python 3.14 and Home Assistant 2026.10.2 with the pinned test dependencies | 1,592 tests and 133 subtests passed |
+| Python 3.14 and Home Assistant 2026.12.4 with a local test fixture adjustment | 1,592 tests and 133 subtests passed |
+| Node.js 24 and Chromium 158 | 137 editor tests and 99 browser checks passed |
+| HACS packaging, version and release metadata, Python compilation | Passed |
+| Ruff on the integration and changed tests | Passed |
+
+The 61 new cases exercise the HTTP request and the Home Assistant actions with a simulated Resideo account. They cover delayed or mismatched readback, rejected writes without replay, changes while commands wait, thermostat units and limits, expiration across midnight, daylight saving transitions and very short boosts.
+
+The additional 2026.12.4 run used Home Assistant’s own dependencies and the 0.13.373 test fixtures with a local update for the removed logger cleanup helper. Home Assistant loaded first to initialize its HTTP client aliases. Pytest reported one warning about assertion rewriting for the already loaded `anyio` module. This test environment change is outside the integration and the pinned CI setup.
+
+## Previous v0.5.4b3 verification
+
+This local build starts from [v0.5.4b2](https://github.com/Kosztyk/resideo_native/commit/d8fb3b0283b62c99bb85ec5f18c4c47614a89085). The original integration tree matched the b2 workflow's pinned Git tree. The v0.5.4b3 workflow pins the new integration tree and retains all five validation jobs.
+
+## Local results for v0.5.4b3
+
+| Check | Result |
+| --- | --- |
+| Python 3.14 and Home Assistant 2026.10.2 | 1,531 tests and 133 subtests passed |
+| Python 3.14 and Home Assistant 2026.12.2 | 1,531 tests and 133 subtests passed |
+| Node.js 24 and Chromium 158 | 137 editor tests and 99 browser checks passed |
+| HACS packaging, version and release metadata, Python compilation | Passed |
+| Ruff on the integration and changed tests | Passed |
+
+The December compatibility run uses the existing October test harness with Home Assistant loaded before pytest. Pytest reported an assertion rewriting warning for the previously imported anyio module. A wider Ruff scan found 165 existing findings in unchanged tests and tooling, down from 167 on the same scan of b2. It found no new issues.
+
+### What the checks cover
+
+- In a Bucharest midnight rollover, the simulated cloud omitted the new day's reading. The Today sensor kept its new reset across an entry reload and remained unknown. Home Assistant Recorder then counted the first 0.25 h exactly once. A separate test covered a real zero and different arrival times for heating and cooling. The tests also cover unavailable devices, report errors, missing previously reported data and the existing shared GET retry limit.
+- In both Home Assistant versions the translated pending labels loaded in English, German and Romanian. The [Markdown card](docs/RUNTIME.md#waiting-for-todays-report) rendered a pending message, 0 h, a positive reading and the unavailable state.
+- Two local processes used Home Assistant's file logger with the same log path. Three simulated DNS errors produced one sanitized warning. The second process found the exception class in the rotated log. Home Assistant OS uses its own log retention. The integration does not create its own log file.
+- These local tests use simulated devices and cloud responses. The hosted HACS and Hassfest jobs and live thermostat testing are separate checks.
+
+## Previous v0.5.4b2 verification
+
+The beta starts at [v0.5.4b1](https://github.com/Kosztyk/resideo_native/releases/tag/v0.5.4b1). The [field report for issue #22](https://github.com/Kosztyk/resideo_native/issues/22) describes seven successful retries after DNS failures on account polls in beta 1. The tester also recorded missing thermostats while all HTTP statuses were 200. Those are separate observations. A DNS change and a gap in the counters prevent attributing the entire improvement to the integration.
+
+## Missing thermostat recovery
+
+- The Home Assistant tests cover two thermostats, one with hot water. They check a successful recovery, persistent absence, and a disconnect during the supplemental GET, each with grace set to 120 seconds and disabled. Affected controls and schedule reads are blocked while the other thermostat can still read its schedule. A listener refresh during the wait keeps the display available.
+- Protocol cases cover multiple missing devices, different omissions on successive responses, failed and interrupted reads, identity conflicts, location and model changes, rate limits, superseded observations, cancellation, ownership and authentication renewal. A transport retry or a replay after HTTP 401 uses the same one extra account GET. Separate schedule requests and writes have no new retry.
+- A local aiohttp 3.14.5 HTTP server served five account polls with seven GETs. The two delays measured 2.004 and 2.003 seconds. The first retry recovered the missing parent. The second left it absent. The following regular poll still omitted it without another retry. The final poll restored both thermostats. The new counters recorded two attempts, one success and one failure.
+- The previous beta's frontend URLs are still served. The scheduler, profile, room sensor, authentication, offline grace and command tests run alongside the new cases.
+
+The [first hosted run](https://github.com/Kosztyk/resideo_native/actions/runs/52021449204) exposed a clock mismatch in two grace tests. The client timestamp used runner uptime while the tests used a simulated grace clock. Both now share a single monotonic clock. The tests retain their original deadlines and check the exact simulated time of the first omission.
+
+## Local verification
+
+| Check | Result |
+| --- | --- |
+| Python 3.14.11 and pinned Home Assistant 2026.10.2 | 1,527 tests and 133 subtests passed |
+| Python 3.14.11 and Home Assistant 2026.12.3 | 1,527 tests and 133 subtests passed |
+| Node.js 24 editor logic | 137 passed |
+| Chromium 158 with simulated Home Assistant | 99 passed |
+| Component and changed test lint, compilation, repository packaging | Passed |
+
+The December compatibility run uses unmodified Home Assistant core and the previously described October test plugin with a deferred import for its obsolete logger helper. Home Assistant loads before pytest. Pytest reports one warning about assertion rewriting for the already loaded anyio module.
+
+The checks use synthetic data and a loopback server. They do not measure recovery on a physical installation. The [beta test guide](docs/OFFLINE_GRACE.md#testing-v054b2) covers a 48–72 hour comparison. The [prerelease](https://github.com/Kosztyk/resideo_native/releases/tag/v0.5.4b2) links to the exact GitHub validation run, including HACS and Hassfest.
+
+---
+
+# Resideo Native v0.5.4b1 verification
+
+This beta is based on [v0.5.3](https://github.com/Kosztyk/resideo_native/releases/tag/v0.5.3). The tests simulate the account in [issue #22](https://github.com/Kosztyk/resideo_native/issues/22). They do not establish why the reporter's connections drop or how many failures will recover on a live installation.
+
+## Local checks
+
+| Environment | Result |
+| --- | --- |
+| Python 3.14.11 and pinned Home Assistant 2026.10.2 | 1,482 tests and 133 subtests passed |
+| Python 3.14.11 and Home Assistant 2026.12.3 | 1,482 tests and 133 subtests passed |
+| Node.js 24 editor logic | 137 passed |
+| Chromium 158 with simulated Home Assistant | 99 passed |
+| Ruff on the integration and changed tests, compilation and repository packaging | Passed |
+
+The [first hosted run](https://github.com/Kosztyk/resideo_native/actions/runs/51479381585) installed habluetooth 10.0.1. The Home Assistant test fixture could not patch `habluetooth.util.recover_adapter`, so setup failed before any test ran. The test requirements now pin habluetooth 9.0.0, matching the passing local environment. This only affects the test harness. The integration has no new runtime dependency.
+
+The December compatibility run uses unmodified Home Assistant core with the October test plugin. The harness defers an obsolete private logger import in an unused helper and loads Home Assistant before pytest. Pytest reported one warning about assertion rewriting for the already loaded anyio module.
+
+## Account poll recovery
+
+- Forty new cases cover recovery and failure, timeout and HTTP exclusions, rate limiting, authorization, privacy, cancellation, reloads and overlapping reads. The Home Assistant cases exercise two thermostats and hot water with grace at both 0 and 120 seconds. During retry, listener updates keep the entities available while temperature commands and schedule reads are blocked. The tests check the actual readings, diagnostics, subsequent recovery and actions.
+- A separate local HTTP server running with aiohttp 3.14.5 dropped real connections and cut bodies short after HTTP 200. One disconnect on a reused connection recovered inside aiohttp. After two drops, the integration saw a disconnect and recovered about two seconds later. An incomplete body also recovered after two seconds. Two consecutive incomplete bodies exhausted the retry, and the next poll succeeded.
+- Counters reflect integration attempts. The HTTP library can retry internally. No shared Home Assistant connection settings changed. The tests contacted no Resideo account and sent no physical commands.
+
+The [beta workflow](https://github.com/Kosztyk/resideo_native/actions/workflows/validate.yml?query=branch%3Abeta) requires packaging, runtime, browser, HACS and Hassfest checks before publication. See the [prerelease](https://github.com/Kosztyk/resideo_native/releases/tag/v0.5.4b1) for the exact run and the [test guide](docs/OFFLINE_GRACE.md#testing-v054b1) for a 48–72 hour comparison.
+
+---
+
 # Resideo Native v0.5.3 verification
 
 ## What the tester confirmed
 
-The [issue #21 reporter](https://github.com/Kosztyk/resideo_native/issues/21#issuecomment-7856714088) saw **Open schedule** on v0.5.3b1, loaded a North American T6 Pro routine and confirmed that it matched the Resideo app. The report does not establish that all four properties were checked or that a live edit, profile application or scheduled transition succeeded. Release testing used simulated devices. It sent no commands to an installed thermostat.
+The [issue #21 reporter](https://github.com/Kosztyk/resideo_native/issues/21) confirmed scheduling on all four North American T6 Pro thermostats, agreement with the app and saving a local profile. They edited one period on one unit, confirmed it in the app, restored the original temperature and checked the app again. The other three units were unaffected. Live profile application and scheduled transitions remain unverified. The release tests used simulated devices and sent no commands to an installed thermostat.
 
 The [issue #20 follow-up](https://github.com/Kosztyk/resideo_native/issues/20#issuecomment-7778388122) documented five days of Permanent Hold on one T10 Pro with scheduling paused, including a restart. The [Geofencing test](https://github.com/Kosztyk/resideo_native/issues/20#issuecomment-7632981271) returned Temporary Hold. This supersedes the earlier open-status notes in the historical validation records. The test did not cover an active timed transition.
 

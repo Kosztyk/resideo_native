@@ -1,20 +1,34 @@
 # Fan control
 
-## Authentication renewal
+## Find fan mode
 
-For a T9 fan change, a rejected authorization can require a fresh check of the thermostat and hold. If the requested mode has already become active, the integration skips another fan command. A changed target or uncertain response requires checking current state before trying again.
+Fan mode is part of the thermostat’s **climate entity**. A separate `fan` entity is unnecessary.
 
-## T9 and compatible FlyCatcher fan control (issue #16)
-
-The [T9 reporter](https://github.com/Kosztyk/resideo_native/issues/16) confirmed synchronization across the app, thermostat and Home Assistant on v0.4.2b1. Compatible T10 units may report the same family. Physical T10 operation and later changes have not been separately hardware-verified. See the [v0.5.0 release notes](../RELEASE_NOTES_0.5.0.md) and [historical beta guide](../RELEASE_NOTES_0.4.2b2.md).
-
-Use the thermostat's climate entity or `climate.set_fan_mode`. Each thermostat offers only recognized modes reported by its cloud account.
+1. Open **Settings → Devices & services → Resideo Native → Devices** and choose the thermostat. Open its climate entity and look for **Fan mode**.
+2. In **Developer Tools → States**, find the same `climate` entity. Check `fan_modes` for the supported options and `fan_mode` for the current selection. Each thermostat offers only the recognized modes Resideo reports.
+3. In an automation, choose **Climate → Set fan mode** and target that entity. For a T9 or T10, check [how a fan change can affect the hold](#what-happens-to-the-thermostat-hold) before running the action.
 
 | Resideo | Home Assistant |
 | --- | --- |
 | Auto | `auto` |
 | On | `on` |
 | Circulate | `diffuse` |
+
+To select **Circulate** on a thermostat that advertises `diffuse`, replace the example entity ID with yours.
+
+```yaml
+action: climate.set_fan_mode
+target:
+  entity_id: climate.thermostat
+data:
+  fan_mode: diffuse
+```
+
+The optional **Fan running** binary sensor reports motor activity. You can change fan mode even when this sensor is absent if your thermostat advertises the mode.
+
+## T9 and compatible FlyCatcher fan control (issue #16)
+
+The [T9 reporter](https://github.com/Kosztyk/resideo_native/issues/16) confirmed synchronization across the app, thermostat and Home Assistant. The [T10 reporter](https://github.com/Kosztyk/resideo_native/issues/23#issuecomment-8199810866) confirmed fan automations worked. The T10 report does not specify which fan modes or hold transitions were tested.
 
 The Android 6.21.2 fan command supports Auto, On, Circulate and FollowSchedule. It has no fan Off command. A literal FlyCatcher Off appears in `fan.mode` as read-only information. The integration never translates a fan choice into HVAC Off. Fan speed and fan FollowSchedule are not supported for writes.
 
@@ -35,6 +49,10 @@ When changing to a different mode, the Android 6.21.2 app includes thermostat ho
 
 The integration reads fresh device data before a FlyCatcher write. It uses the dedicated mobile fan endpoint with `mode`, `HoldStatus` and, for a timed expiry, `HoldUntil` in local HH:MM. It does not edit weekly periods, room priority, temperature targets or vacation settings. Read-back checks the reported fan mode. Verify the resulting hold separately. The integration declines a timed change when it cannot determine the required time.
 
+### Authentication renewal
+
+For a T9 fan change, a rejected authorization can require a fresh check of the thermostat and hold. If the requested mode has already become active, the integration skips another fan command. A changed target or uncertain response requires checking current state before trying again.
+
 ## Jasper and shared behavior
 
 Jasper keeps the mode-only request introduced in v0.3.6. Both families use `POST api/v2/locations/{locationId}/devices/{deviceId}/fan/changeableValues` with the existing account. Android 6.21.2 builds the body in `Dd/d.c` and handles model-specific holds in `y9/u.c` and `y9/w`. A stale mode on read-back triggers bounded reads. The integration does not retry a write just because the old mode is still visible.
@@ -49,17 +67,7 @@ Install the current validated stable release through HACS, or use the manual ins
 2. Change fan mode at the wall and in the app; HA must reflect the new supported mode after a fresh poll. Check that an unsupported or missing fan capability does not create a writable selector.
 3. During Circulate, observe actual fan-running indication if the cloud supplies it. Heating/cooling should take precedence over fan action; when HVAC is enabled but idle, or configured HVAC is Off, explicit fanRunning=true should show Fan without changing HVAC mode. Missing status is unknown, never inferred from Circulate or fanRequest.
 4. Confirm room priority, individual room readings, setpoints, holds, schedule editor and DHW continue to work on applicable devices. Stop and report if hold or setpoints change unexpectedly. Do not automatically restore a hold because another user may have intentionally changed it.
-5. Share sanitized diagnostics and relevant logs, not tokens, account identifiers or raw responses. Note model, firmware, region and which tests passed/failed. Restore the v0.3.5 component folder and restart to roll back if needed.
-
-Example service call (replace the entity ID):
-
-```yaml
-action: climate.set_fan_mode
-target:
-  entity_id: climate.thermostat
-data:
-  fan_mode: diffuse
-```
+5. Share sanitized diagnostics and relevant logs. Remove tokens, account identifiers and raw responses. Include the model, firmware, region and test results. See [rollback instructions](../README.md#updating) if needed.
 
 ## Hardware evidence (v0.3.6b1, issue #13)
 

@@ -1,5 +1,41 @@
 # Heating and cooling runtime
 
+Open **Settings → Devices & services → Resideo Native** and select a thermostat. Each eligible thermostat has its own reports. Wireless room sensors and domestic hot water have no separate runtime here. Thermostats can call for heat at the same time, so adding their hours can overstate the runtime of a shared boiler.
+
+The integration reads the dated reports that Resideo provides for compatible Jasper, FlyCatcher, Focus Pro and Houdini devices. Availability depends on the model, the internal device reference and the reports accessible to the account. A working climate entity alone does not guarantee reports. The sensors do not measure energy consumption.
+
+[Deutsche Anleitung](LAUFZEITEN.md) · [Installation and updates](../README.md#installation)
+
+## Waiting for today's report
+
+At midnight in the thermostat's time zone, **Heating runtime today** and **Cooling runtime today** start a new day. Resideo may take several hours to supply the first reading. The heating action can already be active during this gap. Reports normally refresh once an hour, independently of thermostat polls.
+
+Open the sensor to see **Waiting for today's report** (`waiting_for_daily_report`). You can also find the attribute under **Developer Tools → States**. A clock icon replaces the usual radiator or snowflake while waiting. A custom icon you set in Home Assistant takes priority.
+
+| Sensor state | Waiting | Meaning |
+| --- | --- | --- |
+| Unknown | True | A valid daily report page is available, but this mode has no observation for the new day. |
+| 0 h or a positive value | False | Resideo supplied a measurement for today. |
+| Unavailable | Attribute absent | Check connectivity, report errors, startup recovery or lost coverage. |
+
+**Download diagnostics** lists `waiting_for_daily_report` and `pending_daily_sensors` under each thermostat's `runtime` section. The flag is true if any active Today sensor is waiting. Heating and cooling are independent, so the latest report date can already be today while one mode is still pending. A valid but empty report page keeps its `empty` status. If a previously reported value disappears, the integration withholds the total and records `lost_days`.
+
+Resideo Native leaves a gap in statistics until the first reading arrives. It records zero only when Resideo reports zero hours. To display a message in place of **Unknown** on your dashboard, add a Markdown card and substitute your sensor ID. This only changes the display.
+
+```yaml
+type: markdown
+title: Heating runtime today
+content: >-
+  {% set sensor = 'sensor.home_thermostat_heating_runtime_today' %}
+  {% if is_state_attr(sensor, 'waiting_for_daily_report', true) %}
+    Waiting for today's report
+  {% elif has_value(sensor) %}
+    {{ states(sensor, with_unit=true) }}
+  {% else %}
+    {{ states(sensor) | capitalize }}
+  {% endif %}
+```
+
 ## Recovery after a restart or thermostat replacement
 
 Weekly and monthly sensors can reconcile restored coverage with recent Recorder samples when the entity attaches. The `covered_dates` attribute records which dates contributed to the measurement. `runtime_source` is an opaque continuity identifier. Neither field requires another cloud request. Older samples may lack exact dates. In that case the sensor can wait for enough coverage to rule out a misleading subtotal.
@@ -10,17 +46,17 @@ When the integration identifies a replacement meter under the same public entity
 
 ## Delayed reports and recovery
 
-**v0.5.1:** Recorder intentionally waits for HA Core to finish starting before processing queued commits. Cumulative sensors with prior history now wait for that lifecycle event without queuing a premature commit barrier. Diagnostics show `waiting_for_home_assistant_start`; the genuine recovery warning clock has not started yet. After startup, the existing commit barrier and independent SQL reads run as before. `recorder_recovery_timing` reports successful barrier/read counts, latest and maximum read waits, pending barrier duration and the oldest pending read. Timings include any wait for an earlier owned job or available read slot; they are not pure database execution times. No extra cloud requests are made. Totals remain withheld until the previous reset and required coverage can be checked. The 30-second warning still applies to genuine post-start recovery delays. Warm reloads begin recovery immediately. Do not delete Recorder data to force availability.
+Cumulative totals can show **Unavailable** while the integration checks the previous reset and the dates covered by Recorder. Leave Recorder data in place. Recovery uses local data and makes no extra cloud requests.
 
-For completed-day charts use the series identified by `history_statistic_id`. The ordinary Today sensor can finish a day before the cloud sends its final correction. Chart updates run independently and may arrive later than live totals.
+| Diagnostic | Meaning |
+| --- | --- |
+| `waiting_for_home_assistant_start` | Recovery is waiting for Home Assistant Core to start. This time does not count toward the 30-second recovery warning. |
+| `pending_recorder_recovery` | The current recovery phase and attempt count for each pending sensor. A warning after 30 seconds can indicate a delay even when recovery eventually succeeds. |
+| `recorder_recovery_timing` | How long it took to commit queued data and read previous samples. This includes time spent waiting for available read slots. |
 
-All accumulated runtime sensors may remain unavailable during Recorder recovery. Version 0.5.0 shares each queued commit barrier without abandoning it after an arbitrary timeout. Independent sensor reads are limited to four concurrent jobs across accounts; a stalled read does not hold up other available slots. In-flight jobs retain ownership across entry reloads. Failed operations retry after 1, 2, 5, 10, 15 and at most 30 seconds; a genuinely stalled database may take longer. Diagnostics expose `pending_recorder_recovery`, including the current phase and attempt count. Prolonged recovery logs a sanitized warning after 30 seconds of eligible post-start recovery, not while waiting for Core to start. Recovery retries do not make cloud requests. In the maintainer’s beta 8 restart on December 5, 2026, all four cumulative totals recovered about 44 seconds after cloud reports arrived and retained their reset timestamps. A warning after 30 seconds can indicate a delayed but ultimately successful recovery. A partial report is withheld until coverage recovers, preventing incorrect negative corrections. Existing historical errors are not rewritten automatically.
+Once Core starts, sensors share a wait for queued Recorder data to be committed. Up to four independent reads can run at once across accounts. In-flight jobs remain tracked across integration reloads. Failed operations retry after 1, 2, 5, 10, 15 and then 30 seconds. A slow database can take longer. A partial report can leave totals unavailable until coverage recovers.
 
-Open **Settings → Devices & services → Resideo Native** and select a thermostat. Each eligible thermostat has its own reports. Wireless room sensors and domestic hot water have no separate runtime here. Thermostats can call for heat at the same time, so adding their hours can overstate the runtime of a shared boiler.
-
-The integration reads the dated reports that Resideo provides for compatible Jasper, FlyCatcher, Focus Pro and Houdini devices. Availability depends on the model, the internal device reference and the reports accessible to the account. A working climate entity alone does not guarantee reports. The sensors do not measure energy consumption.
-
-[Deutsche Anleitung](LAUFZEITEN.md) · [Installation and updates](../README.md#installation)
+For [completed-day charts](#plot-completed-days), use the series identified by `history_statistic_id`. The Today sensor can finish a day before Resideo sends its final correction. Chart updates run independently and may arrive later than live totals.
 
 ## Readings
 
@@ -37,9 +73,7 @@ For each supported mode, Home Assistant shows durations in decimal hours. A heat
 
 Dates use the thermostat location's time zone, falling back to Home Assistant's. Reports normally refresh hourly, independently of the climate polling interval. Enabled sensors share a request for daily readings from the current and previous months. An active yearly sensor adds an annual request. Cloud delays, outages and rate limits can extend the interval.
 
-At midnight **Today** may briefly be unknown. **Yesterday** can still show the last pre-midnight value. The next successful report can revise both. A reported zero is a valid reading. Missing observations do not count as zero. If the cloud omits earlier months, the year can stay unavailable.
-
-The maintainer’s December 8, 2026 beta 2 restart completed one commit barrier (16.410 s) and four recovery reads (maximum 17.9 ms) without a recovery warning. All six heating duration values and the latest report date were available and the inspected reset timestamps and coverage were preserved. A genuinely slow Recorder can still delay verified totals.
+At midnight **Today** can stay [unknown until the first reading](#waiting-for-todays-report). **Yesterday** can still show the last pre-midnight value. The next successful report can revise both. A reported zero is a valid reading. Missing observations do not count as zero. If the cloud omits earlier months, the year can stay unavailable.
 
 ## Compare with the app
 

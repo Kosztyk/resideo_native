@@ -117,7 +117,12 @@
         "name": "Schedule editor"
       },
       "runtime_heating_today": {
-        "name": "Heating runtime today"
+        "name": "Heating runtime today",
+        "state_attributes": {
+          "waiting_for_daily_report": {
+            "name": "Waiting for today's report"
+          }
+        }
       },
       "runtime_heating_yesterday": {
         "name": "Heating runtime yesterday"
@@ -135,7 +140,12 @@
         "name": "Heating runtime this year"
       },
       "runtime_cooling_today": {
-        "name": "Cooling runtime today"
+        "name": "Cooling runtime today",
+        "state_attributes": {
+          "waiting_for_daily_report": {
+            "name": "Waiting for today's report"
+          }
+        }
       },
       "runtime_cooling_yesterday": {
         "name": "Cooling runtime yesterday"
@@ -176,7 +186,33 @@
       }
     }
   },
+  "selector": {
+    "boost_rounding": {
+      "options": {
+        "nearest": "Nearest supported time",
+        "next": "Next supported time (round up)"
+      }
+    }
+  },
   "services": {
+    "boost_heating": {
+      "name": "Boost heating",
+      "description": "Set a timed heating override for a heating-only Jasper thermostat in Heat mode with an active timed schedule. The thermostat handles expiration.",
+      "fields": {
+        "temperature": {
+          "name": "Target temperature",
+          "description": "Use the thermostat’s display unit and limits. Use 0.5 °C or 1 °F increments."
+        },
+        "duration": {
+          "name": "Duration (minutes)",
+          "description": "Use 1 to 1439 whole minutes. The boost starts in the thermostat’s local time, ignoring seconds."
+        },
+        "rounding": {
+          "name": "End time rounding",
+          "description": "Nearest can shift the end by up to 5 minutes or half the duration, whichever is less. Next can add up to 10 minutes without doubling the duration. Larger adjustments are refused."
+        }
+      }
+    },
     "boost_hot_water": {
       "name": "Boost hot water",
       "description": "Start a timed hot-water boost for the selected duration.",

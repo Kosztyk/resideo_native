@@ -59,6 +59,37 @@ async def compiled_hour(hass, recorder, sensor, first_update):
     return result[sensor][-1]
 
 
+async def test_daily_report_wait_across_midnight_and_reload(
+    recorder_mock, enable_custom_integrations, hass, entry, client, clock, fetch
+):
+    """Keep the new reset and count the first real observation exactly once."""
+    clock.now = datetime(2026, 12, 28, 21, 30, tzinfo=UTC)
+    await discover(hass, entry, client)
+    fetch.return_value = page(reading("2026-12-28", 1.95))
+    await enable(hass, entry, "heating_today")
+    sensor = entity_id(hass, "heating_today")
+    first = hass.states.get(sensor)
+    assert float(first.state) == 1.95
+    await advance(hass, entry, clock, 30)
+    assert fetch.await_count == 1
+    pending = hass.states.get(sensor)
+    assert pending.state == "unknown"
+    assert pending.attributes["waiting_for_daily_report"] is True
+    assert pending.attributes["last_reset"] == "2026-12-28T22:00:00+00:00"
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await settle(hass, entry)
+    assert hass.states.get(sensor).state == "unknown"
+    assert hass.states.get(sensor).attributes["waiting_for_daily_report"] is True
+    fetch.return_value = page(reading("2026-12-29", 0.25))
+    await advance(hass, entry, clock, 60)
+    current = hass.states.get(sensor)
+    assert float(current.state) == 0.25
+    assert current.attributes["waiting_for_daily_report"] is False
+    assert current.attributes["last_reset"] == pending.attributes["last_reset"]
+    stats = await compiled_hour(hass, recorder_mock, sensor, first.last_updated)
+    assert stats["state"] == stats["sum"] == 0.25
+
+
 async def test_year_sum_after_timezone_rollback(
     recorder_mock, enable_custom_integrations, hass, entry, client, clock, fetch
 ):

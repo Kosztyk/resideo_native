@@ -1,8 +1,64 @@
 # Changelog
 
+## [0.5.4](RELEASE_NOTES_0.5.4.md) — Stable
+
+- Fix **Temporary hold** on heating-only Jasper thermostats and add [Boost heating](docs/HEATING_BOOST.md) for a target and duration. Choose the nearest or next supported end minute. Cancel with **Follow schedule**. [Issue #24](https://github.com/Kosztyk/resideo_native/issues/24#issuecomment-8292047921) includes the T6R field report.
+- Verify timed holds against fresh readings of the target, hold status and expiry. Distinguish rejected commands from unconfirmed results in diagnostics. Never automatically repeat a timed heating write.
+- [Retry the account read once](docs/OFFLINE_GRACE.md#account-poll-recovery) for eligible transport failures or the first omission of a previously healthy thermostat. Record DNS and other exception types, retry outcomes and sanitized warnings for [#22](https://github.com/Kosztyk/resideo_native/issues/22).
+- Fix a race found during the b7 review. An overlapping command read cannot authorize a write or confirm its result from a retained snapshot when discovery disagrees, even with grace disabled.
+- Show [pending daily runtime reports](docs/RUNTIME.md#waiting-for-todays-report) without inventing zero readings. Keep previous schedule dashboard URLs working.
+- Add a [controls and entities guide](README.md#find-controls-and-entities), including [fan automation examples](docs/FAN_CONTROL.md) for [#23](https://github.com/Kosztyk/resideo_native/issues/23).
+
+## [0.5.4b7](RELEASE_NOTES_0.5.4b7.md) — beta
+
+- Allow more short [heating boosts](docs/HEATING_BOOST.md#how-the-end-time-is-chosen) on heating-only Jasper thermostats after [T6R feedback on b6](https://github.com/Kosztyk/resideo_native/issues/24#issuecomment-8290105069). The default `nearest` option allows up to five minutes of adjustment within half the requested duration. Use `rounding: next` to round up.
+- Show `boost_time_step_minutes` on the climate entity. Suggest compatible durations when the requested timing falls outside the limits.
+- Add `rounding` and `effective_duration_minutes` to [boost diagnostics](docs/HEATING_BOOST.md#read-the-confirmation-history). Keep the existing confirmation delays, exact target and expiry checks, read retries and single-write protection.
+
+## [0.5.4b6](RELEASE_NOTES_0.5.4b6.md) — beta
+
+- Use the thermostat’s reported time increment for [heating-only Jasper boosts](docs/HEATING_BOOST.md#how-the-end-time-is-chosen) in [#24](https://github.com/Kosztyk/resideo_native/issues/24#issuecomment-8289514835). Keep minute precision when no increment is available.
+- Reject an adjustment greater than five minutes or 25% of the requested duration. Skip the write if less than half the requested duration remains.
+- Add the duration, increment, planned adjustment and observed difference to [boost diagnostics](docs/HEATING_BOOST.md#read-the-confirmation-history). Require an exact match for the selected end minute, heating target and timed hold. Keep the existing read retries and single-write protection.
+- Preserve **Temporary hold** until the next period, T9/T10 and dual-mode T6 Pro controls, and domestic hot water.
+
+## [0.5.4b5](RELEASE_NOTES_0.5.4b5.md) — beta
+
+- Improve [T6R timed hold confirmation](docs/HEATING_BOOST.md#how-confirmation-works) for [#24](https://github.com/Kosztyk/resideo_native/issues/24). Compare valid 12-hour and 24-hour expiry clocks to the minute and require the requested heating target and explicit timed hold.
+- Accept matching fresh account polls promptly and allow two later checks for delayed updates. Never replay a timed heating write after a disconnect.
+- Distinguish rejected requests, uncertain delivery and accepted requests that remain unverified. Keep a sanitized history in `timed_hold_confirmations`. An unverified action still raises an error.
+- Keep existing account recovery and polling behavior, T9/T10 and dual-mode T6 Pro controls, and domestic hot-water actions.
+
+## [0.5.4b4](RELEASE_NOTES_0.5.4b4.md) — beta
+
+- Address [#24](https://github.com/Kosztyk/resideo_native/issues/24) on heating-only Jasper thermostats. Temporary hold now requests the current heating target until the next period of an active timed schedule.
+- Add [`resideo_native.boost_heating`](docs/HEATING_BOOST.md) with a temperature and a duration in minutes. Resideo receives a thermostat-local end time, so ending a confirmed boost does not require a running Home Assistant script.
+- Check the target, hold status and expiry against fresh cloud data. An unconfirmed write raises an error without a second write.
+- Retain the single account recovery GET, grace behavior, DNS and missing-device diagnostics, pending daily runtime indication and sanitized connection warnings from the previous betas.
+
+## [0.5.4b3](RELEASE_NOTES_0.5.4b3.md) — beta
+
+- Show a clock icon and a translated `waiting_for_daily_report` attribute on today's heating and cooling sensors until Resideo supplies a value for that mode. List pending sensors in thermostat diagnostics.
+- Leave missing durations unknown and preserve Recorder history, measured zero hours and existing calendar resets.
+- Include sanitized exception types in rate-limited Core warnings. Preserve both account retry paths, the single extra GET limit and all write safeguards.
+- Keep the v0.5.4b2 schedule editor and launcher URLs available after upgrading.
+
+## [0.5.4b2](RELEASE_NOTES_0.5.4b2.md) — GitHub prerelease
+
+- Check the account again after two seconds when a successful poll first omits an eligible online thermostat. The [missing-device check](docs/OFFLINE_GRACE.md#testing-v054b2) shares one extra GET per poll with transport recovery and works even with grace disabled.
+- Keep healthy thermostats usable. Block commands and schedule reads for missing targets until fresh online data arrives. If recovery fails, count grace from the initial omission. Persistent absences do not cause repeated checks.
+- Track `missing_device_retries` separately from transport retries and add [DNS troubleshooting](README.md#dns-lookup-failures) for [issue #22](https://github.com/Kosztyk/resideo_native/issues/22).
+- Preserve both schedule editor and launcher URLs from v0.5.4b1.
+
+## [0.5.4b1](RELEASE_NOTES_0.5.4b1.md) — GitHub prerelease
+
+- Retry the account locations GET once after two seconds on a transient connection failure before headers or during a 2xx response body. [Issue #22](https://github.com/Kosztyk/resideo_native/issues/22) describes brief interruptions affecting all targets together.
+- Keep commands and schedule reads blocked while recovery is pending or data is stale. No new retries for writes, authorization, command verification, schedule requests, timeouts, HTTP errors or malformed data. Keep existing polling intervals and cooldowns.
+- Add [transport diagnostics](docs/OFFLINE_GRACE.md#read-the-results) with exception types, the last 50 failures and account poll retry outcomes. Distinguish sign-in from token refresh.
+
 ## [0.5.3](RELEASE_NOTES_0.5.3.md) — Stable
 
-- Add North American timed schedules and profiles for compatible Jasper T6 Pro thermostats. The [issue #21 reporter](https://github.com/Kosztyk/resideo_native/issues/21#issuecomment-7856714088) confirmed schedule display and agreement with the app.
+- Add North American timed schedules and profiles for compatible Jasper T6 Pro thermostats. The [issue #21 reporter](https://github.com/Kosztyk/resideo_native/issues/21) confirmed scheduling on four units, saving a profile and a reversible temperature edit on one unit. Both changes appeared in the official app and the other three units were unaffected.
 - Prevent missing days becoming blank days in backups and require all four named slots per day when creating a first schedule from a saved profile.
 - Check time increments on reactivation, align Celsius controls, verify converted temperatures and block automatic changeover writes when the minimum temperature gap is unknown.
 - Preserve conflicting model evidence across partial polls and keep v0.5.3b1 dashboard links working.

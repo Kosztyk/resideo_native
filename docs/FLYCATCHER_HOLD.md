@@ -2,7 +2,7 @@
 
 ## Hardware results for [issue #20](https://github.com/Kosztyk/resideo_native/issues/20)
 
-The reporter tested one physical T10 Pro on v0.5.2. The same confirmation logic remains in v0.5.3.
+The reporter tested one physical T10 Pro on v0.5.2. The same confirmation logic remains in v0.5.4.
 
 | Schedule state | Observed behavior |
 | --- | --- |
@@ -69,7 +69,7 @@ Alternatively, the existing **Default hold for temperature changes → Permanent
 
 ## Hardware retest
 
-1. Install v0.5.3 and confirm the integration version. Keep current account, profiles, poll/grace settings and DHW diagnostics preference.
+1. Install v0.5.4 and confirm the integration version. Keep current account, profiles, poll/grace settings and DHW diagnostics preference.
 2. Use one T10 initially, choose a safe temperature range, and record its current HVAC mode, active targets, hold status/expiration, schedule type/status, and firmware. Do not change the schedule or room priority during the test.
 3. Run the above three actions without fixed inter-action delays. Compare Home Assistant, the thermostat and the Resideo app after 30 and 60 seconds. Confirm that Permanent Hold remains active after the next scheduled period, not merely for the first successful read-back.
 4. Change the range again while Permanent Hold is active, then verify both temperatures and hold, accounting for the geofencing behavior above. Retest Heat and Cool separately where supported. Try the isolated preset action and the existing Temporary Hold and None (resume) presets. Test Off only when safe; the action must not enable HVAC.

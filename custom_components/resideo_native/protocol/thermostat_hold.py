@@ -54,7 +54,7 @@ def vacation_active(device: Thermostat) -> bool:
     )
 
 
-def _validated_status(device: Thermostat) -> str:
+def validated_status(device: Thermostat) -> str:
     if vacation_active(device):
         raise CommandError("Cannot change a thermostat hold during an active or unknown vacation hold")
     current = device.values.get("thermostatSetpointStatus")
@@ -67,14 +67,14 @@ def flycatcher_hold(device: Thermostat, requested: str, *, temperature: bool) ->
     if requested not in ("NoHold", "TemporaryHold", "PermanentHold") or (temperature and requested == "NoHold"):
         raise CommandError("Unsupported hold status")
     if requested in ("NoHold", "PermanentHold"):
-        _validated_status(device)
+        validated_status(device)
         return HoldPlan(requested)
     return schedule_hold(device, explicit_temporary=not temperature)
 
 
 def schedule_hold(device: Thermostat, *, explicit_temporary: bool = False) -> HoldPlan:
     """Fan and temperature changes share Android's implicit schedule policy."""
-    current = _validated_status(device)
+    current = validated_status(device)
     kind = schedule_kind(device)
     state = device.raw.get("scheduleStatus")
     if state not in (None, "Resume", "Pause"):

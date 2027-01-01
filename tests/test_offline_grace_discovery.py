@@ -1,15 +1,22 @@
 """Issue #19 follow-up: HTTP 200 partial discovery and HTTP 408 reads."""
 
+import json
 from copy import deepcopy
 from datetime import UTC, datetime
-import json
 from unittest.mock import AsyncMock, Mock
 
 import pytest
 from dhw_fixtures import dhw_locations
 
-from custom_components.resideo_native.protocol import CannotConnect, CommandError, NativeClient
-from custom_components.resideo_native.protocol.device import DiscoveryEvidence, parse_locations
+from custom_components.resideo_native.protocol import (
+    CannotConnect,
+    CommandError,
+    NativeClient,
+)
+from custom_components.resideo_native.protocol.device import (
+    DiscoveryEvidence,
+    parse_locations,
+)
 from custom_components.resideo_native.protocol.offline_grace import OfflineGrace
 
 UP = "T6-test"
@@ -33,7 +40,8 @@ def scenario():
     client.auth.access_token = AsyncMock(return_value="secret-token")
     client._initialized = True
     clock = [100.0]
-    grace = OfflineGrace(120, clock=lambda: clock[0],
+    client.poll_clock = lambda: clock[0]
+    grace = OfflineGrace(120, clock=client.poll_clock,
                          wall_clock=lambda: datetime(2026, 12, 8, 15, 53, tzinfo=UTC))
     return client, grace, clock, payload
 
@@ -299,7 +307,7 @@ async def test_retained_poll_data_is_not_fresh_when_newer_read_matches_previous_
     devices = await poll(client, grace, payload)
     previous = deepcopy(devices[UP])
     payload[0]["devices"].pop(1)
-    async def get_locations(method, path):
+    async def get_locations(method, path, *, poll=None):
         # Simulate a newer targeted read completing before this delayed full poll.
         client.note_location_read(client.begin_location_read(), {UP: previous})
         return deepcopy(payload)
@@ -373,7 +381,7 @@ async def test_apk_partial_heating_observations_do_not_poison_grace(scenario,cha
 
 
 async def test_missing_parent_heating_values_do_not_hide_independent_water(scenario):
-    client,grace,clock,payload=scenario
+    client, grace, _, payload = scenario
     await poll(client,grace,payload)
     payload[0]["devices"][2]["thermostat"]["changeableValues"]=None
     await poll(client,grace,payload)
@@ -384,7 +392,7 @@ async def test_missing_parent_heating_values_do_not_hide_independent_water(scena
 
 @pytest.mark.parametrize("value",[None,False,"true","false",0,1])
 async def test_unconfirmed_connectivity_never_seeds_cold_start_cache(scenario,value):
-    client,grace,clock,payload=scenario
+    client, grace, _, payload = scenario
     payload[0]["devices"][1]["isAlive"]=value
     data=await poll(client,grace,payload)
     assert not data[UP].online and not grace.fresh(UP) and not grace.cached(UP)

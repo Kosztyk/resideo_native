@@ -44,7 +44,7 @@ def _settings(device, kind):
         device.temperature_limits("cool"),
         device.thermostat.get("deadband"),
     )
-    if device.fan_family == "flycatcher" or kind == "flycatcher_hold":
+    if device.fan_family == "flycatcher" or kind in ("flycatcher_hold", "jasper_hold"):
         temperature += (
             device.fan_family, normalized_mode(device),
             device.values.get("mode"),
@@ -54,7 +54,9 @@ def _settings(device, kind):
             # Pin the schedule type/alias and vacation state used by the plan.
             _schedule_evidence(device), vacation_active(device),
         )
-    if kind == "flycatcher_hold" or (kind == "temperature" and device.in_auto_mode):
+    if kind == "jasper_hold":
+        temperature += (device.location_time_zones, device.heating_only)
+    if kind in ("flycatcher_hold", "jasper_hold") or (kind == "temperature" and device.in_auto_mode):
         # Hold-only changes must preserve targets. Auto writes carry both
         # limits, including a limit inherited by a one-sided direct call.
         temperature += (active_setpoints(device),)
@@ -97,6 +99,11 @@ class ControlTarget:
         self.kind = kind
         self.device_id = device.device_id
         self.family = device.fan_family
+        self.single_heating_write = (
+            self.family == "jasper"
+            and kind in ("jasper_hold", "hold", "temperature", "mode")
+            and device.heating_only
+        )
         try:
             self.target = ScheduleTarget(device, kind == "water")
         except ScheduleTargetChanged as err:
@@ -113,14 +120,14 @@ class ControlTarget:
             if self.kind != "water" and device.heating_observation_reason is not None:
                 raise CommandError(_CHANGED)
             if (
-                self.kind in ("mode", "temperature", "hold", "flycatcher_hold", "fan")
+                self.kind in ("mode", "temperature", "hold", "flycatcher_hold", "jasper_hold", "fan")
                 and (not device.climate_family_confirmed or device.fan_family != self.family)
             ):
                 raise CommandError(_CHANGED)
             try:
                 self.target.check_device(
                     device,
-                    status_only=self.kind not in ("temperature", "flycatcher_hold"),
+                    status_only=self.kind not in ("temperature", "flycatcher_hold", "jasper_hold"),
                     capabilities=capabilities,
                 )
             except (ScheduleTargetChanged, CommandError) as err:

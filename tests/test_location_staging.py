@@ -30,7 +30,7 @@ class Cloud:
         self.block = None
         self.status_delay = 0
 
-    async def request(self, method, path, body=None):
+    async def request(self, method, path, body=None, *, poll=None):
         if method == "PUT":
             self.puts.append(path)
             if path.endswith("/Schedule/Status"):
@@ -78,7 +78,9 @@ async def load(raw):
 @pytest.mark.parametrize(
     "change", ["cooling", "replacement", "offline", "units", "removed"]
 )
-async def test_all_devices_checked_before_optional_rooms(raw, first, change):
+async def test_all_devices_checked_before_optional_rooms(raw, first, change, monkeypatch):
+    # The timeout below isolates the pending room read, not the recovery delay.
+    monkeypatch.setattr("custom_components.resideo_native.protocol.client.POLL_RETRY_DELAY", 0)
     api, cloud, revision = await load(raw)
     stored = []
     api.persist_capabilities = lambda: stored.append(api.capabilities.snapshot())
@@ -224,8 +226,12 @@ async def test_identical_command_observation_does_not_discard_room_poll(raw):
 
 @pytest.mark.parametrize("retry", [False, True])
 @pytest.mark.parametrize("change", ["replacement", "units", "limits", "reading"])
-async def test_setpoint_rechecked_after_every_token_wait(raw, retry, change):
+@pytest.mark.parametrize("dual", [False, True])
+async def test_setpoint_rechecked_after_every_token_wait(raw, retry, change, dual):
     api, cloud, _ = await load(raw)
+    if dual:
+        cloud.parent["thermostat"]["allowedModes"].append("Cool")
+        await api.update()
     api.session = Mock()
     api.auth = Mock()
     calls = []
@@ -259,12 +265,20 @@ async def test_setpoint_rechecked_after_every_token_wait(raw, retry, change):
     del api._request
     api.auth.access_token = access_token
     api.session.request.side_effect = request
-    if change == "reading":
+    if retry and not dual and change == "reading":
+        # A renewal still rechecks the target, but does not resubmit a Jasper
+        # heating command even when an unrelated reading was the sole change.
+        with pytest.raises(ResideoError, match="Authorization renewed"):
+            await api.set_temperature(DEVICE, heat=22)
+    elif change == "reading":
         await api.set_temperature(DEVICE, heat=22)
     else:
         with pytest.raises(ResideoError, match="changed"):
             await api.set_temperature(DEVICE, heat=22)
-    assert len(calls) == int(retry) + int(change == "reading")
+    if dual:
+        assert len(calls) == int(retry) + int(change == "reading")
+    else:
+        assert len(calls) == int(retry or change == "reading")
 
 
 async def test_partial_identity_before_staged_replacement(raw):

@@ -16,7 +16,11 @@ from custom_components.resideo_native.protocol.errors import (
     InvalidResponse,
     RateLimited,
 )
-from custom_components.resideo_native.protocol.runtime_api import RuntimeHTTPError, fetch_runtime, valid_runtime_id
+from custom_components.resideo_native.protocol.runtime_api import (
+    RuntimeHTTPError,
+    fetch_runtime,
+    valid_runtime_id,
+)
 
 
 @pytest.fixture
@@ -111,12 +115,16 @@ async def test_invalid_response_omits_private_detail(transport, body):
     assert "private-body" not in str(exc.value)
 
 
-async def test_transport_and_account_errors_do_not_expose_request_details(transport):
+async def test_transport_and_account_errors_do_not_expose_request_details(transport, caplog):
     client, response = transport
     response.read.side_effect = aiohttp.ClientError("private-url")
     with pytest.raises(CannotConnect) as exc:
         await fetch_runtime(client, "sample", "month")
     assert "private-url" not in str(exc.value)
+    assert "runtime_report GET exception=ClientError phase=response_body status=200" in caplog.text
+    assert "private" not in caplog.text and "sample" not in caplog.text
+    assert client.telemetry.transport_snapshot()["counts"] == {}
+    assert client.telemetry.transport_snapshot()["recent_failures"] == []
     client.auth.access_token.side_effect = AuthenticationError("private-auth")
     with pytest.raises(CannotConnect) as exc:
         await fetch_runtime(client, "sample", "month")

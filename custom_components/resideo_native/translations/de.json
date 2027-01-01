@@ -12,7 +12,12 @@
   "entity": {
     "sensor": {
       "runtime_heating_today": {
-        "name": "Heizdauer heute"
+        "name": "Heizdauer heute",
+        "state_attributes": {
+          "waiting_for_daily_report": {
+            "name": "Warten auf den heutigen Bericht"
+          }
+        }
       },
       "runtime_heating_yesterday": {
         "name": "Heizdauer gestern"
@@ -30,7 +35,12 @@
         "name": "Heizdauer dieses Jahr"
       },
       "runtime_cooling_today": {
-        "name": "Kühldauer heute"
+        "name": "Kühldauer heute",
+        "state_attributes": {
+          "waiting_for_daily_report": {
+            "name": "Warten auf den heutigen Bericht"
+          }
+        }
       },
       "runtime_cooling_yesterday": {
         "name": "Kühldauer gestern"
@@ -60,7 +70,33 @@
       }
     }
   },
+  "selector": {
+    "boost_rounding": {
+      "options": {
+        "nearest": "Nächstgelegene unterstützte Uhrzeit",
+        "next": "Nächste unterstützte Uhrzeit (aufrunden)"
+      }
+    }
+  },
   "services": {
+    "boost_heating": {
+      "name": "Heizung vorübergehend erhöhen",
+      "description": "Zeitlich begrenzte Temperatur für ein Jasper-Heizthermostat im Heizmodus mit aktivem Zeitplan einstellen. Das Thermostat beendet die Änderung selbst.",
+      "fields": {
+        "temperature": {
+          "name": "Zieltemperatur",
+          "description": "Die angezeigte Einheit und die Grenzen des Thermostats beachten. Schrittweite 0,5 °C oder 1 °F."
+        },
+        "duration": {
+          "name": "Dauer (Minuten)",
+          "description": "1 bis 1439 ganze Minuten. Die Startzeit richtet sich nach der Ortszeit des Thermostats. Sekunden werden ausgelassen."
+        },
+        "rounding": {
+          "name": "Rundung der Endzeit",
+          "description": "Beim Runden auf die nächstgelegene Uhrzeit darf die Abweichung höchstens 5 Minuten und höchstens die halbe Dauer betragen. Aufrunden darf die Dauer um bis zu 10 Minuten verlängern, aber nicht verdoppeln. Größere Anpassungen werden abgelehnt."
+        }
+      }
+    },
     "apply_schedule_profile": {
       "name": "Zeitplanprofil anwenden",
       "description": "Wähle genau eine Thermostat- oder Warmwasser-Entität. Die Integration prüft den Cloud-Zeitplan, überspringt identische Pläne und überprüft Änderungen. Der Zeitplantyp bleibt erhalten.",

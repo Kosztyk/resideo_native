@@ -1,6 +1,6 @@
 # Testing Resideo Native v0.5.3b1 on a T6 Pro
 
-> **Archived beta instructions.** Use [v0.5.3](../RELEASE_NOTES_0.5.3.md) and follow [the stable upgrade instructions](../README.md#updating). The steps below describe the original beta test.
+> **Archived beta instructions.** Use [v0.5.4](../RELEASE_NOTES_0.5.4.md) and follow [the stable upgrade instructions](../README.md#updating). The steps below describe the original beta test.
 
 If you installed Resideo Native through **Marketplace**, use option A. You can try the beta without opening a ZIP or editing files. Option B is for manual installs. Choose one method.
 

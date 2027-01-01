@@ -38,7 +38,11 @@ class HACSWriteVerificationTests(unittest.TestCase):
                                 ("0.5.2b4", "BETA_052B4"), ("0.5.2b5", "BETA_052B5"),
                                 ("0.5.2b6", "BETA_052B6"), ("0.5.2b7", "BETA_052B7"),
                                 ("0.5.2b8", "BETA_052B8"), ("0.5.2", "STABLE_052"),
-                                ("0.5.3b1", "BETA_053B1")):
+                                ("0.5.3b1", "BETA_053B1"), ("0.5.3", "STABLE_053"),
+                                ("0.5.4b1", "BETA_054B1"), ("0.5.4b2", "BETA_054B2"),
+                                ("0.5.4b3", "BETA_054B3"), ("0.5.4b4", "BETA_054B4"),
+                                ("0.5.4b5", "BETA_054B5"), ("0.5.4b6", "BETA_054B6"),
+                                ("0.5.4b7", "BETA_054B7")):
             for kind, asset in (("EDITOR", "editor"), ("ENTITY", "entity")):
                 key = f"{prefix}_{kind}_URL"
                 self.assertEqual(assignments[key], f"/resideo_native/schedule-{asset}-{version}.js")
@@ -53,6 +57,15 @@ class HACSWriteVerificationTests(unittest.TestCase):
         self.assertIsNotNone(gate)
         if re.fullmatch(r"\d+\.\d+\.\d+", version):
             self.assertEqual(gate.group(1), version)
+            # A skipped prerelease job would still count against the publisher's
+            # five required jobs. Check the stable workflow before promotion.
+            validation = (ROOT / ".github/workflows/validate.yml").read_text()
+            names = re.findall(r"^    name: (.+)$", validation, re.MULTILINE)
+            self.assertEqual(len(names), 5)
+            self.assertEqual(len(set(names)), len(names))
+            for name in names:
+                self.assertIn(f'"{name}"', workflow)
+            self.assertIn("unzip -tq", workflow)
         else:
             self.assertNotEqual(gate.group(1), version)
         self.assertIn("github.event.workflow_run.conclusion == 'success'", workflow)

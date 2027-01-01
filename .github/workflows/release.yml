@@ -1,4 +1,4 @@
-name: Publish Resideo Native v0.5.3
+name: Publish Resideo Native v0.5.4
 
 on:
   workflow_run:
@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: publish-resideo-native-0.5.3
+  group: publish-resideo-native-0.5.4
   cancel-in-progress: false
 
 jobs:
@@ -21,6 +21,7 @@ jobs:
       contents: write
       actions: read
     if: >-
+      github.repository == 'Kosztyk/resideo_native' &&
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.head_branch == 'main' &&
@@ -39,14 +40,15 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$VALIDATED_SHA"
           CURRENT_SHA="$(git ls-remote origin refs/heads/main | cut -f1)"
           if [[ "$CURRENT_SHA" != "$VALIDATED_SHA" ]]; then
             echo "main advanced since validation. Skipping a stale release."
             exit 0
           fi
           VERSION="$(python -c 'import json; print(json.load(open("custom_components/resideo_native/manifest.json"))["version"])')"
-          if [[ "$VERSION" != "0.5.3" ]]; then
-            echo "Auto-publishing is restricted to the authorized v0.5.3 release."
+          if [[ "$VERSION" != "0.5.4" ]]; then
+            echo "Auto-publishing is restricted to the authorized v0.5.4 release."
             exit 0
           fi
           # Check actual conclusions: overall success can also include skipped jobs.
@@ -78,17 +80,20 @@ jobs:
 
           ## Release validation
 
-          All five validation jobs completed successfully before publication:
-          packaging, Python/HA tests, JavaScript/browser tests, HACS and Hassfest.
+          Packaging, Home Assistant tests, editor and browser tests, HACS and Hassfest all passed before publication.
 
-          - Validated commit: https://github.com/${{ github.repository }}/commit/$VALIDATED_SHA
-          - Validation run: ${{ github.event.workflow_run.html_url }}
+          [Validated commit](https://github.com/${{ github.repository }}/commit/$VALIDATED_SHA) · [Validation run](${{ github.event.workflow_run.html_url }})
           EOF
           ARCHIVE="$RUNNER_TEMP/resideo-native-$VERSION-source.zip"
           git archive --format=zip --prefix="resideo-native-$VERSION/" \
             --output="$ARCHIVE" "$VALIDATED_SHA"
           INSTALL="$RUNNER_TEMP/resideo_native_v${VERSION}_home_assistant.zip"
-          git archive --format=zip --output="$INSTALL" "$VALIDATED_SHA:custom_components"
+          # Use the commit time for reproducible archives of the component tree.
+          git archive --format=zip --mtime="$(git show -s --format=%cI "$VALIDATED_SHA")" \
+            --output="$INSTALL" "$VALIDATED_SHA:custom_components"
+          unzip -tq "$ARCHIVE"
+          unzip -tq "$INSTALL"
+          test "$(unzip -p "$INSTALL" resideo_native/manifest.json | jq -r .version)" = "$VERSION"
           (
             cd "$RUNNER_TEMP"
             sha256sum "${ARCHIVE##*/}" > "${ARCHIVE##*/}.sha256"

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
+import probatio as vol
 from homeassistant.components.climate import (
     PRESET_NONE,
     ClimateEntity,
@@ -15,15 +17,18 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_platform
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.util import dt as dt_util
 
 from .const import CONF_DEFAULT_HOLD, DEFAULT_HOLD, DOMAIN, SCHEDULE_EDITOR_PATH
 from .coordinator import ResideoCoordinator
 from .protocol import CommandError, Thermostat
 from .protocol.control import active_setpoints, normalized_mode, temperature_matches
-from .protocol.device import FAN_MODE_MAP, HA_TO_NATIVE_FAN_MODE
+from .protocol.device import FAN_MODE_MAP, HA_TO_NATIVE_FAN_MODE, number
+from .protocol.jasper_hold import BOOST_ROUNDING, JasperHold
 from .protocol.thermostat_hold import flycatcher_hold, native_hold_matches
 from .schedule_entity import ScheduleEntityMixin, register_schedule_actions
 
@@ -43,10 +48,37 @@ HOLD_MAP = {
 }
 
 
+def _boost_minutes(value: Any) -> int:
+    if isinstance(value, str) and re.fullmatch(r"[0-9]{1,4}", value):
+        value = int(value)
+    elif isinstance(value, float) and value.is_integer():
+        # HA number selectors can return a float even with step 1.
+        value = int(value)
+    if type(value) is not int or not 1 <= value <= 1439:
+        raise vol.Invalid("Choose 1 to 1439 whole minutes")
+    return value
+
+
+def _boost_temperature(value: Any) -> float:
+    temperature = number(value)
+    if temperature is None:
+        raise vol.Invalid("A numeric heating target is required")
+    return temperature
+
+
 async def async_setup_entry(
     hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
 ) -> None:
     register_schedule_actions(False)
+    entity_platform.async_get_current_platform().async_register_entity_service(
+        "boost_heating",
+        {
+            vol.Required(ATTR_TEMPERATURE): _boost_temperature,
+            vol.Required("duration"): _boost_minutes,
+            vol.Optional("rounding"): vol.In(BOOST_ROUNDING),
+        },
+        "async_boost_heating",
+    )
     coordinator: ResideoCoordinator = entry.runtime_data
     known: set[str] = set()
 
@@ -269,18 +301,22 @@ class ResideoThermostat(ScheduleEntityMixin, CoordinatorEntity[ResideoCoordinato
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        if not self.device:
+        device = self.device
+        if not device:
             return {}
-        return {
-            "resideo_mode": self.device.mode,
-            "operation_status": self.device.operation,
-            "hold_status": self.device.values.get("thermostatSetpointStatus"),
-            "hold_until": self.device.values.get("holdUntil"),
-            "schedule_status": self.device.raw.get("scheduleStatus"),
-            "schedule_supported": self.device.schedule_supported,
-            "next_period_time": self.device.values.get("nextPeriodTime"),
+        attributes = {
+            "resideo_mode": device.mode,
+            "operation_status": device.operation,
+            "hold_status": device.values.get("thermostatSetpointStatus"),
+            "hold_until": device.values.get("holdUntil"),
+            "schedule_status": device.raw.get("scheduleStatus"),
+            "schedule_supported": device.schedule_supported,
+            "next_period_time": device.values.get("nextPeriodTime"),
             **self.coordinator.grace_attributes(self.device_id),
         }
+        if device.fan_family == "jasper" and device.climate_family_confirmed and device.heating_only:
+            attributes["boost_time_step_minutes"] = device.advertised_time_step
+        return attributes
 
     async def async_set_fan_mode(self, fan_mode: str) -> None:
         self.coordinator.ensure_command_ready(self.device_id)
@@ -373,14 +409,52 @@ class ResideoThermostat(ScheduleEntityMixin, CoordinatorEntity[ResideoCoordinato
                 verify_persistence=expected.status == "PermanentHold",
             )
 
+    async def async_boost_heating(
+        self, temperature: float, duration: int, rounding: str = "nearest"
+    ) -> None:
+        """Set a native timed override without creating a Home Assistant timer."""
+        async with self.coordinator.async_climate_sequence(self.device_id, timed_jasper=True) as target:
+            if target is None or target.family != "jasper":
+                raise HomeAssistantError("Heating boost requires a heating-only Jasper thermostat")
+            await self._async_timed_heating(
+                target, temperature=temperature, duration=duration, rounding=rounding
+            )
+
+    async def _async_timed_heating(
+        self, target, *, temperature=None, duration=None, rounding="nearest"
+    ) -> None:
+        device = self.device
+        if device is None:
+            raise HomeAssistantError("The thermostat is unavailable")
+        # A Resideo account may include locations in different time zones.
+        # The Home Assistant clock cannot safely substitute for the device clock.
+        zone = None
+        for name in device.location_time_zones:
+            if re.fullmatch(r"[A-Za-z0-9_+-]+(?:/[A-Za-z0-9_+-]+)*", name):
+                zone = await dt_util.async_get_time_zone(name)
+                if zone:
+                    break
+        try:
+            hold = JasperHold(
+                device, zone=zone, temperature=temperature, duration=duration, rounding=rounding
+            )
+        except CommandError as err:
+            raise HomeAssistantError(str(err)) from err
+        await self.coordinator.async_timed_heating(target, hold)
+
     async def async_set_preset_mode(self, preset_mode: str) -> None:
-        async with self.coordinator.async_climate_sequence(self.device_id) as target:
+        async with self.coordinator.async_climate_sequence(
+            self.device_id, timed_jasper=preset_mode == "temporary_hold"
+        ) as target:
             if preset_mode not in HOLD_MAP:
                 raise HomeAssistantError("Unsupported thermostat preset")
             device = self.device
             if not device:
                 raise HomeAssistantError("The thermostat is unavailable")
             status = HOLD_MAP[preset_mode]
+            if target is not None and target.family == "jasper":
+                await self._async_timed_heating(target)
+                return
             if target is None:
                 await self.coordinator.async_command(
                     self.coordinator.client.set_hold(self.device_id, status)

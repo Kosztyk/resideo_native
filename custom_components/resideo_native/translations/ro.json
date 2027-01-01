@@ -117,7 +117,12 @@
         "name": "Editor program"
       },
       "runtime_heating_today": {
-        "name": "Durată încălzire astăzi"
+        "name": "Durată încălzire astăzi",
+        "state_attributes": {
+          "waiting_for_daily_report": {
+            "name": "Se așteaptă raportul de astăzi"
+          }
+        }
       },
       "runtime_heating_yesterday": {
         "name": "Durată încălzire ieri"
@@ -135,7 +140,12 @@
         "name": "Durată încălzire anul acesta"
       },
       "runtime_cooling_today": {
-        "name": "Durată răcire astăzi"
+        "name": "Durată răcire astăzi",
+        "state_attributes": {
+          "waiting_for_daily_report": {
+            "name": "Se așteaptă raportul de astăzi"
+          }
+        }
       },
       "runtime_cooling_yesterday": {
         "name": "Durată răcire ieri"
@@ -176,7 +186,33 @@
       }
     }
   },
+  "selector": {
+    "boost_rounding": {
+      "options": {
+        "nearest": "Cea mai apropiată oră acceptată",
+        "next": "Următoarea oră acceptată (rotunjire în sus)"
+      }
+    }
+  },
   "services": {
+    "boost_heating": {
+      "name": "Încălzire temporară",
+      "description": "Setează temporar temperatura unui termostat Jasper doar pentru încălzire, în modul Încălzire, cu program orar activ. Termostatul gestionează expirarea.",
+      "fields": {
+        "temperature": {
+          "name": "Temperatura dorită",
+          "description": "Folosește unitatea afișată și limitele termostatului. Pasul este de 0,5 °C sau 1 °F."
+        },
+        "duration": {
+          "name": "Durată (minute)",
+          "description": "Între 1 și 1439 de minute întregi. Se folosește ora locală a termostatului la pornire, fără secunde."
+        },
+        "rounding": {
+          "name": "Rotunjirea orei de încheiere",
+          "description": "Rotunjirea la cea mai apropiată oră poate modifica durata cu cel mult 5 minute și cel mult jumătate din durata cerută. Rotunjirea în sus poate adăuga până la 10 minute, fără a dubla durata. Ajustările mai mari sunt refuzate."
+        }
+      }
+    },
     "boost_hot_water": {
       "name": "Boost apă caldă",
       "description": "Pornește temporar apa caldă pentru durata selectată.",

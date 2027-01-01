@@ -1,3 +1,39 @@
+boost_heating:
+  target:
+    entity:
+      integration: resideo_native
+      domain: climate
+  fields:
+    temperature:
+      required: true
+      example: 22
+      selector:
+        number:
+          min: 0
+          max: 100
+          step: 0.5
+          mode: box
+    duration:
+      required: true
+      example: 120
+      selector:
+        number:
+          min: 1
+          max: 1439
+          step: 1
+          mode: box
+          unit_of_measurement: min
+    rounding:
+      required: false
+      default: nearest
+      selector:
+        select:
+          options:
+            - nearest
+            - next
+          translation_key: boost_rounding
+          mode: dropdown
+
 boost_hot_water:
   target:
     entity:

@@ -1,4 +1,4 @@
-# Named schedule profiles and automations (v0.5.3)
+# Named schedule profiles and automations (v0.5.4)
 
 Keep several versions of a routine in Home Assistant and apply one when the weather or your plans change. Resideo still runs a single routine for the target. Saving a profile leaves that routine alone. **Applying a profile can replace the whole active routine**, including days you did not recently edit.
 

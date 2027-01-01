@@ -1,11 +1,20 @@
 """Whitelisted diagnostics without tokens, addresses, names, or identifiers."""
 
+from copy import deepcopy
+
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
 from .const import VERSION
 from .protocol import NativeClient
 from .runtime_sensor import runtime_diagnostics
+
+
+def _hold_status(device):
+    status = device.values.get("thermostatSetpointStatus")
+    if status in ("NoHold", "TemporaryHold", "PermanentHold", "HoldUntil", "VacationHold"):
+        return status
+    return None if status is None else "unknown"
 
 
 async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigEntry):
@@ -16,10 +25,15 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigE
         "last_update_success": coordinator.last_update_success,
         "offline_grace_period": coordinator.offline_grace.seconds,
         "availability_observations": coordinator.offline_grace.diagnostics(),
+        "timed_hold_confirmations": deepcopy(list(coordinator.timed_hold_confirmations)),
         "setup_durations_ms": dict(coordinator.setup_durations_ms),
         "initial_schedule_reads_pending": len(coordinator.initial_mode_reads),
         "cloud_api_observations": (
             coordinator.client.telemetry.snapshot()
+            if isinstance(coordinator.client, NativeClient) else None
+        ),
+        "transport_diagnostics": (
+            coordinator.client.telemetry.transport_snapshot()
             if isinstance(coordinator.client, NativeClient) else None
         ),
         "dhw_schedule_identity": (
@@ -51,7 +65,7 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigE
                     "fan_request": device.fan_request,
                     "circulation_fan_request": device.circulation_fan_request,
                 },
-                "hold_status": device.values.get("thermostatSetpointStatus"),
+                "hold_status": _hold_status(device),
                 "schedule_enabled": device.schedule_enabled,
                 "schedule_time_step_minutes": device.schedule_time_step,
                 "temperature_limits_heat": device.temperature_limits("heat"),
