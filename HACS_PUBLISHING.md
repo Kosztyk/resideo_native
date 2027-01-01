@@ -1,12 +1,16 @@
 # Publishing Resideo Native
 
-## v0.5.4b6 beta
+## v0.5.4b7 beta
 
-The build starts from the [published v0.5.4b5 commit](https://github.com/Kosztyk/resideo_native/commit/3dc9fb012f95838b2c3585b05de70f10c6505121). The [validation workflow](.github/workflows/validate.yml) publishes only the current `beta` commit after all five checks pass. Confirm the [v0.5.4b6 tag](https://github.com/Kosztyk/resideo_native/releases/tag/v0.5.4b6) points to the tested commit, the release is a prerelease and v0.5.3 remains the latest stable version.
+This build starts from the [published v0.5.4b6 commit](https://github.com/Kosztyk/resideo_native/commit/fe4ffbd24a87f17e2a7d3a2923fbfb088f2cf4cd). The [validation workflow](.github/workflows/validate.yml) publishes only the current `beta` commit after all five checks pass. Confirm the [v0.5.4b7 tag](https://github.com/Kosztyk/resideo_native/releases/tag/v0.5.4b7) points to the tested commit, the release is a prerelease and v0.5.3 remains the latest stable version.
 
-HACS installs from the tag. Verify `resideo_native-v0.5.4b6-install.zip` and `resideo-native-0.5.4b6-source.zip` against their SHA-256 files. The install ZIP should contain `resideo_native/manifest.json` with version `0.5.4b6`.
+HACS installs from the tag. Verify `resideo_native-v0.5.4b7-install.zip` and `resideo-native-0.5.4b7-source.zip` against their SHA-256 files. The install ZIP should contain `resideo_native/manifest.json` with version `0.5.4b7`.
 
-See the [installation and rollback guide](RELEASE_NOTES_0.5.4b6.md#install-and-roll-back) and [T6R test steps](docs/HEATING_BOOST.md#test-on-one-thermostat). Physical confirmation of b6 is pending.
+See the [installation and rollback guide](RELEASE_NOTES_0.5.4b7.md#install-and-roll-back) and [T6R test steps](docs/HEATING_BOOST.md#test-on-one-thermostat). Physical confirmation of b7 is pending.
+
+## v0.5.4b6 prerelease
+
+The [v0.5.4b6 workflow](https://github.com/Kosztyk/resideo_native/actions/runs/53192686916) published the [beta](https://github.com/Kosztyk/resideo_native/releases/tag/v0.5.4b6) after all five checks passed. The [T6R follow-up](https://github.com/Kosztyk/resideo_native/issues/24#issuecomment-8290105069) confirmed the adjusted expiry of a 20-minute boost and identified a rejected 10-minute request. See the [b6 release notes](RELEASE_NOTES_0.5.4b6.md).
 
 ## v0.5.4b5 prerelease
 

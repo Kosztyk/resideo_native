@@ -465,14 +465,19 @@ class Thermostat:
         return None
 
     @property
-    def schedule_time_step(self) -> int | None:
-        """Use the native legacy scheduler default when the device omits the increment."""
+    def advertised_time_step(self) -> int | None:
+        """Return a valid increment actually reported by this thermostat."""
         value = self.raw.get("allowedTimeIncrements")
-        if value is None:
-            return 15
         if type(value) is int and 1 <= value <= 60 and 60 % value == 0:
             return value
         return None
+
+    @property
+    def schedule_time_step(self) -> int | None:
+        """Only the schedule editor has a default when the increment is absent."""
+        if self.raw.get("allowedTimeIncrements") is None:
+            return 15
+        return self.advertised_time_step
 
     def temperature_limits(self, kind: str) -> tuple[float | None, float | None]:
         prefix = "Heat" if kind == "heat" else "Cool"

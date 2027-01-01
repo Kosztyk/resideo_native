@@ -23,6 +23,16 @@ boost_heating:
           step: 1
           mode: box
           unit_of_measurement: min
+    rounding:
+      required: false
+      default: nearest
+      selector:
+        select:
+          options:
+            - nearest
+            - next
+          translation_key: boost_rounding
+          mode: dropdown
 
 boost_hot_water:
   target:

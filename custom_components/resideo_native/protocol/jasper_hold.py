@@ -16,6 +16,8 @@ from .thermostat_hold import (
     validated_status,
 )
 
+BOOST_ROUNDING = ("nearest", "next")
+
 
 def utc_now() -> datetime:
     return datetime.now(UTC)
@@ -25,43 +27,86 @@ def _boost_step(device: Thermostat) -> int | None:
     """Use only the advertised step. The schedule editor has a separate default."""
     if device.raw.get("allowedTimeIncrements") is None:
         return None
-    step = device.schedule_time_step
+    step = device.advertised_time_step
     if step is None:
         raise CommandError("The thermostat reported an invalid time increment")
     return step
 
 
+def _safe_clock(start: datetime, end: datetime) -> bool:
+    """A date-free local clock cannot identify a fold or encode a UTC offset."""
+    return start.utcoffset() == end.utcoffset() and all(
+        local.replace(fold=0).utcoffset() == local.replace(fold=1).utcoffset()
+        for local in (start, end)
+    )
+
+
+def _duration_hint(start: datetime, duration: int, step: int, zone: tzinfo) -> str:
+    """Suggest exact durations on this device's grid, without logging wall times."""
+    local = start.astimezone(zone)
+    lower = duration - (local.minute + duration) % step
+    candidates = [
+        str(minutes)
+        for minutes in (lower, lower + step)
+        if 2 <= minutes < 1440
+        and _safe_clock(local, (start + timedelta(minutes=minutes)).astimezone(zone))
+    ]
+    if candidates:
+        return (
+            "For the current start minute, try " + " or ".join(candidates) + " minutes."
+        )
+    return "Choose a duration ending on a supported minute outside a clock change."
+
+
 def _boost_end(
-    now: datetime, duration: int, zone: tzinfo, step: int | None
+    now: datetime,
+    duration: int,
+    zone: tzinfo,
+    step: int | None,
+    rounding: str = "nearest",
 ) -> tuple[datetime, int]:
-    """Choose one representable expiry and pin it for both dispatch and readback."""
+    """Select a supported local end minute before writing, then verify it exactly."""
     if type(duration) is not int or not 1 <= duration <= 1439:
         raise CommandError("Choose a whole number of minutes from 1 to 1439")
-    requested = now.replace(second=0, microsecond=0) + timedelta(minutes=duration)
-    start_local = now.astimezone(zone)
+    if rounding not in BOOST_ROUNDING:
+        raise CommandError("Choose nearest or next for heating boost rounding")
+    start = now.replace(second=0, microsecond=0)
+    requested = start + timedelta(minutes=duration)
+    start_local = start.astimezone(zone)
     requested_local = requested.astimezone(zone)
-    adjustment = 0
-    if step is not None:
-        # The Android Specific time picker (N9/c -> va/c) lists local minutes
-        # from zero in allowedTimeIncrements. Select the nearest, earlier on ties.
-        remainder = requested_local.minute % step
-        adjustment = -remainder if 2 * remainder <= step else step - remainder
-        if abs(adjustment) > min(5, duration // 4):
-            raise CommandError(
-                f"This thermostat uses {step}-minute steps. Choose a duration "
-                "ending on a supported minute to avoid changing the boost too much"
-            )
-        if duration + adjustment >= 1440:
-            raise CommandError("Choose a shorter boost ending less than 24 hours ahead")
+    clock_error = "Choose a boost outside a daylight saving time change"
+    if not _safe_clock(start_local, requested_local):
+        raise CommandError(clock_error)
+    if step is None or requested_local.minute % step == 0:
+        return requested, 0
+
+    # The Android Specific time picker (N9/c -> va/c) lists local minutes
+    # from zero in allowedTimeIncrements. Never round a UTC clock instead.
+    before = requested_local.minute % step
+    after = step - before
+    if rounding == "next":
+        adjustment = after
+        allowed = after <= 10 and after < duration
+    else:
+        # Keep b6's earlier tie unless that would consume at least half the
+        # boost. In particular :05 + 10 on a 10-minute grid must end at :20.
+        earlier = before < after or (before == after and 2 * before < duration)
+        adjustment = -before if earlier else after
+        # Shortening by exactly half leaves no time for the preflight read.
+        allowed = abs(adjustment) <= 5 and -duration < 2 * adjustment <= duration
+    if not allowed or duration + adjustment >= 1440:
+        reason = (
+            "The adjusted boost must end less than 24 hours ahead."
+            if duration + adjustment >= 1440
+            else "Rounding would change this boost too much."
+        )
+        raise CommandError(
+            f"{reason} This thermostat uses {step}-minute steps. "
+            + _duration_hint(start, duration, step, zone)
+        )
     end = requested + timedelta(minutes=adjustment)
-    # The wire clock has no date or UTC offset. Check both ends, including
-    # a transition crossed only by rounding, before discarding that information.
-    for local in (start_local, requested_local, end.astimezone(zone)):
-        if (
-            local.utcoffset() != start_local.utcoffset()
-            or local.replace(fold=0).utcoffset() != local.replace(fold=1).utcoffset()
-        ):
-            raise CommandError("Choose a boost outside a daylight saving time change")
+    if not _safe_clock(start_local, end.astimezone(zone)):
+        raise CommandError(clock_error)
     return end, adjustment
 
 
@@ -75,6 +120,7 @@ class JasperHold(ControlTarget):
         zone: tzinfo | None = None,
         temperature: float | None = None,
         duration: int | None = None,
+        rounding: str = "nearest",
     ) -> None:
         if (
             device.fan_family != "jasper"
@@ -99,6 +145,8 @@ class JasperHold(ControlTarget):
         self.action = "temporary_hold" if duration is None else "boost_heating"
         self.delivery = "not_sent"
         self.duration = duration
+        self.rounding = rounding
+        self.zone = zone
         self.step: int | None = None
         self.adjustment = 0
         self.expiry_difference: int | None = None
@@ -136,7 +184,9 @@ class JasperHold(ControlTarget):
             if self.heat % step:
                 raise CommandError("Use a heating target in 0.5 °C or 1 °F increments")
             self.step = _boost_step(device)
-            self.deadline, self.adjustment = _boost_end(now, duration, zone, self.step)
+            self.deadline, self.adjustment = _boost_end(
+                now, duration, zone, self.step, rounding
+            )
             until = self.deadline.astimezone(zone).strftime("%H:%M")
         self.plan = HoldPlan("HoldUntil", until)
         self.zones = device.location_time_zones
@@ -157,14 +207,27 @@ class JasperHold(ControlTarget):
         """Bound connection setup so an expiring clock cannot roll into tomorrow."""
         if self.deadline is None:
             return maximum
-        remaining = (self.deadline - utc_now()).total_seconds()
+        now = utc_now()
+        remaining = (self.deadline - now).total_seconds()
+        if self.duration is not None and remaining < self.duration * 60 / 2:
+            reason = (
+                "The requested boost is about to expire."
+                if remaining <= 5
+                else "Less than half the boost remains."
+            )
+            raise CommandError(
+                reason
+                + " "
+                + _duration_hint(
+                    now.replace(second=0, microsecond=0),
+                    self.duration,
+                    self.step or 1,
+                    self.zone,
+                )
+            )
         if remaining <= 5:
             raise CommandError(
                 "The requested hold is about to expire. Choose a later time"
-            )
-        if self.duration is not None and remaining < self.duration * 60 / 2:
-            raise CommandError(
-                "Less than half the boost remains. Choose a later expiry"
             )
         return min(maximum, remaining - 5)
 

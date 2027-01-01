@@ -186,6 +186,14 @@
       }
     }
   },
+  "selector": {
+    "boost_rounding": {
+      "options": {
+        "nearest": "Nearest supported time",
+        "next": "Next supported time (round up)"
+      }
+    }
+  },
   "services": {
     "boost_heating": {
       "name": "Boost heating",
@@ -197,7 +205,11 @@
         },
         "duration": {
           "name": "Duration (minutes)",
-          "description": "1 to 1439 whole minutes in the Resideo location time zone. The nearest supported end time may differ by up to 5 minutes or 25% of the duration, whichever is less. Larger changes are refused."
+          "description": "Use 1 to 1439 whole minutes. The boost starts in the thermostat’s local time, ignoring seconds."
+        },
+        "rounding": {
+          "name": "End time rounding",
+          "description": "Nearest can shift the end by up to 5 minutes or half the duration, whichever is less. Next can add up to 10 minutes without doubling the duration. Larger adjustments are refused."
         }
       }
     },

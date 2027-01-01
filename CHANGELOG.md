@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.5.4b7](RELEASE_NOTES_0.5.4b7.md) — beta
+
+- Allow more short [heating boosts](docs/HEATING_BOOST.md#how-the-end-time-is-chosen) on heating-only Jasper thermostats after [T6R feedback on b6](https://github.com/Kosztyk/resideo_native/issues/24#issuecomment-8290105069). The default `nearest` option allows up to five minutes of adjustment within half the requested duration. Use `rounding: next` to round up.
+- Show `boost_time_step_minutes` on the climate entity. Suggest compatible durations when the requested timing falls outside the limits.
+- Add `rounding` and `effective_duration_minutes` to [boost diagnostics](docs/HEATING_BOOST.md#read-the-confirmation-history). Keep the existing confirmation delays, exact target and expiry checks, read retries and single-write protection.
+
 ## [0.5.4b6](RELEASE_NOTES_0.5.4b6.md) — beta
 
 - Use the thermostat’s reported time increment for [heating-only Jasper boosts](docs/HEATING_BOOST.md#how-the-end-time-is-chosen) in [#24](https://github.com/Kosztyk/resideo_native/issues/24#issuecomment-8289514835). Keep minute precision when no increment is available.

@@ -186,6 +186,14 @@
       }
     }
   },
+  "selector": {
+    "boost_rounding": {
+      "options": {
+        "nearest": "Cea mai apropiată oră acceptată",
+        "next": "Următoarea oră acceptată (rotunjire în sus)"
+      }
+    }
+  },
   "services": {
     "boost_heating": {
       "name": "Încălzire temporară",
@@ -197,7 +205,11 @@
         },
         "duration": {
           "name": "Durată (minute)",
-          "description": "Între 1 și 1439 de minute întregi, în fusul orar al locației Resideo. Ora de încheiere se ajustează la cea mai apropiată valoare acceptată, cu cel mult 5 minute și cel mult 25% din durată. Ajustările mai mari sunt refuzate."
+          "description": "Între 1 și 1439 de minute întregi. Se folosește ora locală a termostatului la pornire, fără secunde."
+        },
+        "rounding": {
+          "name": "Rotunjirea orei de încheiere",
+          "description": "Rotunjirea la cea mai apropiată oră poate modifica durata cu cel mult 5 minute și cel mult jumătate din durata cerută. Rotunjirea în sus poate adăuga până la 10 minute, fără a dubla durata. Ajustările mai mari sunt refuzate."
         }
       }
     },

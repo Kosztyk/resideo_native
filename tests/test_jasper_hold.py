@@ -44,12 +44,13 @@ def freeze_clock(monkeypatch):
     monkeypatch.setattr(CLOCK, lambda: NOW)
 
 
-def boost(cloud, temperature=22, duration=120):
+def boost(cloud, temperature=22, duration=120, *, rounding="nearest"):
     return JasperHold(
         cloud.client.devices[DEVICE],
         zone=LONDON,
         temperature=temperature,
         duration=duration,
+        rounding=rounding,
     )
 
 
@@ -233,6 +234,11 @@ def stepped_cloud(step):
     ("clock", "duration", "step", "until", "adjustment"),
     [
         ("19:42:49", 10, 10, "19:50", -2),
+        ("19:44:49", 10, 10, "19:50", -4),
+        ("19:45:49", 10, 10, "20:00", 5),
+        ("19:46:49", 10, 10, "20:00", 4),
+        ("19:46:49", 5, 10, "19:50", -1),
+        ("19:04:49", 4, 10, "19:10", 2),
         ("19:42:49", 10, 5, "19:50", -2),
         ("19:48:49", 10, 10, "20:00", 2),
         ("19:40:49", 10, 10, "19:50", 0),
@@ -288,7 +294,7 @@ async def test_invalid_increment_cannot_authorize_boost(step):
 
 @pytest.mark.parametrize(
     ("minute", "duration", "step"),
-    [(44, 10, 10), (46, 10, 10), (21, 60, 15), (0, 1, 10), (0, 1439, 10)],
+    [(44, 8, 15), (48, 5, 10), (21, 60, 15), (0, 1, 10), (0, 1439, 10)],
 )
 async def test_unsafe_adjustment_or_24_hour_expiry_never_sent(
     monkeypatch, minute, duration, step
@@ -353,3 +359,111 @@ async def test_next_period_preset_does_not_round_to_boost_increment():
     cloud.client.devices = parse_locations(deepcopy(cloud.payload))
     await cloud.client.set_hold(DEVICE, "TemporaryHold")
     assert cloud.writes[0][2]["holdUntil"] == "20:13"
+
+
+@pytest.mark.parametrize("rounding", ["nearest", "next"])
+def test_ten_minute_boost_at_every_start_minute(monkeypatch, rounding):
+    """Cover both clock boundaries, including the five previously refused minutes."""
+    cloud = stepped_cloud(10)
+    midnight = NOW.replace(hour=0, minute=0, second=59)
+    for minute in range(1440):
+        start = midnight + timedelta(minutes=minute)
+        monkeypatch.setattr(CLOCK, lambda start=start: start)
+        plan = boost(cloud, duration=10, rounding=rounding)
+        target = minute + 10
+        expected = ((target + (5 if rounding == "nearest" else 9)) // 10) * 10
+        assert plan.plan.until == f"{expected // 60 % 24:02d}:{expected % 60:02d}"
+        assert plan.deadline == midnight.replace(second=0) + timedelta(minutes=expected)
+        assert plan.adjustment == expected - target
+        assert plan.write_budget(45) > 0
+
+
+@pytest.mark.parametrize(
+    ("clock", "duration", "step", "expected", "delta"),
+    [
+        ("20:10", 10, 10, "20:20", 0),
+        ("20:11", 10, 10, "20:30", 9),
+        ("20:12", 10, 10, "20:30", 8),
+        ("20:12", 10, None, "20:22", 0),
+        ("20:15", 20, 10, "20:40", 5),
+        ("20:16", 20, 10, "20:40", 4),
+        ("20:16", 10, 10, "20:30", 4),
+        ("20:35", 30, 15, "21:15", 10),
+        ("23:44", 10, 10, "00:00", 6),
+    ],
+)
+async def test_round_up_does_not_add_a_step_to_aligned_end(
+    monkeypatch, clock, duration, step, expected, delta
+):
+    now = datetime.fromisoformat(f"2027-01-01T{clock}:58+00:00")
+    monkeypatch.setattr(CLOCK, lambda: now)
+    cloud = stepped_cloud(step)
+    plan = boost(cloud, duration=duration, rounding="next")
+    await cloud.client.set_heating_hold(plan)
+    assert plan.adjustment == delta
+    assert len(cloud.writes) == 1
+    assert cloud.writes[0][2]["holdUntil"] == expected
+    assert "rounding" not in cloud.writes[0][2]
+
+
+@pytest.mark.parametrize(
+    ("minute", "duration", "step", "rounding", "suggestions"),
+    [
+        (2, 4, 10, "next", [8]),  # Adding four minutes would double this request.
+        (4, 30, 15, "next", [26, 41]),  # Eleven extra minutes.
+        (0, 1439, 10, "next", [1430]),  # Never suggest a 24-hour clock wrap.
+        (0, 1, 10, "nearest", [10]),
+        (4, 3, 10, "nearest", [6]),
+        (21, 60, 15, "nearest", [54, 69]),
+    ],
+)
+async def test_blocked_boost_suggests_only_compatible_durations(
+    monkeypatch, minute, duration, step, rounding, suggestions
+):
+    monkeypatch.setattr(CLOCK, lambda: NOW.replace(minute=minute))
+    cloud = stepped_cloud(step)
+    with pytest.raises(CommandError) as err:
+        await cloud.client.set_heating_hold(
+            boost(cloud, duration=duration, rounding=rounding)
+        )
+    assert "try " + " or ".join(map(str, suggestions)) + " minutes" in str(err.value)
+    for choice in suggestions:
+        assert boost(cloud, duration=choice, rounding=rounding).adjustment == 0
+    assert not cloud.reads and not cloud.writes
+
+
+async def test_round_up_fails_closed_at_spring_clock_change(monkeypatch):
+    now = datetime(2027, 3, 28, 0, 41, tzinfo=UTC)
+    monkeypatch.setattr(CLOCK, lambda: now)
+    cloud = stepped_cloud(10)
+    with pytest.raises(CommandError, match="daylight"):
+        await cloud.client.set_heating_hold(boost(cloud, duration=10, rounding="next"))
+    assert not cloud.writes
+
+
+async def test_no_daylight_crossing_suggestion(monkeypatch):
+    now = datetime(2027, 3, 28, 0, 23, tzinfo=UTC)
+    monkeypatch.setattr(CLOCK, lambda: now)
+    cloud = stepped_cloud(15)
+    with pytest.raises(CommandError, match="try 22 minutes") as err:
+        await cloud.client.set_heating_hold(boost(cloud, duration=30))
+    assert "37" not in str(err.value)
+    assert not cloud.writes
+
+
+async def test_late_dispatch_suggests_aligned_duration_without_sending(monkeypatch):
+    monkeypatch.setattr(CLOCK, lambda: NOW.replace(minute=12, second=59))
+    cloud = stepped_cloud(2)
+    with pytest.raises(
+        CommandError, match="half the boost remains.*try 2 or 4 minutes"
+    ):
+        await cloud.client.set_heating_hold(boost(cloud, duration=3))
+    assert not cloud.writes
+
+
+@pytest.mark.parametrize("rounding", [None, "other", False, []])
+async def test_invalid_rounding_rejected_even_without_step(rounding):
+    cloud = jasper()
+    with pytest.raises(CommandError, match="nearest or next"):
+        await cloud.client.set_heating_hold(boost(cloud, rounding=rounding))
+    assert not cloud.reads and not cloud.writes

@@ -481,3 +481,73 @@ async def test_aligned_boost_never_replayed_after_lost_reply(hass, t6r_boost):
     row = await report(hass, entry)
     assert row["delivery"] == "unknown" and row["result"] == "confirmed"
     assert row["expiry_difference_minutes"] == 0
+
+
+@pytest.mark.parametrize(
+    ("minute", "duration", "options", "expected", "adjustment"),
+    [
+        (16, 20, {}, "20:40", 4),  # Physical b6 report in issue #24.
+        (16, 10, {}, "20:30", 4),
+        (15, 10, {"rounding": "nearest"}, "20:30", 5),
+        (12, 10, {}, "20:20", -2),
+        (12, 10, {"rounding": "next"}, "20:30", 8),
+        (10, 10, {"rounding": "next"}, "20:20", 0),
+    ],
+)
+async def test_boost_service_selects_one_exact_expiry(
+    hass, t6r_boost, monkeypatch, minute, duration, options, expected, adjustment
+):
+    cloud, entry, entity_id = t6r_boost
+    instant = datetime(2027, 1, 1, 20, minute, 58, tzinfo=UTC)
+    monkeypatch.setattr(jasper_hold, "utc_now", lambda: instant)
+    assert hass.states.get(entity_id).attributes["boost_time_step_minutes"] == 10
+    await boost(hass, entity_id, {**SHORT_BOOST, "duration": duration, **options})
+    fixtures.assert_single_heat_write(cloud, 72.5, expected)
+    row = await report(hass, entry)
+    assert row["result"] == "confirmed" and row["delivery"] == "accepted"
+    assert row["rounding"] == options.get("rounding", "nearest")
+    assert row["effective_duration_minutes"] == duration + adjustment
+    assert row["expiry_adjustment_minutes"] == adjustment
+    assert row["expiry_difference_minutes"] == 0
+    assert len(row["observations"]) == 2 and row["observations"][-1] == []
+
+
+async def test_next_cannot_be_confirmed_by_nearest_or_next_period(hass, t6r_boost):
+    cloud, entry, entity_id = t6r_boost
+    cloud.after_write = lambda *_: cloud.pending[-1][2].update(
+        holdUntil="19:50:00", nextPeriodTime="20:00:00"
+    )
+    with pytest.raises(HomeAssistantError, match="expiry_mismatch"):
+        await boost(hass, entity_id, {**SHORT_BOOST, "rounding": "next"})
+    fixtures.assert_single_heat_write(cloud, 72.5, "20:00")
+    row = await report(hass, entry)
+    assert row["result"] == "unconfirmed"
+    assert row["expiry_difference_minutes"] == -10
+
+
+async def test_attribute_tracks_explicit_step_and_geofence_still_blocks(
+    hass, t6r_boost
+):
+    cloud, entry, entity_id = t6r_boost
+    for step, expected in ((5, 5), (None, None), (True, None), (10, 10)):
+        if step is None:
+            del cloud.raw["allowedTimeIncrements"]
+        else:
+            cloud.raw["allowedTimeIncrements"] = step
+        await entry.runtime_data.async_refresh()
+        assert (
+            hass.states.get(entity_id).attributes["boost_time_step_minutes"] == expected
+        )
+    cloud.raw["scheduleType"] = {"scheduleType": "Geofence"}
+    await entry.runtime_data.async_refresh()
+    assert hass.states.get(entity_id).attributes["boost_time_step_minutes"] == 10
+    with pytest.raises(HomeAssistantError, match="active timed schedule"):
+        await boost(hass, entity_id, {**SHORT_BOOST, "rounding": "next"})
+    assert not cloud.writes
+
+
+async def test_service_recommends_compatible_duration_on_refusal(hass, t6r_boost):
+    cloud, _, entity_id = t6r_boost
+    with pytest.raises(HomeAssistantError, match="10-minute steps.*try 8 minutes"):
+        await boost(hass, entity_id, {**SHORT_BOOST, "duration": 4, "rounding": "next"})
+    assert not cloud.writes

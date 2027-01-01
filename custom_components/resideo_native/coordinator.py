@@ -587,6 +587,8 @@ class ResideoCoordinator(DataUpdateCoordinator[dict[str, Thermostat]]):
             if hold.duration is not None:
                 report.update(
                     requested_duration_minutes=hold.duration,
+                    rounding=hold.rounding,
+                    effective_duration_minutes=hold.duration + hold.adjustment,
                     time_step_minutes=hold.step,
                     expiry_adjustment_minutes=hold.adjustment,
                     expiry_difference_minutes=hold.expiry_difference,

@@ -12,13 +12,13 @@ This is an independent community integration for the legacy Resideo / Honeywell 
 
 **Quick links:** [Installation](#installation) · [T6R heating boost](docs/HEATING_BOOST.md) · [Runtime and charts](docs/RUNTIME.md) · [Offline grace period](docs/OFFLINE_GRACE.md) · [Room sensors and priority](#wireless-room-sensors-and-room-priority) · [Schedule profiles and automations](#schedule-profiles-and-home-assistant-automations) · [Schedule editor](#schedule-entities-and-editor) · [Validation](VALIDATION.md) · [Updating](#updating) · [Troubleshooting](#troubleshooting)
 
-## What's new in v0.5.4b6 (beta)
+## What's new in v0.5.4b7 (beta)
 
-**Boost heating** now uses the time increment reported by a heating-only Jasper thermostat, including compatible T6Rs. For example, on a thermostat with 10-minute steps, a 10-minute boost started at 19:42 requests an end time of 19:50. Home Assistant checks that exact time, the target and the timed hold against a fresh reading. Only reads repeat.
+**Boost heating** now accepts more short boosts on heating-only Jasper thermostats, including compatible T6Rs. If your thermostat uses 10-minute steps and you request 10 minutes at 20:12, the default `nearest` setting ends the boost at 20:20. Set `rounding: next` to end it at 20:30 instead.
 
-The end time can move earlier or later by up to five minutes, within 25% of the requested duration. If the nearest time falls outside either limit, the integration stops before sending the command. See [how the end time is chosen](docs/HEATING_BOOST.md#how-the-end-time-is-chosen).
+Open **Developer Tools → States** and find `boost_time_step_minutes` on the climate entity to check your thermostat’s increment. See [timing examples and limits](docs/HEATING_BOOST.md#how-the-end-time-is-chosen).
 
-[Install or roll back v0.5.4b6](RELEASE_NOTES_0.5.4b6.md#install-and-roll-back) · [Test one thermostat](docs/HEATING_BOOST.md#test-on-one-thermostat) · [Stable v0.5.3](RELEASE_NOTES_0.5.3.md)
+[Install or roll back v0.5.4b7](RELEASE_NOTES_0.5.4b7.md#install-and-roll-back) · [Test one thermostat](docs/HEATING_BOOST.md#test-on-one-thermostat) · [Stable v0.5.3](RELEASE_NOTES_0.5.3.md)
 
 ### T6R heating actions
 
@@ -35,7 +35,7 @@ data:
 
 To keep the current target until the next scheduled change, choose **Temporary hold**. It uses the next period reported by Resideo without adjusting the time.
 
-The [issue #24 reporter](https://github.com/Kosztyk/resideo_native/issues/24#issuecomment-8286646190) confirmed that **Temporary hold** worked on [v0.5.4b4](RELEASE_NOTES_0.5.4b4.md). The [v0.5.4b5 diagnostics](https://github.com/Kosztyk/resideo_native/issues/24#issuecomment-8289514835) traced the separate boost error to a different end time. Physical T6R verification of b6 is pending.
+The [issue #24 reporter](https://github.com/Kosztyk/resideo_native/issues/24#issuecomment-8286646190) verified **Temporary hold** on b4. Their [b6 test](https://github.com/Kosztyk/resideo_native/issues/24#issuecomment-8290105069) confirmed a 20-minute boost on a T6R with 10-minute increments. Physical testing of b7 is pending.
 
 ## What's new in v0.5.4b3 (beta)
 
@@ -638,7 +638,7 @@ One account poll serves all its thermostats for climate updates. Runtime reports
 
 ## Updating
 
-For the [v0.5.4b6 prerelease](https://github.com/Kosztyk/resideo_native/releases/tag/v0.5.4b6), follow the [installation and rollback steps](RELEASE_NOTES_0.5.4b6.md#install-and-roll-back). To install **stable v0.5.3**, use the steps below.
+For the [v0.5.4b7 prerelease](https://github.com/Kosztyk/resideo_native/releases/tag/v0.5.4b7), follow the [installation and rollback steps](RELEASE_NOTES_0.5.4b7.md#install-and-roll-back). To install **stable v0.5.3**, use the steps below.
 
 1. Back up Home Assistant, including settings. Finish any unsaved edits and keep the existing integration entry, entities and profiles.
 2. **Marketplace** users can install v0.5.3 from **Settings → Updates**. After testing a beta, turn off the repository's **Pre-release** switch for future stable updates. This does not downgrade an installed beta. If you use **HACS**, install the Resideo Native update there.
@@ -667,7 +667,7 @@ If you need to revert, restore your pre-update Home Assistant backup. Restoring 
 | Thermostat displays a retained reading or a command is refused | Check `cloud_connected` and `data_stale` (when grace is enabled). Wait for a fresh observation; do not assume cached activity is current. |
 | Runtime totals are temporarily unavailable during startup | Wait for Core startup and Recorder commit recovery. Check `recorder_recovery_timing` and `pending_recorder_recovery`; do not clear historical statistics. |
 | Requests are rate limited | Wait for the server's retry period. Reloading an existing account preserves API and authentication deadlines. |
-| A heating boost would end too early or too late | Choose a duration that ends at a supported minute. See [boost timing examples](docs/HEATING_BOOST.md#how-the-end-time-is-chosen). |
+| A heating boost would end too early or too late | Use the suggested duration or choose one ending on a supported minute. See [boost timing examples](docs/HEATING_BOOST.md#how-the-end-time-is-chosen). |
 | T6R temporary hold fails or a boost is unconfirmed | Check the target and expiry in the app before retrying. Save [timed hold diagnostics](docs/HEATING_BOOST.md#read-the-confirmation-history) before restarting. |
 | T9/T10 Permanent Hold is unconfirmed | Check the schedule type, preset and both targets in the app. Active Geofencing can cause a permanent request to come back as Temporary Hold. See the [T10 verification guide](docs/FLYCATCHER_HOLD.md). |
 | Hot-water schedule identity is rejected | Enable [optional identity diagnostics](docs/DHW_IDENTITY_DIAGNOSTICS.md), repeat the read and disable diagnostics after collecting the result. |

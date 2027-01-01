@@ -1,3 +1,27 @@
+# Resideo Native v0.5.4b7 verification
+
+The working tree initially matched [v0.5.4b6](https://github.com/Kosztyk/resideo_native/commit/fe4ffbd24a87f17e2a7d3a2923fbfb088f2cf4cd). The [b7 test guide](docs/HEATING_BOOST.md#test-on-one-thermostat) covers the two rounding choices.
+
+## Short heating boosts on T6R
+
+The [physical b6 report in issue #24](https://github.com/Kosztyk/resideo_native/issues/24#issuecomment-8290105069) identified a 10-minute increment. A 20-minute boost at approximately 20:16:58 sent one PUT and confirmed on the second observation in 7.2 seconds. The selected end was four minutes later than the calculated minute, and the reported difference was zero. The log ended before expiry. The tester also reported a rejected 10-minute request.
+
+- The b7 service tests reproduce the successful 20-minute request and confirm a 10-minute request at the same starting minute. The latter selects 20:30, sends one PUT and requires an exact target, timer status and expiry on a fresh read.
+- Both rounding choices were checked at every starting minute of a 24-hour day on a simulated 10-minute thermostat. The tests include hour and day boundaries, aligned minutes, ties, different time zones, missing and malformed increments, clock changes, upper duration limits and suggestions after refusals. An excessively delayed command still stops before dispatch.
+- The Home Assistant tests cover the visual action selector, English, German and Romanian labels, omission of the optional field, invalid options and the climate attribute. A different expiry or next period alone cannot confirm a boost. The suite also checks blocked geofencing, other thermostat families, hot water, read retries and single-write behavior.
+- Physical b7 testing is pending. Local tests used synthetic responses. They did not send any thermostat commands to real devices.
+
+## Local results for v0.5.4b7
+
+| Check | Result |
+| --- | --- |
+| Python 3.14 and Home Assistant 2026.10.2, pinned dependencies | 1,777 tests and 133 subtests passed |
+| Python 3.14 and Home Assistant 2026.12.4, additional test environment | 1,777 tests and 133 subtests passed |
+| JavaScript and Chromium editor tests | 137 tests and 99 browser scenarios passed |
+| Packaging, Python compilation and Ruff on the integration and changed tests | Passed |
+
+The 2026.12.4 environment uses the local fixture adjustment described under b5. Pytest reported a warning about assertion rewriting for the preloaded `anyio` module. Test harness changes stay outside the release. The [beta workflow](https://github.com/Kosztyk/resideo_native/actions/workflows/validate.yml?query=branch%3Abeta) requires all five hosted checks including HACS and Hassfest to pass before publication.
+
 # Resideo Native v0.5.4b6 verification
 
 This beta starts from the [v0.5.4b5 tag](https://github.com/Kosztyk/resideo_native/commit/3dc9fb012f95838b2c3585b05de70f10c6505121). Its baseline Git tree matched the published tag before edits.
@@ -11,7 +35,7 @@ The Android 6.21.2 legacy reader maps `allowedTimeIncrements` to the minute pick
 - With a simulated 5- or 10-minute increment, the same request sends one PUT for 19:50 and completes on the second observation. Both cases report an adjustment of −2 minutes and a difference of zero.
 - Without an advertised increment, the request keeps 19:52. A 19:50 response remains unconfirmed and reports a difference of −2. The scheduler fallback is never used to authorize an adjusted boost.
 - Tests cover expiry differences in both directions, a missing or malformed clock, incorrect hold status or target, a late failed read, a lost write response and protection against resubmission. Tests also cover local midnight, fractional time zones, clock changes, unsupported increments, oversized adjustments, delayed dispatch and a step change during authorization.
-- The [T6R test guide](docs/HEATING_BOOST.md#test-on-one-thermostat) describes aligned and adjusted tests. Physical confirmation of b6 is pending. Local tests used synthetic responses and sent no commands to physical equipment.
+- The [T6R test guide](docs/HEATING_BOOST.md#test-on-one-thermostat) describes aligned and adjusted tests. A [later physical b6 test](https://github.com/Kosztyk/resideo_native/issues/24#issuecomment-8290105069) confirmed the adjusted 20-minute request and identified a limit on shorter requests. Local tests used synthetic responses and sent no commands to physical equipment.
 
 ## Local results for v0.5.4b6
 

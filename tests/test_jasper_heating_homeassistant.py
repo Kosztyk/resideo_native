@@ -189,6 +189,10 @@ async def test_native_boost_crosses_midnight_and_next_period(
         {**BOOST, "duration": 0},
         {**BOOST, "duration": 1.5},
         {**BOOST, "duration": 1440},
+        {**BOOST, "rounding": "previous"},
+        {**BOOST, "rounding": True},
+        {**BOOST, "rounding": ["next"]},
+        {**BOOST, "rounding": None},
     ],
 )
 async def test_incomplete_or_invalid_boost_never_writes(hass, jasper, data):
@@ -227,6 +231,8 @@ async def test_boost_refuses_unsafe_state(hass, jasper, boost_clock, reason):
     else:
         cloud.values["mode"] = "Off"
     await entry.runtime_data.async_refresh()
+    if reason == "dual":
+        assert "boost_time_step_minutes" not in hass.states.get(entity_id).attributes
     with pytest.raises(HomeAssistantError):
         await boost(hass, entity_id, BOOST)
     assert not cloud.writes

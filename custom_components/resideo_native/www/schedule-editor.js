@@ -1,9 +1,9 @@
-/* Resideo Native 0.5.4b6. Local UI; all account access stays in HA. */
-import {discoverScheduleCards, scheduleRegistryRows, scheduleCardsFromStates, pickerStyle, renderScheduleMasthead, renderSchedulePicker} from "./schedule-picker.js?v=0.5.4b6";
-import {renderWeek, handleWeekClick, hotWaterWeekError, retainedKey, precisionKey, copyDayValues, dualPeriodError, availableTypes, targetBounds} from "./schedule-week.js?v=0.5.4b6";
+/* Resideo Native 0.5.4b7. Local UI; all account access stays in HA. */
+import {discoverScheduleCards, scheduleRegistryRows, scheduleCardsFromStates, pickerStyle, renderScheduleMasthead, renderSchedulePicker} from "./schedule-picker.js?v=0.5.4b7";
+import {renderWeek, handleWeekClick, hotWaterWeekError, retainedKey, precisionKey, copyDayValues, dualPeriodError, availableTypes, targetBounds} from "./schedule-week.js?v=0.5.4b7";
 
 export const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
-export const EDITOR_VERSION = "0.5.4b6";
+export const EDITOR_VERSION = "0.5.4b7";
 export const PANEL_ELEMENT = `resideo-schedule-panel-${EDITOR_VERSION.replaceAll(".", "-")}`;
 const clone = (v) => JSON.parse(JSON.stringify(v));
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));

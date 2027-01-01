@@ -70,6 +70,14 @@
       }
     }
   },
+  "selector": {
+    "boost_rounding": {
+      "options": {
+        "nearest": "Nächstgelegene unterstützte Uhrzeit",
+        "next": "Nächste unterstützte Uhrzeit (aufrunden)"
+      }
+    }
+  },
   "services": {
     "boost_heating": {
       "name": "Heizung vorübergehend erhöhen",
@@ -81,7 +89,11 @@
         },
         "duration": {
           "name": "Dauer (Minuten)",
-          "description": "1 bis 1439 ganze Minuten in der Zeitzone des Resideo-Standorts. Die nächstmögliche Endzeit darf um höchstens 5 Minuten und höchstens 25 % der Dauer abweichen. Größere Abweichungen werden abgelehnt."
+          "description": "1 bis 1439 ganze Minuten. Die Startzeit richtet sich nach der Ortszeit des Thermostats. Sekunden werden ausgelassen."
+        },
+        "rounding": {
+          "name": "Rundung der Endzeit",
+          "description": "Beim Runden auf die nächstgelegene Uhrzeit darf die Abweichung höchstens 5 Minuten und höchstens die halbe Dauer betragen. Aufrunden darf die Dauer um bis zu 10 Minuten verlängern, aber nicht verdoppeln. Größere Anpassungen werden abgelehnt."
         }
       }
     },
