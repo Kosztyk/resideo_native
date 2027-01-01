@@ -1,6 +1,6 @@
 {
   "name": "resideo-native-editor-tests",
-  "version": "0.5.4b2",
+  "version": "0.5.4b4",
   "private": true,
   "type": "module",
   "scripts": {

@@ -4,6 +4,12 @@ Resideo Native ab Version 0.4.1 liest die Laufzeiten für jedes unterstützte Th
 
 Für Heizung und gegebenenfalls Kühlung gibt es Werte für heute, gestern, diese Woche, diesen Monat, den Vormonat und dieses Jahr. **Datum des letzten Laufzeitberichts** zeigt den jüngsten gemeldeten Tag. Die Werte werden in Stunden angezeigt.
 
+## Warten auf den heutigen Bericht
+
+Ab v0.5.4b3 zeigt ein Uhrsymbol bei **Heizdauer heute** oder **Kühldauer heute** an, dass der erste Messwert des Tages noch fehlt. Im Attribut **Warten auf den heutigen Bericht** (`waiting_for_daily_report`) steht dann `true`. Die Dauer bleibt **Unbekannt**, bis Resideo einen Wert liefert. Auch eine gemeldete Null ist gültig. Heizung und Kühlung können zu unterschiedlichen Zeiten aktualisiert werden.
+
+In den Diagnosedaten stehen die betroffenen Sensoren unter `runtime.pending_daily_sensors`. Bei **Nicht verfügbar** die Verbindung, den Berichtsstatus und die Wiederherstellung der Recorder-Daten prüfen.
+
 ## Neuerungen in Version 0.5.1
 
 Die optionale [Offline-Kulanzzeit](OFFLINE_GRACE.md) (0–300 Sekunden, standardmäßig deaktiviert) kann bei kurzen Verbindungsunterbrechungen den letzten bestätigten Zustand des Thermostats anzeigen. Die Laufzeitsensoren verwenden weiterhin ihre eigenen Prüfungen für vollständige Berichte und historische Daten. Nach einem Neustart wartet die Wiederherstellung kumulierter Werte zunächst auf den vollständigen Start von Home Assistant und anschließend auf die Recorder-Synchronisierung. Die Warnung bei einer tatsächlich länger als 30 Sekunden dauernden Wiederherstellung bleibt erhalten. Bitte keine Recorder-Daten löschen, um die Verfügbarkeit zu erzwingen.

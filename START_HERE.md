@@ -1,4 +1,12 @@
-# Resideo Native 0.5.4b2 (beta)
+# Resideo Native 0.5.4b4 (beta)
+
+[Install or revert the beta](RELEASE_NOTES_0.5.4b4.md#install-and-roll-back). For a heating-only T6R in Heat mode with an active timed schedule, choose **Boost heating** for a specified duration. To keep the current target until the next period, use **Temporary hold**. See the [two-hour example, cancellation and test steps](docs/HEATING_BOOST.md).
+
+## Runtime and connection diagnostics from v0.5.4b3
+
+If today's heating or cooling duration shows a clock and **Unknown**, open the entity and check [Waiting for today's report](docs/RUNTIME.md#waiting-for-todays-report). For connection problems, search the retained Core logs for [Resideo transport failure](docs/OFFLINE_GRACE.md#connection-warnings).
+
+## Account recovery introduced in v0.5.4b2
 
 If a successful account poll unexpectedly omits an online thermostat, this beta checks once more after two seconds. The check shares a single retry with [v0.5.4b1 connection recovery](docs/OFFLINE_GRACE.md#testing-v054b1). Healthy thermostats remain usable. Commands for a missing thermostat require fresh online data.
 
@@ -18,7 +26,7 @@ See [T6 Pro schedules](docs/SCHEDULES.md#north-american-t6-pro) and [release not
 
 ## FlyCatcher hold and mode sequencing
 
-For T9/T10, see the [hold and command-confirmation guide](docs/FLYCATCHER_HOLD.md). Mode, temperature and preset actions now wait for fresh confirmation before returning success. Standalone preset changes use the APK-backed hold-only endpoint; temperature writes use native schedule-dependent hold semantics. Permanent Hold requires two matching observations. A T10 Pro tester verified persistence with scheduling paused. Active Geofencing returned Temporary Hold on that device. For a timed schedule, test through a schedule change before relying on it for unattended use. Jasper normal request payloads and refresh behavior are unchanged; stricter fresh-data safety applies to all models.
+For T9/T10, see the [hold and command-confirmation guide](docs/FLYCATCHER_HOLD.md). Mode, temperature and preset actions now wait for fresh confirmation before returning success. Standalone preset changes use the APK-backed hold-only endpoint; temperature writes use native schedule-dependent hold semantics. Permanent Hold requires two matching observations. A T10 Pro tester verified persistence with scheduling paused. Active Geofencing returned Temporary Hold on that device. For a timed schedule, test through a schedule change before relying on it for unattended use. See the [T6R guide](docs/HEATING_BOOST.md) for the separate Jasper heating changes.
 
 ## Offline grace period and startup recovery
 

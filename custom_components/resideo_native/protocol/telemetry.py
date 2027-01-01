@@ -1,4 +1,4 @@
-"""Bounded, body-free request observations for opt-in logs and diagnostics."""
+"""Bounded, body-free request observations for logs and diagnostics."""
 
 from __future__ import annotations
 
@@ -6,10 +6,16 @@ import logging
 from collections import Counter, deque
 from copy import deepcopy
 from datetime import UTC, datetime
+from time import monotonic
 
 import aiohttp
 
 _LOGGER = logging.getLogger(__name__)
+_WARNING_INTERVAL = 15 * 60
+_CATEGORIES = frozenset({
+    "session", "locations", "hot_water_schedule", "schedule_status", "heating_schedule",
+    "device_api", "sign_in", "token_refresh", "runtime_report",
+})
 
 
 # Exact types only. In particular, TLS and proxy failures also derive from
@@ -64,6 +70,7 @@ class RequestTelemetry:
         self._events: Counter[str] = Counter()
         self._transport_counts: Counter[str] = Counter()
         self._failures: deque[dict] = deque(maxlen=50)
+        self._warn_after: dict[tuple[str, str], float] = {}
         self._poll_retries = dict.fromkeys(("attempted", "succeeded", "failed", "cancelled"), 0)
         self._missing_device_retries = self._poll_retries.copy()
         self._dhw_identity_enabled = False
@@ -91,25 +98,42 @@ class RequestTelemetry:
 
     def transport_failure(
         self, category: str, method: str, error: BaseException, status: int | None, elapsed: float,
+        *, log_only: bool = False,
     ) -> None:
         """Keep only internal labels and scalars, never the exception or its arguments."""
         name = "TimeoutError" if isinstance(error, TimeoutError) else "ClientError"
         if type(error) in _KNOWN_ERRORS:
             name = type(error).__name__
+        if category not in _CATEGORIES:
+            category = "other"
         if method not in ("GET", "PUT", "POST", "DELETE", "PATCH"):
             method = "other"
+        phase = "before_headers" if status is None else "response_body"
+        status = status if type(status) is int and 100 <= status <= 599 else None
+        label = f"{category}:{method}:{name}"
+        # HA can retain warnings across restarts. Limit repeats per account,
+        # even when an automatic retry succeeds or an outage spans many polls.
+        key = (label, phase)
+        now = monotonic()
+        if now >= self._warn_after.get(key, now):
+            self._warn_after[key] = now + _WARNING_INTERVAL
+            _LOGGER.warning(
+                "Resideo transport failure %s %s exception=%s phase=%s status=%s",
+                category, method, name, phase, status,
+            )
         row = {
             "at": datetime.now(UTC).isoformat(),
             "category": category,
             "method": method,
             "exception": name,
-            "phase": "before_headers" if status is None else "response_body",
-            "status": status if type(status) is int and 100 <= status <= 599 else None,
+            "phase": phase,
+            "status": status,
             "elapsed_ms": round(elapsed * 1000, 1),
         }
-        self._transport_counts[f"{category}:{method}:{name}"] += 1
-        self._failures.append(row)
         _LOGGER.debug("Resideo transport failure %s", row)
+        if not log_only:
+            self._transport_counts[label] += 1
+            self._failures.append(row)
 
     def poll_retry(self, outcome: str, *, missing: bool = False) -> None:
         counts = self._missing_device_retries if missing else self._poll_retries

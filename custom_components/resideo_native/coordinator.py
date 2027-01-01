@@ -52,6 +52,22 @@ PERMANENT_HOLD_CHECK_DELAY = 15
 CommandConfirmation = Callable[[dict[str, Thermostat]], bool]
 
 
+class _ClimateTarget(ScheduleTarget):
+    """Keep the original family and location clock through command verification."""
+
+    def __init__(self, device: Thermostat) -> None:
+        super().__init__(device, False)
+        self.family = device.fan_family
+        self.zones = device.location_time_zones
+
+    def accepts(self, device: Thermostat) -> bool:
+        return device.fan_family == self.family and (
+            self.family == "flycatcher"
+            or (device.heating_only and device.climate_family_confirmed
+                and device.location_time_zones == self.zones)
+        )
+
+
 class ResideoCoordinator(DataUpdateCoordinator[dict[str, Thermostat]]):
     def __init__(
         self, hass: HomeAssistant, entry: ConfigEntry, client: NativeClient,
@@ -425,7 +441,7 @@ class ResideoCoordinator(DataUpdateCoordinator[dict[str, Thermostat]]):
         self._observe_grace(owned)
         return owned
 
-    def _live_climate_device(self, target: ScheduleTarget) -> Thermostat | None:
+    def _live_climate_device(self, target: _ClimateTarget) -> Thermostat | None:
         """Use raw, current account data even when display grace is disabled."""
         device_id = target.parent
         if not self.target_connected(device_id):
@@ -435,7 +451,7 @@ class ResideoCoordinator(DataUpdateCoordinator[dict[str, Thermostat]]):
             return None
         try:
             target.check_device(current, capabilities=self._capabilities)
-            if current.fan_family != "flycatcher":
+            if not target.accepts(current):
                 raise CommandError("Thermostat family changed")
             if isinstance(self.client, NativeClient):
                 if self.client.awaiting_poll_recovery:
@@ -444,18 +460,18 @@ class ResideoCoordinator(DataUpdateCoordinator[dict[str, Thermostat]]):
                     return None
                 observed = self.client.observed_device(device_id)
                 target.check_device(observed, capabilities=self._capabilities)
-                if observed.fan_family != "flycatcher" or observed.raw != current.raw:
+                if not target.accepts(observed) or observed.raw != current.raw:
                     return None
         except (CommandError, ScheduleTargetChanged) as err:
             raise HomeAssistantError("Thermostat information changed. Refresh before retrying") from err
         return current
 
     @asynccontextmanager
-    async def async_climate_sequence(self, device_id: str):
-        """Serialize FlyCatcher mode, temperature and preset actions per target.
+    async def async_climate_sequence(self, device_id: str, *, timed_jasper: bool = False):
+        """Serialize climate actions while a timed override is being confirmed.
 
         The lock covers validation and read-back, not just HTTP transmission.
-        Jasper and other existing command paths keep their original behavior.
+        Ordinary Jasper commands retain their single refresh.
         """
         self.ensure_active()
         self.ensure_command_ready(device_id)
@@ -464,11 +480,12 @@ class ResideoCoordinator(DataUpdateCoordinator[dict[str, Thermostat]]):
             raise HomeAssistantError(
                 "Cannot confirm thermostat family. Wait for a complete update before retrying"
             )
-        if device is None or device.fan_family != "flycatcher":
+        jasper = device is not None and device.fan_family == "jasper" and device.heating_only
+        if device is None or (not jasper and device.fan_family != "flycatcher"):
             yield None
             return
         try:
-            target = ScheduleTarget(device, False)
+            target = _ClimateTarget(device)
         except (CommandError, ScheduleTargetChanged) as err:
             raise HomeAssistantError("Cannot confirm thermostat identity") from err
         failure_generation = self._climate_failure_generation[device_id]
@@ -480,6 +497,19 @@ class ResideoCoordinator(DataUpdateCoordinator[dict[str, Thermostat]]):
                     "Check the thermostat before retrying."
                 )
             self.ensure_command_ready(device_id)
+            if jasper and not timed_jasper:
+                # Prevent a mode or setpoint write racing a boost read-back.
+                current = (self.data or {}).get(device_id)
+                if current is None or not target.accepts(current):
+                    raise HomeAssistantError("Thermostat information changed. Refresh before retrying")
+                try:
+                    target.check_device(current, capabilities=self._capabilities)
+                except (CommandError, ScheduleTargetChanged) as err:
+                    raise HomeAssistantError(
+                        "Thermostat information changed. Refresh before retrying"
+                    ) from err
+                yield None
+                return
             if self._live_climate_device(target) is None:
                 raise HomeAssistantError("Thermostat data is not confirmed. Wait for a fresh update")
             try:
@@ -493,13 +523,13 @@ class ResideoCoordinator(DataUpdateCoordinator[dict[str, Thermostat]]):
     async def async_climate_command(
         self,
         command: Coroutine[Any, Any, None],
-        target: ScheduleTarget,
+        target: _ClimateTarget,
         confirmed: Callable[[Thermostat], bool],
         description: str,
         *,
         verify_persistence: bool = False,
     ) -> None:
-        """Return success only after fresh FlyCatcher command read-back.
+        """Return success only after fresh climate command read-back.
 
         No second mutation is sent if the cloud does not apply the command.
         An ordinary HA automation sequence stops on the raised service error.

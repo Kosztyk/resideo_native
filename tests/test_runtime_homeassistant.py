@@ -190,6 +190,9 @@ async def test_shared_fetch_durations_date_and_dst_rollover(
     assert len(clock.timers) == 1
     assert float(state("heating_today").state) == 2.5
     assert float(state("cooling_today").state) == 0
+    assert state("cooling_today").attributes["waiting_for_daily_report"] is False
+    assert state("cooling_today").attributes["icon"] == "mdi:snowflake"
+    assert (await diagnostics(hass, entry))["waiting_for_daily_report"] is False
     assert state("heating_today").attributes["unit_of_measurement"] == "h"
     assert state("heating_today").attributes["state_class"] == "total"
     assert (
@@ -207,6 +210,18 @@ async def test_shared_fetch_durations_date_and_dst_rollover(
     assert "state_class" not in state("latest_report").attributes
     await advance(hass, entry, clock, 30)
     assert state("heating_today").state == "unknown"
+    for mode in ("heating", "cooling"):
+        attrs = state(f"{mode}_today").attributes
+        assert attrs["waiting_for_daily_report"] is True
+        assert attrs["icon"] == "mdi:clock-outline"
+        assert attrs["reported_buckets"] == 0
+        assert attrs["coverage_complete"] is False
+    for key in ("heating_yesterday", "heating_week", "heating_month", "latest_report"):
+        assert "waiting_for_daily_report" not in state(key).attributes
+    diag = await diagnostics(hass, entry)
+    assert diag["waiting_for_daily_report"] is True
+    assert diag["pending_daily_sensors"] == ["runtime_cooling_today", "runtime_heating_today"]
+    assert diag["status"] == "ok"
     assert (
         state("heating_today").attributes["last_reset"] == "2026-03-29T21:00:00+00:00"
     )
@@ -221,8 +236,19 @@ async def test_shared_fetch_durations_date_and_dst_rollover(
     await advance(hass, entry, clock, 30)
     assert fetch.await_count == 2
     assert float(state("heating_today").state) == 1
+    assert state("heating_today").attributes["waiting_for_daily_report"] is False
+    assert state("heating_today").attributes["icon"] == "mdi:radiator"
     assert state("cooling_today").state == "unknown"
+    assert state("cooling_today").attributes["waiting_for_daily_report"] is True
+    assert (await diagnostics(hass, entry))["pending_daily_sensors"] == ["runtime_cooling_today"]
     assert state("latest_report").state == "2026-03-30"
+    fetch.return_value = page(reading("2026-03-30", 1, 0))
+    await advance(hass, entry, clock, 60)
+    assert fetch.await_count == 3
+    assert float(state("cooling_today").state) == 0
+    assert state("cooling_today").attributes["icon"] == "mdi:snowflake"
+    assert state("cooling_today").attributes["waiting_for_daily_report"] is False
+    assert (await diagnostics(hass, entry))["pending_daily_sensors"] == []
 
 
 async def test_failed_year_never_replaces_total_with_daily_subtotal(
@@ -263,11 +289,14 @@ async def test_report_only_backoff_empty_recovery_and_identity_change(
     await enable(hass, entry, "heating_today")
     entity = entity_id(hass, "heating_today")
     assert hass.states.get(entity).state == "unavailable"
+    assert (await diagnostics(hass, entry))["waiting_for_daily_report"] is False
+    assert hass.states.get(entity).attributes.get("waiting_for_daily_report") is not True
     await advance(hass, entry, clock, 60)
     assert fetch.await_count == 1
     await advance(hass, entry, clock, 60)
     assert hass.states.get(entity).state == "unknown"
     assert (await diagnostics(hass, entry))["status"] == "empty"
+    assert hass.states.get(entity).attributes["waiting_for_daily_report"] is True
     device.raw["deviceInternalID"] = "replacement"
     entry.runtime_data.async_set_updated_data(client.devices)
     await settle(hass, entry)
@@ -285,6 +314,38 @@ async def test_report_only_backoff_empty_recovery_and_identity_change(
     entry.runtime_data.async_set_updated_data({})
     assert hass.states.get(entity).state == "unavailable"
     assert not clock.timers
+
+
+async def test_pending_daily_report_distinguishes_outage_and_missing_coverage(
+    hass, entry, client, fetch, clock
+):
+    clock.now = clock.now.replace(hour=10)
+    device = await discover(hass, entry, client)
+    yesterday = page(reading("2026-03-28", 2))
+    today = page(reading("2026-03-29", 1))
+    fetch.side_effect = [yesterday, RuntimeHTTPError(403), today, yesterday]
+    await enable(hass, entry, "heating_today")
+    sensor = entity_id(hass, "heating_today")
+    assert hass.states.get(sensor).attributes["waiting_for_daily_report"] is True
+    device.raw["isAlive"] = False
+    entry.runtime_data.async_set_updated_data(client.devices)
+    assert hass.states.get(sensor).state == "unavailable"
+    assert (await diagnostics(hass, entry))["pending_daily_sensors"] == []
+    device.raw["isAlive"] = True
+    entry.runtime_data.async_set_updated_data(client.devices)
+    await settle(hass, entry)
+    assert hass.states.get(sensor).attributes["waiting_for_daily_report"] is True
+    assert fetch.await_count == 1
+    await advance(hass, entry, clock, 60)
+    assert hass.states.get(sensor).state == "unavailable"
+    assert (await diagnostics(hass, entry))["waiting_for_daily_report"] is False
+    await advance(hass, entry, clock, 60)
+    assert float(hass.states.get(sensor).state) == 1
+    await advance(hass, entry, clock, 60)
+    assert hass.states.get(sensor).state == "unavailable"
+    diag = await diagnostics(hass, entry)
+    assert diag["waiting_for_daily_report"] is False
+    assert diag["withheld_details"]["runtime_heating_today"]["reason"] == "lost_days"
 
 
 async def test_location_changes_during_fetch_and_last_sensor_unload(

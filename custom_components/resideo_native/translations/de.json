@@ -12,7 +12,12 @@
   "entity": {
     "sensor": {
       "runtime_heating_today": {
-        "name": "Heizdauer heute"
+        "name": "Heizdauer heute",
+        "state_attributes": {
+          "waiting_for_daily_report": {
+            "name": "Warten auf den heutigen Bericht"
+          }
+        }
       },
       "runtime_heating_yesterday": {
         "name": "Heizdauer gestern"
@@ -30,7 +35,12 @@
         "name": "Heizdauer dieses Jahr"
       },
       "runtime_cooling_today": {
-        "name": "Kühldauer heute"
+        "name": "Kühldauer heute",
+        "state_attributes": {
+          "waiting_for_daily_report": {
+            "name": "Warten auf den heutigen Bericht"
+          }
+        }
       },
       "runtime_cooling_yesterday": {
         "name": "Kühldauer gestern"
@@ -61,6 +71,20 @@
     }
   },
   "services": {
+    "boost_heating": {
+      "name": "Heizung vorübergehend erhöhen",
+      "description": "Zeitlich begrenzte Temperatur für ein Jasper-Heizthermostat im Heizmodus mit aktivem Zeitplan einstellen. Das Thermostat beendet die Änderung selbst.",
+      "fields": {
+        "temperature": {
+          "name": "Zieltemperatur",
+          "description": "Die angezeigte Einheit und die Grenzen des Thermostats beachten. Schrittweite 0,5 °C oder 1 °F."
+        },
+        "duration": {
+          "name": "Dauer (Minuten)",
+          "description": "1 bis 1439 ganze Minuten. Die Zeitzone des Resideo-Standorts ist erforderlich."
+        }
+      }
+    },
     "apply_schedule_profile": {
       "name": "Zeitplanprofil anwenden",
       "description": "Wähle genau eine Thermostat- oder Warmwasser-Entität. Die Integration prüft den Cloud-Zeitplan, überspringt identische Pläne und überprüft Änderungen. Der Zeitplantyp bleibt erhalten.",

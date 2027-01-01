@@ -2,6 +2,19 @@
 
 [Issue #19](https://github.com/Kosztyk/resideo_native/issues/19) describes brief Wi-Fi reconnects that can cause a thermostat to become unavailable even when the account poll succeeds. [Issue #5](https://github.com/Kosztyk/resideo_native/issues/5) and [issue #22](https://github.com/Kosztyk/resideo_native/issues/22) describe failed account polls affecting several entities. The optional grace period retains the last display values. The [v0.5.4b2 beta](../RELEASE_NOTES_0.5.4b2.md) can recover a dropped connection or a missing thermostat before a full polling interval passes, even with grace disabled.
 
+## Connection warnings
+
+Starting with [v0.5.4b3](../RELEASE_NOTES_0.5.4b3.md), search the Home Assistant Core log for `Resideo transport failure`. The following example indicates a failed DNS lookup before any HTTP response headers arrived.
+
+```text
+Resideo transport failure locations GET exception=ClientConnectorDNSError phase=before_headers status=None
+```
+
+- **Identify the affected request.** `locations` is the account poll. `sign_in` and `token_refresh` distinguish authorization requests. `runtime_report` identifies an independent runtime read and does not increase account transport counters. A failure during `response_body` can include HTTP 200.
+- **Check the outcome.** A warning records one failed attempt. A retry may have succeeded. Check [retry results](#read-the-results) and availability transitions before concluding the thermostat went offline. The two recovery paths still share at most one extra account GET after two seconds. Writes receive no additional retries.
+- **Allow for throttling.** Each account logs the first warning for a given request category, HTTP method, exception type and phase, then suppresses matching warnings for 15 minutes. A different failure type can appear immediately. Counters continue to record every tracked failure. Unrecognized exception classes use a generic label. Warnings exclude exception messages, URLs, credentials, device IDs and response bodies.
+- **After restarting**, check the retained Core log or previous log file. The current session's log view may omit older entries. How far back you can look depends on the installation's log settings and rotation. Save diagnostics before restarting or reloading because the in-memory counters reset.
+
 ## Testing v0.5.4b2
 
 An HTTP 200 response can still omit a thermostat. The first time an otherwise valid account poll leaves out a previously healthy online thermostat managed by this entry, Resideo Native waits two seconds and requests the account's locations again. This check also covers any domestic hot water (DHW) attached to the missing thermostat.

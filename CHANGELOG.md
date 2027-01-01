@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.5.4b4](RELEASE_NOTES_0.5.4b4.md) — beta
+
+- Address [#24](https://github.com/Kosztyk/resideo_native/issues/24) on heating-only Jasper thermostats. Temporary hold now requests the current heating target until the next period of an active timed schedule.
+- Add [`resideo_native.boost_heating`](docs/HEATING_BOOST.md) with a temperature and a duration in minutes. Resideo receives a thermostat-local end time, so ending a confirmed boost does not require a running Home Assistant script.
+- Check the target, hold status and expiry against fresh cloud data. An unconfirmed write raises an error without a second write.
+- Retain the single account recovery GET, grace behavior, DNS and missing-device diagnostics, pending daily runtime indication and sanitized connection warnings from the previous betas.
+
+## [0.5.4b3](RELEASE_NOTES_0.5.4b3.md) — beta
+
+- Show a clock icon and a translated `waiting_for_daily_report` attribute on today's heating and cooling sensors until Resideo supplies a value for that mode. List pending sensors in thermostat diagnostics.
+- Leave missing durations unknown and preserve Recorder history, measured zero hours and existing calendar resets.
+- Include sanitized exception types in rate-limited Core warnings. Preserve both account retry paths, the single extra GET limit and all write safeguards.
+- Keep the v0.5.4b2 schedule editor and launcher URLs available after upgrading.
+
 ## [0.5.4b2](RELEASE_NOTES_0.5.4b2.md) — GitHub prerelease
 
 - Check the account again after two seconds when a successful poll first omits an eligible online thermostat. The [missing-device check](docs/OFFLINE_GRACE.md#testing-v054b2) shares one extra GET per poll with transport recovery and works even with grace disabled.

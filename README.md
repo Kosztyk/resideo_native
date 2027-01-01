@@ -10,7 +10,32 @@ This is an independent community integration for the legacy Resideo / Honeywell 
 
 > **Hardware-tested write controls:** The maintainer confirms successful thermostat operation using this Home Assistant integration on a physical **Honeywell Home Lyric T6 Pro** thermostat (internally reported as **Jasper** by Home Assistant), including HVAC mode, target temperature and hold/preset commands. The owner reports **firmware 6.0.1.50** from the physical thermostat; Home Assistant separately reports the internal model as `Jasper` and leaves `sw_version` blank. See the compatibility table for separately reported T6R and FlyCatcher hardware tests. See [VALIDATION.md](VALIDATION.md).
 
-**Quick links:** [Installation](#installation) · [Runtime and charts](docs/RUNTIME.md) · [Offline grace period](docs/OFFLINE_GRACE.md) · [Room sensors and priority](#wireless-room-sensors-and-room-priority) · [Schedule profiles and automations](#schedule-profiles-and-home-assistant-automations) · [Schedule editor](#schedule-entities-and-editor) · [Validation](VALIDATION.md) · [Updating](#updating) · [Troubleshooting](#troubleshooting)
+**Quick links:** [Installation](#installation) · [T6R heating boost](docs/HEATING_BOOST.md) · [Runtime and charts](docs/RUNTIME.md) · [Offline grace period](docs/OFFLINE_GRACE.md) · [Room sensors and priority](#wireless-room-sensors-and-room-priority) · [Schedule profiles and automations](#schedule-profiles-and-home-assistant-automations) · [Schedule editor](#schedule-entities-and-editor) · [Validation](VALIDATION.md) · [Updating](#updating) · [Troubleshooting](#troubleshooting)
+
+## What's new in v0.5.4b4 (beta)
+
+**Want 22 °C for two hours?** On a compatible heating-only Jasper T6R in Heat mode with an active timed schedule, choose **Boost heating**. Use the thermostat’s display unit and specify minutes. The example assumes a Celsius thermostat. Replace the entity ID with yours.
+
+```yaml
+action: resideo_native.boost_heating
+target:
+  entity_id: climate.resideo_thermostat
+data:
+  temperature: 22
+  duration: 120
+```
+
+**Want to keep the current target until the next scheduled change?** Choose **Temporary hold**. On these thermostats the integration now sends the current target and the next period’s time together. This addresses the HTTP 400 report in [#24](https://github.com/Kosztyk/resideo_native/issues/24). Both paths check the result against fresh cloud data. Confirmation on a physical T6R is pending.
+
+[Install or roll back v0.5.4b4](RELEASE_NOTES_0.5.4b4.md#install-and-roll-back) · [Examples, cancellation and testing](docs/HEATING_BOOST.md) · [Stable v0.5.3](RELEASE_NOTES_0.5.3.md)
+
+## What's new in v0.5.4b3 (beta)
+
+**Is today's runtime still unknown?** A clock icon means Resideo has yet to supply the first daily reading for that mode. Open the sensor to check **Waiting for today's report**. Recorder keeps the gap until a real reading arrives, including a reported zero. The [runtime guide](docs/RUNTIME.md#waiting-for-todays-report) includes a dashboard example.
+
+**Investigating a connection failure after a restart?** Search retained Core logs for `Resideo transport failure`. Warnings identify the exception type even when the next request succeeds. The existing two-second retry and grace settings are unchanged.
+
+[Install or roll back v0.5.4b3](RELEASE_NOTES_0.5.4b3.md#install-and-roll-back) · [Connection warnings](docs/OFFLINE_GRACE.md#connection-warnings) · [Stable v0.5.3](RELEASE_NOTES_0.5.3.md)
 
 ## What's new in v0.5.4b2 (beta)
 
@@ -192,7 +217,7 @@ requests these reads occur roughly 5, 15 and 30 seconds after the immediate
 read. The loop stops as soon as a successful fresh response confirms a known
 mode on an online zone. It repeats GETs only; the command is sent once.
 
-Jasper heating commands retain their single immediate refresh. FlyCatcher mode, temperature and preset actions use [separate confirmation checks](docs/FLYCATCHER_HOLD.md). The configured account
+Jasper [timed heating holds and boosts](docs/HEATING_BOOST.md) require fresh confirmation of the target, hold status and expiry. Other Jasper heating commands retain their single immediate refresh. FlyCatcher mode, temperature and preset actions use [separate confirmation checks](docs/FLYCATCHER_HOLD.md). The configured account
 poll interval and the once-per-minute schedule-mode reads remain unchanged.
 An accepted newer command replaces verification for that hot-water zone only;
 another zone's commands do not cancel it. A normal poll can also provide the
@@ -412,8 +437,7 @@ is required unless Resideo independently requires reauthentication.
 The maintainer reports having operated their own **Honeywell Home Lyric T6 Pro** thermostat (internally **Jasper**, **firmware 6.0.1.50**) using the
 **Resideo Native** Home Assistant integration, confirming successful real-device
 response to HVAC mode changes (`set_mode`), temperature setpoint changes
-(`set_temperature`), and hold/preset controls (`set_hold`). These are the
-three write paths called by the Home Assistant climate entity. The tested
+(`set_temperature`), and hold/preset controls (`set_hold`). This earlier testing did not cover the v0.5.4b4 timed heating commands. The tested
 thermostat appears as model **Jasper** in the Home Assistant device registry;
 `sw_version` is **not provided by Home Assistant**, but the owner reports **firmware 6.0.1.50** from the thermostat.
 
@@ -572,7 +596,9 @@ Each discovered thermostat appears as a Home Assistant `climate` entity. Its nam
 | Temporary hold | Requests a temporary manual temperature override |
 | Permanent hold | Requests a manual override that remains until cleared |
 
-The default temperature-change preference is **Temporary hold**. Jasper retains the existing command behavior. FlyCatcher uses the native schedule-dependent hold type: timed holds use an actual expiration and retain an existing timed/permanent override, geofencing uses TemporaryHold, and paused schedules or an explicit `None` schedule type use PermanentHold. If required schedule information is missing, the integration rejects the request. Selecting an explicit permanent temperature-change preference still requests PermanentHold. See the [FlyCatcher hold guide](docs/FLYCATCHER_HOLD.md).
+For a heating-only Jasper with an active timed schedule, `climate.set_preset_mode` with `temporary_hold` uses the existing heating target until the next period. For a specific temperature and duration, use [Boost heating](docs/HEATING_BOOST.md). Choose **Follow schedule** (`preset_mode: none`) to end a hold early.
+
+The default temperature-change preference is **Temporary hold**. Ordinary Jasper `climate.set_temperature` calls retain the existing default-hold behavior. FlyCatcher uses the native schedule-dependent hold type: timed holds use an actual expiration and retain an existing timed/permanent override, geofencing uses TemporaryHold, and paused schedules or an explicit `None` schedule type use PermanentHold. If required schedule information is missing, the integration rejects the request. Selecting an explicit permanent temperature-change preference still requests PermanentHold. See the [FlyCatcher hold guide](docs/FLYCATCHER_HOLD.md).
 
 In automatic heat/cool mode, set the low and high targets together. The integration validates device limits and deadband before sending them. When changing both HVAC mode and temperature, set the mode first, then set the temperature in a separate action.
 
@@ -603,7 +629,7 @@ One account poll serves all its thermostats for climate updates. Runtime reports
 
 ## Updating
 
-For the optional **v0.5.4b2** test, follow the [beta installation and rollback steps](docs/OFFLINE_GRACE.md#testing-v054b2). To install **stable v0.5.3**, use the steps below.
+For **v0.5.4b4**, follow the [beta installation and rollback steps](RELEASE_NOTES_0.5.4b4.md#install-and-roll-back). To install **stable v0.5.3**, use the steps below.
 
 1. Back up Home Assistant, including settings. Finish any unsaved edits and keep the existing integration entry, entities and profiles.
 2. **Marketplace** users can install v0.5.3 from **Settings → Updates**. After testing a beta, turn off the repository's **Pre-release** switch for future stable updates. This does not downgrade an installed beta. If you use **HACS**, install the Resideo Native update there.
@@ -616,7 +642,7 @@ If you need to revert, restore your pre-update Home Assistant backup. Restoring 
 
 | Problem | What to check |
 | --- | --- |
-| Runtime is missing or delayed | Check entity enablement and the last successful cloud report. Today may be unknown after midnight. See [runtime diagnostics](docs/RUNTIME.md#missing-readings-and-upgrades). |
+| Runtime is missing or delayed | Check [waiting_for_daily_report](docs/RUNTIME.md#waiting-for-todays-report) on the Today sensor. For unavailable totals, see [runtime diagnostics](docs/RUNTIME.md#missing-readings-and-upgrades). |
 | The official app works, but setup asks for browser sign-in | Continue with the browser method. An interactive step does not by itself mean that the password is incorrect. |
 | Callback rejected as incomplete or belonging to another attempt | Copy the complete native-app URL from the current setup's sign-in link, including `state` and `code`. |
 | Authorization rejected or expired | Use the new sign-in link displayed by setup and retrieve a fresh callback. Authorization codes cannot be reused. |
@@ -626,12 +652,13 @@ If you need to revert, restore your pre-update Home Assistant backup. Restoring 
 | Paired wireless room sensors are missing | Confirm the thermostat uses the FlyCatcher family on the legacy account and the sensor is visible in the Resideo app. Check [entity availability and reporting](docs/ROOM_SENSORS.md#troubleshooting). |
 | Room Priority returns to the scheduled rooms | Check the active hold and the selected rooms in the Resideo app. See [room priority readback](docs/ROOM_SENSORS.md#troubleshooting). |
 | Thermostat is unavailable | Check the device in the official app, its connection, and Resideo service availability. For short interruptions, consider the [optional offline grace period](docs/OFFLINE_GRACE.md). |
-| All targets briefly enter grace together | Compare `account_poll_failed` timestamps with the failure phase, exception type and [retry results](docs/OFFLINE_GRACE.md#read-the-results). |
-| One thermostat disappears despite HTTP 200 | Check for `device_missing_from_poll`. On v0.5.4b2 compare `missing_device_retries` with [availability transitions](docs/OFFLINE_GRACE.md#read-the-results). |
+| All targets briefly enter grace together | Match `account_poll_failed` to [connection warnings](docs/OFFLINE_GRACE.md#connection-warnings) and [retry results](docs/OFFLINE_GRACE.md#read-the-results). |
+| One thermostat disappears despite HTTP 200 | Check for `device_missing_from_poll`. On v0.5.4b2 and later, compare `missing_device_retries` with [availability transitions](docs/OFFLINE_GRACE.md#read-the-results). |
 | Diagnostics show `ClientConnectorDNSError` | Check the [DNS lookup steps](#dns-lookup-failures) before changing any network settings. |
 | Thermostat displays a retained reading or a command is refused | Check `cloud_connected` and `data_stale` (when grace is enabled). Wait for a fresh observation; do not assume cached activity is current. |
 | Runtime totals are temporarily unavailable during startup | Wait for Core startup and Recorder commit recovery. Check `recorder_recovery_timing` and `pending_recorder_recovery`; do not clear historical statistics. |
 | Requests are rate limited | Wait for the server's retry period. Reloading an existing account preserves API and authentication deadlines. |
+| T6R temporary hold fails or a boost is unconfirmed | Check Heat mode, the active timed schedule and the target and expiry in the app before retrying. See the [T6R checklist](docs/HEATING_BOOST.md#troubleshooting). |
 | T9/T10 Permanent Hold is unconfirmed | Check the schedule type, preset and both targets in the app. Active Geofencing can cause a permanent request to come back as Temporary Hold. See the [T10 verification guide](docs/FLYCATCHER_HOLD.md). |
 | Hot-water schedule identity is rejected | Enable [optional identity diagnostics](docs/DHW_IDENTITY_DIAGNOSTICS.md), repeat the read and disable diagnostics after collecting the result. |
 | A command times out | Check the thermostat or official app before repeating it; a timed-out write may already have reached the device. |

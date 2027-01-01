@@ -19,6 +19,7 @@ from custom_components.resideo_native.protocol import (
     ResideoAuth,
     ResideoError,
     Token,
+    telemetry,
 )
 from custom_components.resideo_native.protocol import client as client_module
 
@@ -47,11 +48,13 @@ def interrupted_body(status=200):
     aiohttp.ClientConnectionResetError(),
     aiohttp.ClientOSError(),
 ])
-async def test_single_delayed_poll_recovery(error):
+async def test_single_delayed_poll_recovery(error, caplog):
     c = poll_client(error, response(200, dhw_locations()))
-    with patch.object(asyncio, "sleep") as pause:
+    with caplog.at_level(logging.WARNING), patch.object(asyncio, "sleep") as pause:
         assert len(await c.update()) == 2
         pause.assert_awaited_once_with(2.0)
+    assert f"locations GET exception={type(error).__name__} phase=before_headers" in caplog.text
+    assert "private" not in caplog.text
     assert c.location_generation == 1
     assert not c.awaiting_poll_recovery
     assert [call.args[0] for call in c.session.request.call_args_list] == ["GET", "GET"]
@@ -134,17 +137,20 @@ async def test_refresh_failure_is_separate_and_never_replayed(renewal, caplog):
     assert c.telemetry.snapshot()["events"]["authorization_unavailable"] == 1
     snapshot = c.telemetry.transport_snapshot()
     assert snapshot["counts"] == {"token_refresh:POST:ClientPayloadError": 1}
+    assert "token_refresh POST exception=ClientPayloadError phase=response_body status=200" in caplog.text
     assert "private" not in json.dumps(snapshot) + caplog.text
     assert not any(retries(c).values())
 
 
-async def test_sign_in_and_reload_are_isolated():
+async def test_sign_in_and_reload_are_isolated(caplog):
     session = Mock()
     auth = ResideoAuth(session)
     first = NativeClient(session, auth)
     session.request.side_effect = aiohttp.ServerDisconnectedError()
     with pytest.raises(CannotConnect):
         await auth._request(session, "GET", "private-url")
+    assert "sign_in GET exception=ServerDisconnectedError" in caplog.text
+    assert "private" not in caplog.text
     first.telemetry.set_dhw_identity_enabled(True)
     first.telemetry.dhw_identity({"reason": "unknown"})
     first.telemetry.event("timeout")
@@ -153,6 +159,41 @@ async def test_sign_in_and_reload_are_isolated():
     assert second.telemetry.transport_snapshot()["recent_failures"] == []
     assert second.telemetry.snapshot()["events"] == {}
     assert second.telemetry.dhw_identity_snapshot()["counts"] == {}
+
+
+def test_transport_warning_throttle_is_per_account_and_failure(monkeypatch, caplog):
+    now = 100.0
+    monkeypatch.setattr(telemetry, "monotonic", lambda: now)
+    caplog.set_level(logging.WARNING)
+    first, second = telemetry.RequestTelemetry(), telemetry.RequestTelemetry()
+    error = aiohttp.ServerDisconnectedError("private-url")
+    first.transport_failure("locations", "GET", error, None, 1)
+    now += 899
+    first.transport_failure("locations", "GET", error, None, 1)
+    assert len(caplog.records) == 1
+    first.transport_failure("locations", "GET", error, 200, 1)
+    first.transport_failure("locations", "GET", TimeoutError("private"), None, 1)
+    first.transport_failure("device_api", "PUT", error, None, 1)
+    second.transport_failure("locations", "GET", error, None, 1)
+    assert len(caplog.records) == 5
+    now += 1
+    first.transport_failure("locations", "GET", error, None, 1)
+    assert len(caplog.records) == 6
+    assert "device_api PUT exception=ServerDisconnectedError" in caplog.text
+    assert "exception=TimeoutError" in caplog.text
+    assert "private" not in caplog.text
+    assert all(record.levelno == logging.WARNING and not record.exc_info for record in caplog.records)
+    assert first.transport_snapshot()["counts"]["locations:GET:ServerDisconnectedError"] == 4
+    assert len(first.transport_snapshot()["recent_failures"]) == 6
+
+
+def test_transport_warning_never_logs_unknown_labels_or_exception_details(caplog):
+    private = type("private_error", (aiohttp.ClientError,), {})
+    observer = telemetry.RequestTelemetry()
+    with caplog.at_level(logging.DEBUG):
+        observer.transport_failure("private-path", "private-method", private("private-body"), None, 1)
+    assert "other other exception=ClientError" in caplog.text
+    assert "private" not in caplog.text + json.dumps(observer.transport_snapshot())
 
 
 async def test_bounded_sanitized_history_and_independent_snapshots(caplog):

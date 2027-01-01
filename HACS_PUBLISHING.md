@@ -1,12 +1,12 @@
 # Publishing Resideo Native
 
-## v0.5.4b2 prerelease
+## v0.5.4b4 prerelease
 
-Start from [v0.5.4b1](https://github.com/Kosztyk/resideo_native/releases/tag/v0.5.4b1). Confirm the publication job references v0.5.4b2 and the tested `custom_components` tree before pushing to `beta`. The [validation workflow](.github/workflows/validate.yml) checks packaging, Python and Home Assistant, the editor and browser, HACS, and Hassfest. Verify that all five jobs passed on the same commit before accepting the `beta-release` job's result.
+The v0.5.4b4 source starts from the local [v0.5.4b3 build](RELEASE_NOTES_0.5.4b3.md), which includes [v0.5.4b2](https://github.com/Kosztyk/resideo_native/releases/tag/v0.5.4b2). Confirm the publication job references v0.5.4b4 and the tested `custom_components` tree before pushing to `beta`. The [validation workflow](.github/workflows/validate.yml) checks packaging, Python and Home Assistant, the editor and browser, HACS, and Hassfest. Verify that all five jobs passed on the same commit before accepting the `beta-release` job's result.
 
-Confirm the [GitHub prerelease](https://github.com/Kosztyk/resideo_native/releases/tag/v0.5.4b2) points to the validated beta commit, includes the [beta notes](RELEASE_NOTES_0.5.4b2.md) and leaves v0.5.3 as the latest stable release. Verify `resideo_native-v0.5.4b2-install.zip` and `resideo-native-0.5.4b2-source.zip` against their `.sha256` files. The install archive should contain `resideo_native/manifest.json` with version `0.5.4b2`. HACS uses the integration from the tag.
+Confirm the [GitHub prerelease](https://github.com/Kosztyk/resideo_native/releases/tag/v0.5.4b4) points to the validated beta commit, includes the [beta notes](RELEASE_NOTES_0.5.4b4.md) and leaves v0.5.3 as the latest stable release. Verify `resideo_native-v0.5.4b4-install.zip` and `resideo-native-0.5.4b4-source.zip` against their `.sha256` files. The install archive should contain `resideo_native/manifest.json` with version `0.5.4b4`. HACS uses the integration from the tag.
 
-For [issue #22](https://github.com/Kosztyk/resideo_native/issues/22), see the [beta installation, comparison and rollback guide](docs/OFFLINE_GRACE.md#testing-v054b2).
+See the [installation and rollback guide](RELEASE_NOTES_0.5.4b4.md#install-and-roll-back), [T6R acceptance test](docs/HEATING_BOOST.md#test-on-one-thermostat), [runtime checks](docs/RUNTIME.md#waiting-for-todays-report) and [connection warnings](docs/OFFLINE_GRACE.md#connection-warnings).
 
 ## v0.5.3 stable release
 

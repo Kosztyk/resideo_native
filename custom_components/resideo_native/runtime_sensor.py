@@ -229,6 +229,20 @@ class RuntimeMonitor:
             else ("month",)
         )
 
+    def waiting_for_daily_report(self, key: str) -> bool:
+        """A usable daily page may lack today's observation for just one mode."""
+        if (
+            not key.endswith("_today")
+            or key not in self.active
+            or self.report is None
+            or "month" not in self.pages
+            or key in self.pending_recovery
+            or key in self.incomplete
+        ):
+            return False
+        mode = key.split("_", 2)[1]
+        return self.report.periods[mode]["today"].hours is None
+
     @callback
     def subscribe(self, key: str, listener: Callable[[], None]) -> Callable[[], None]:
         self.listeners[key] = listener
@@ -760,16 +774,20 @@ class RuntimeSensor(SensorEntity, RestoreEntity):
         self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, monitor.device_id)})
         if key == _LATEST:
             self._attr_device_class = SensorDeviceClass.DATE
-            self._attr_icon = "mdi:calendar-check"
         else:
             _, self.mode, self.period = key.split("_", 2)
             self._attr_device_class = SensorDeviceClass.DURATION
             self._attr_native_unit_of_measurement = UnitOfTime.HOURS
             if self.period not in ("yesterday", "previous_month"):
                 self._attr_state_class = SensorStateClass.TOTAL
-            self._attr_icon = (
-                "mdi:radiator" if self.mode == "heating" else "mdi:snowflake"
-            )
+
+    @property
+    def icon(self) -> str:
+        if self.translation_key == _LATEST:
+            return "mdi:calendar-check"
+        if self.monitor.waiting_for_daily_report(self.translation_key):
+            return "mdi:clock-outline"
+        return "mdi:radiator" if self.mode == "heating" else "mdi:snowflake"
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
@@ -1233,6 +1251,10 @@ class RuntimeSensor(SensorEntity, RestoreEntity):
         }
         if self.available and self.translation_key != _LATEST:
             period = self.monitor.report.periods[self.mode][self.period]
+            if self.period == "today":
+                attrs["waiting_for_daily_report"] = self.monitor.waiting_for_daily_report(
+                    self.translation_key
+                )
             if series := self.monitor.history.statistic_id(self.mode):
                 attrs["history_statistic_id"] = series
             if self._cycle and "recorder" in self.hass.config.components:
@@ -1285,6 +1307,11 @@ def runtime_diagnostics(
     """Report only local status labels and dates. Never include report payloads or IDs."""
     status = _eligibility(device)
     monitor = coordinator.runtime_reports.get(device.device_id)
+    pending_daily = (
+        sorted(key for key in monitor.active if monitor.waiting_for_daily_report(key))
+        if monitor
+        else []
+    )
     withheld = (
         {
             key: detail
@@ -1326,6 +1353,8 @@ def runtime_diagnostics(
             status = "ok"
     return {
         "status": status,
+        "waiting_for_daily_report": bool(pending_daily),
+        "pending_daily_sensors": pending_daily,
         "withheld_totals": sorted(withheld),
         "withheld_details": withheld,
         "pending_recorder_recovery": recovery,

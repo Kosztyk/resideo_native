@@ -1,5 +1,35 @@
 # Heating and cooling runtime
 
+## Waiting for today's report
+
+At midnight in the thermostat's time zone, **Heating runtime today** and **Cooling runtime today** start a new day. Resideo may take several hours to supply the first reading. The heating action can already be active during this gap. Reports normally refresh once an hour, independently of thermostat polls.
+
+In v0.5.4b3, open the sensor to see **Waiting for today's report** (`waiting_for_daily_report`). A clock icon replaces the usual radiator or snowflake while waiting. A custom icon you set in Home Assistant takes priority.
+
+| Sensor state | Waiting | Meaning |
+| --- | --- | --- |
+| Unknown | True | A valid daily report page is available, but this mode has no observation for the new day. |
+| 0 h or a positive value | False | Resideo supplied a measurement for today. |
+| Unavailable | Attribute absent | Check connectivity, report errors, startup recovery or lost coverage. |
+
+**Download diagnostics** lists `waiting_for_daily_report` and `pending_daily_sensors` under each thermostat's `runtime` section. The flag is true if any active Today sensor is waiting. Heating and cooling are independent, so the latest report date can already be today while one mode is still pending. A valid but empty report page keeps its `empty` status. If a previously reported value disappears, the integration withholds the total and records `lost_days`.
+
+Home Assistant needs a numeric duration for Recorder. To display a message in place of **Unknown** on your dashboard, add a Markdown card and substitute your sensor ID. This only changes the display.
+
+```yaml
+type: markdown
+title: Heating runtime today
+content: >-
+  {% set sensor = 'sensor.home_thermostat_heating_runtime_today' %}
+  {% if is_state_attr(sensor, 'waiting_for_daily_report', true) %}
+    Waiting for today's report
+  {% elif has_value(sensor) %}
+    {{ states(sensor, with_unit=true) }}
+  {% else %}
+    {{ states(sensor) | capitalize }}
+  {% endif %}
+```
+
 ## Recovery after a restart or thermostat replacement
 
 Weekly and monthly sensors can reconcile restored coverage with recent Recorder samples when the entity attaches. The `covered_dates` attribute records which dates contributed to the measurement. `runtime_source` is an opaque continuity identifier. Neither field requires another cloud request. Older samples may lack exact dates. In that case the sensor can wait for enough coverage to rule out a misleading subtotal.
@@ -37,7 +67,7 @@ For each supported mode, Home Assistant shows durations in decimal hours. A heat
 
 Dates use the thermostat location's time zone, falling back to Home Assistant's. Reports normally refresh hourly, independently of the climate polling interval. Enabled sensors share a request for daily readings from the current and previous months. An active yearly sensor adds an annual request. Cloud delays, outages and rate limits can extend the interval.
 
-At midnight **Today** may briefly be unknown. **Yesterday** can still show the last pre-midnight value. The next successful report can revise both. A reported zero is a valid reading. Missing observations do not count as zero. If the cloud omits earlier months, the year can stay unavailable.
+At midnight **Today** can stay [unknown until the first reading](#waiting-for-todays-report). **Yesterday** can still show the last pre-midnight value. The next successful report can revise both. A reported zero is a valid reading. Missing observations do not count as zero. If the cloud omits earlier months, the year can stay unavailable.
 
 The maintainer’s December 8, 2026 beta 2 restart completed one commit barrier (16.410 s) and four recovery reads (maximum 17.9 ms) without a recovery warning. All six heating duration values and the latest report date were available and the inspected reset timestamps and coverage were preserved. A genuinely slow Recorder can still delay verified totals.
 

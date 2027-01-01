@@ -1,4 +1,55 @@
-# Resideo Native v0.5.4b2 verification
+# Resideo Native v0.5.4b4 verification
+
+The starting point is the local v0.5.4b3 source archive. Its `custom_components` Git tree matched the v0.5.4b3 workflow pin, `d6bfea1c21cb2b97269c53c4571398dcdf6e54ab`. That build includes the v0.5.4b2 recovery changes.
+
+## T6R temporary holds and heating boost
+
+[Issue #24](https://github.com/Kosztyk/resideo_native/issues/24) reports HTTP 400 on a T6R with v0.5.3. A loopback check of the v0.5.3 and v0.5.4b3 clients showed that both sent `TemporaryHold` to the hold endpoint with an unformatted next-period string when present. The simulated HTTP 400 checked error handling only. It does not establish which field the cloud rejected.
+
+In the legacy Jasper branch of Resideo Android 6.21.2, the hold-time picker selects `HOLD_UNTIL`. The heating path in `y9/u.E` and `y9/w.i` passes the heating target, `HoldUntil` status and local `HH:mm` expiry to `SetpointWithStatus`. The app uses the v2 heating setpoint endpoint. The hold-only route in the same dispatcher serves FlyCatcher and Storm.
+
+The [validation workflow](.github/workflows/validate.yml) covers packaging, Python and Home Assistant, editor and browser tests, HACS and Hassfest. See the [beta runs](https://github.com/Kosztyk/resideo_native/actions/workflows/validate.yml?query=branch%3Abeta) for results by commit. Previous beta results below refer only to their named versions.
+
+**Physical T6R confirmation is pending.** The [acceptance test](docs/HEATING_BOOST.md#test-on-one-thermostat) checks the preset, the two-hour boost, expiry and early cancellation. Earlier T6 Pro hold tests and T6R domestic hot-water results do not cover the new heating requests.
+
+## Local results for v0.5.4b4
+
+| Check | Result |
+| --- | --- |
+| Python 3.14 and Home Assistant 2026.10.2 with the pinned test dependencies | 1,592 tests and 133 subtests passed |
+| Python 3.14 and Home Assistant 2026.12.4 with a local test fixture adjustment | 1,592 tests and 133 subtests passed |
+| Node.js 24 and Chromium 158 | 137 editor tests and 99 browser checks passed |
+| HACS packaging, version and release metadata, Python compilation | Passed |
+| Ruff on the integration and changed tests | Passed |
+
+The 61 new cases exercise the HTTP request and the Home Assistant actions with a simulated Resideo account. They cover delayed or mismatched readback, rejected writes without replay, changes while commands wait, thermostat units and limits, expiration across midnight, daylight saving transitions and very short boosts.
+
+The additional 2026.12.4 run used Home Assistant’s own dependencies and the 0.13.373 test fixtures with a local update for the removed logger cleanup helper. Home Assistant loaded first to initialize its HTTP client aliases. Pytest reported one warning about assertion rewriting for the already loaded `anyio` module. This test environment change is outside the integration and the pinned CI setup.
+
+## Previous v0.5.4b3 verification
+
+This local build starts from [v0.5.4b2](https://github.com/Kosztyk/resideo_native/commit/d8fb3b0283b62c99bb85ec5f18c4c47614a89085). The original integration tree matched the b2 workflow's pinned Git tree. The v0.5.4b3 workflow pins the new integration tree and retains all five validation jobs.
+
+## Local results for v0.5.4b3
+
+| Check | Result |
+| --- | --- |
+| Python 3.14 and Home Assistant 2026.10.2 | 1,531 tests and 133 subtests passed |
+| Python 3.14 and Home Assistant 2026.12.2 | 1,531 tests and 133 subtests passed |
+| Node.js 24 and Chromium 158 | 137 editor tests and 99 browser checks passed |
+| HACS packaging, version and release metadata, Python compilation | Passed |
+| Ruff on the integration and changed tests | Passed |
+
+The December compatibility run uses the existing October test harness with Home Assistant loaded before pytest. Pytest reported an assertion rewriting warning for the previously imported anyio module. A wider Ruff scan found 165 existing findings in unchanged tests and tooling, down from 167 on the same scan of b2. It found no new issues.
+
+### What the checks cover
+
+- In a Bucharest midnight rollover, the simulated cloud omitted the new day's reading. The Today sensor kept its new reset across an entry reload and remained unknown. Home Assistant Recorder then counted the first 0.25 h exactly once. A separate test covered a real zero and different arrival times for heating and cooling. The tests also cover unavailable devices, report errors, missing previously reported data and the existing shared GET retry limit.
+- In both Home Assistant versions the translated pending labels loaded in English, German and Romanian. The [Markdown card](docs/RUNTIME.md#waiting-for-todays-report) rendered a pending message, 0 h, a positive reading and the unavailable state.
+- Two local processes used Home Assistant's file logger with the same log path. Three simulated DNS errors produced one sanitized warning. The second process found the exception class in the rotated log. Home Assistant OS uses its own log retention. The integration does not create its own log file.
+- These local tests use simulated devices and cloud responses. The hosted HACS and Hassfest jobs and live thermostat testing are separate checks.
+
+## Previous v0.5.4b2 verification
 
 The beta starts at [v0.5.4b1](https://github.com/Kosztyk/resideo_native/releases/tag/v0.5.4b1). The [field report for issue #22](https://github.com/Kosztyk/resideo_native/issues/22) describes seven successful retries after DNS failures on account polls in beta 1. The tester also recorded missing thermostats while all HTTP statuses were 200. Those are separate observations. A DNS change and a gap in the counters prevent attributing the entire improvement to the integration.
 

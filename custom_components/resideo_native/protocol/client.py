@@ -42,6 +42,7 @@ from .errors import (
 )
 from .fan import FanTarget, FanWrite, PendingFan, RecheckFan, flycatcher_fan_hold
 from .hot_water import DHW_BOOST_MINUTES
+from .jasper_hold import JasperHold
 from .priority_validation import priority_error_evidence
 from .profiles import ProfileWrite, RecheckProfile, ScheduleProfilesMixin
 from .rooms import (
@@ -502,6 +503,7 @@ class NativeClient(ScheduleClientMixin, ScheduleModesMixin, ScheduleProfilesMixi
                 "Content-Type": "application/json; charset=utf-8",
             }
             payload = body
+            timeout = TIMEOUT
             if isinstance(body, ScheduleWrite):
                 # Token acquisition (also after 401) can yield to discovery.
                 # Recheck the exact request before every transmission.
@@ -516,6 +518,8 @@ class NativeClient(ScheduleClientMixin, ScheduleModesMixin, ScheduleProfilesMixi
                 payload = dict(body)
             elif isinstance(body, ControlWrite):
                 self._check_control(body.target)
+                if isinstance(body.target, JasperHold):
+                    timeout = aiohttp.ClientTimeout(total=body.target.write_budget(TIMEOUT.total))
                 if body.generation is not None and (
                     body.generation != self.location_generation
                     or body.token is not getattr(self.auth, "token", None)
@@ -544,7 +548,7 @@ class NativeClient(ScheduleClientMixin, ScheduleModesMixin, ScheduleProfilesMixi
                     BASE_URL + path,
                     headers=headers,
                     json=payload,
-                    timeout=TIMEOUT,
+                    timeout=timeout,
                     allow_redirects=False,
                 ) as response:
                     status = response.status
@@ -954,6 +958,9 @@ class NativeClient(ScheduleClientMixin, ScheduleModesMixin, ScheduleProfilesMixi
 
     async def set_hold(self, device_id: str, status: str) -> None:
         device = self._device(device_id)
+        if status == "TemporaryHold" and device.fan_family == "jasper" and device.heating_only:
+            await self.set_heating_hold(JasperHold(device))
+            return
         flycatcher = device.fan_family == "flycatcher"
         target = ControlTarget(device, "flycatcher_hold" if flycatcher else "hold")
         async with self._command_lock:
@@ -969,8 +976,8 @@ class NativeClient(ScheduleClientMixin, ScheduleModesMixin, ScheduleProfilesMixi
                 body["HoldUntil"] = next_period
             await self._write_control(target, "PUT", self._path(device, "hold"), body)
 
-    async def _set_flycatcher_hold(self, target: ControlTarget, status: str) -> None:
-        """Use the APK's dedicated hold-only route, with beta 5's fresh guard."""
+    async def _hold_preflight(self, target: ControlTarget) -> tuple[Thermostat, int]:
+        """Bind one hold request to an independent, fresh account observation."""
         self._check_control(target)
         self.check_write_ready(target.device_id, False)
         generation = self.location_generation
@@ -983,7 +990,7 @@ class NativeClient(ScheduleClientMixin, ScheduleModesMixin, ScheduleProfilesMixi
         try:
             if (
                 current is None or current.heating_observation_reason is not None
-                or current.fan_family != "flycatcher"
+                or current.fan_family != target.family
             ):
                 raise CommandError("Cannot confirm the thermostat for hold change")
             target.target.check_device(current, capabilities=self.capabilities)
@@ -992,6 +999,28 @@ class NativeClient(ScheduleClientMixin, ScheduleModesMixin, ScheduleProfilesMixi
             raise CommandError("Thermostat information changed. Refresh before retrying") from None
         self.note_location_read(sequence, {target.device_id: current})
         self._check_control(target)
+        return current, generation
+
+    async def set_heating_hold(self, target: JasperHold) -> None:
+        """Android y9/u.E routes legacy Jasper to y9/w.i, not the T10 /hold PUT."""
+        async with self._command_lock:
+            current, generation = await self._hold_preflight(target)
+            if target.verify_schedule:
+                schedule = await self._read_schedule(target.target)
+                if schedule.get("scheduleType") != "Timed":
+                    raise CommandError("A temporary heating hold requires an active timed schedule")
+            if target.matches(current):
+                return
+            # Reuse the normal setpoint bounds, unit conversion and Heat endpoint.
+            method, path, body = self._temperature_command(current, target.heat, None, "TemporaryHold")
+            body.update(target.plan.fields(temperature=True))
+            await self._request(method, path, ControlWrite(
+                body, target, generation=generation, token=getattr(self.auth, "token", None),
+            ))
+
+    async def _set_flycatcher_hold(self, target: ControlTarget, status: str) -> None:
+        """Use the APK's dedicated FlyCatcher hold-only route."""
+        current, generation = await self._hold_preflight(target)
         plan = flycatcher_hold(current, status, temperature=False)
         if native_hold_matches(current, plan):
             return

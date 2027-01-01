@@ -1,7 +1,7 @@
 """Compare the selected calendar month with the app, using synthetic daily rows."""
 
-from datetime import date
 import json
+from datetime import date
 from pathlib import Path
 
 from custom_components.resideo_native.protocol.runtime_report import aggregate_runtime
@@ -49,3 +49,6 @@ def test_runtime_labels_cover_all_supported_periods_in_each_language():
         sensors = json.loads(path.read_text(encoding="utf-8"))["entity"]["sensor"]
         names = [sensors[key]["name"] for key in expected]
         assert all(names) and len(set(names)) == len(expected)
+        for mode in ("heating", "cooling"):
+            attrs = sensors[f"runtime_{mode}_today"]["state_attributes"]
+            assert attrs["waiting_for_daily_report"]["name"].strip()
