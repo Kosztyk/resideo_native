@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.4b5](RELEASE_NOTES_0.5.4b5.md) — beta
+
+- Improve [T6R timed hold confirmation](docs/HEATING_BOOST.md#how-confirmation-works) for [#24](https://github.com/Kosztyk/resideo_native/issues/24). Compare valid 12-hour and 24-hour expiry clocks to the minute and require the requested heating target and explicit timed hold.
+- Accept matching fresh account polls promptly and allow two later checks for delayed updates. Never replay a timed heating write after a disconnect.
+- Distinguish rejected requests, uncertain delivery and accepted requests that remain unverified. Keep a sanitized history in `timed_hold_confirmations`. An unverified action still raises an error.
+- Keep existing account recovery and polling behavior, T9/T10 and dual-mode T6 Pro controls, and domestic hot-water actions.
+
 ## [0.5.4b4](RELEASE_NOTES_0.5.4b4.md) — beta
 
 - Address [#24](https://github.com/Kosztyk/resideo_native/issues/24) on heating-only Jasper thermostats. Temporary hold now requests the current heating target until the next period of an active timed schedule.

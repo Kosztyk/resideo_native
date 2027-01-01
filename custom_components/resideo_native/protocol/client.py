@@ -81,6 +81,19 @@ class _InterruptedLocationsRead(CannotConnect):
     """First API attempt interrupted before a complete locations response."""
 
 
+class _InterruptedHoldWrite(aiohttp.ClientConnectionError):
+    """Keep the original transport error without triggering aiohttp's PUT retry."""
+
+
+async def _single_hold_write(request, handler):
+    # aiohttp treats PUT as idempotent and can otherwise send the same command
+    # twice if the peer disconnects after receiving it but before responding.
+    try:
+        return await handler(request)
+    except (aiohttp.ServerDisconnectedError, aiohttp.ClientOSError) as err:
+        raise _InterruptedHoldWrite from err
+
+
 class NativeClient(ScheduleClientMixin, ScheduleModesMixin, ScheduleProfilesMixin):
     def __init__(self, session: aiohttp.ClientSession, auth: ResideoAuth) -> None:
         self.session = session
@@ -480,6 +493,17 @@ class NativeClient(ScheduleClientMixin, ScheduleModesMixin, ScheduleProfilesMixi
         *, poll: _LocationPoll | None = None,
     ) -> Any:
         category = request_category(path)
+        timed = (
+            body.target
+            if isinstance(body, ControlWrite) and isinstance(body.target, JasperHold)
+            else None
+        )
+        request_options = {}
+        heating = isinstance(body, ControlWrite) and body.target.single_heating_write
+        if heating and isinstance(self.session, aiohttp.ClientSession):
+            # Per-request middleware replaces the session chain. Retain HA's
+            # protections without changing the shared session or any GET.
+            request_options["middlewares"] = (*self.session._middlewares, _single_hold_write)
         for attempt in range(2):
             self.check_active()
             self._check_grace_write(body)
@@ -518,8 +542,8 @@ class NativeClient(ScheduleClientMixin, ScheduleModesMixin, ScheduleProfilesMixi
                 payload = dict(body)
             elif isinstance(body, ControlWrite):
                 self._check_control(body.target)
-                if isinstance(body.target, JasperHold):
-                    timeout = aiohttp.ClientTimeout(total=body.target.write_budget(TIMEOUT.total))
+                if timed:
+                    timeout = aiohttp.ClientTimeout(total=timed.write_budget(TIMEOUT.total))
                 if body.generation is not None and (
                     body.generation != self.location_generation
                     or body.token is not getattr(self.auth, "token", None)
@@ -543,6 +567,8 @@ class NativeClient(ScheduleClientMixin, ScheduleModesMixin, ScheduleProfilesMixi
                     if poll.generation < self.location_generation:
                         raise InvalidResponse("A newer location update has superseded this poll")
                     poll.remaining -= 1
+                if timed:
+                    timed.delivery = "unknown"
                 async with self.session.request(
                     method,
                     BASE_URL + path,
@@ -550,8 +576,14 @@ class NativeClient(ScheduleClientMixin, ScheduleModesMixin, ScheduleProfilesMixi
                     json=payload,
                     timeout=timeout,
                     allow_redirects=False,
+                    **request_options,
                 ) as response:
                     status = response.status
+                    if timed:
+                        if 200 <= status < 300:
+                            timed.delivery = "accepted"
+                        elif 300 <= status < 500 and status != 408:
+                            timed.delivery = "rejected"
                     self.telemetry.response(category, method, status, perf_counter() - started)
                     # A late 429 still applies to the account across reloads.
                     if response.status != 429:
@@ -570,6 +602,11 @@ class NativeClient(ScheduleClientMixin, ScheduleModesMixin, ScheduleProfilesMixi
                             raise CannotConnect("Authorization renewed. Waiting for the next account poll")
                         if isinstance(body, ProfileWrite):
                             raise RecheckProfile(unauthorized=True)
+                        if heating and not timed:
+                            # Renew credentials for future requests but never
+                            # automatically send a heating command a second time.
+                            self._check_control(body.target)
+                            raise CommandError("Authorization renewed. Check the thermostat before retrying")
                         if isinstance(body, ControlWrite) and body.generation is not None:
                             # The hold plan is bound to a specific authorized
                             # read. Do not replay it after token renewal.
@@ -595,6 +632,15 @@ class NativeClient(ScheduleClientMixin, ScheduleModesMixin, ScheduleProfilesMixi
                         raise CannotConnect("Resideo API request timed out (HTTP 408)")
                     if response.status >= 500:
                         raise CannotConnect("Resideo API is temporarily unavailable")
+                    if timed:
+                        if status == 408:
+                            raise CannotConnect("Heating hold delivery is unknown (HTTP 408)")
+                        if timed.delivery == "rejected":
+                            raise CommandError(f"Resideo rejected the command (HTTP {status})")
+                        # The PUT response is an acknowledgment only. Do not
+                        # mistake a malformed body or an echo for device state.
+                        if timed.delivery == "accepted":
+                            return None
                     try:
                         text = await response.text()
                         self.check_active()
@@ -631,7 +677,8 @@ class NativeClient(ScheduleClientMixin, ScheduleModesMixin, ScheduleProfilesMixi
                         return json.loads(text)
                     except (ValueError, RecursionError):
                         raise InvalidResponse("Resideo returned an invalid JSON response") from None
-            except (TimeoutError, aiohttp.ClientError) as err:
+            except (TimeoutError, aiohttp.ClientError) as exc:
+                err = exc.__cause__ if isinstance(exc, _InterruptedHoldWrite) else exc
                 self.telemetry.event("timeout" if isinstance(err, TimeoutError) else "transport_error")
                 self.telemetry.transport_failure(category, method, err, status, perf_counter() - started)
                 if (
@@ -1010,6 +1057,7 @@ class NativeClient(ScheduleClientMixin, ScheduleModesMixin, ScheduleProfilesMixi
                 if schedule.get("scheduleType") != "Timed":
                     raise CommandError("A temporary heating hold requires an active timed schedule")
             if target.matches(current):
+                target.delivery = "already_set"
                 return
             # Reuse the normal setpoint bounds, unit conversion and Heat endpoint.
             method, path, body = self._temperature_command(current, target.heat, None, "TemporaryHold")

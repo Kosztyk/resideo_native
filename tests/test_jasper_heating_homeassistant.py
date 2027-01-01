@@ -48,7 +48,10 @@ async def jasper(hass, enable_custom_integrations):
             "custom_components.resideo_native.async_get_clientsession",
             return_value=cloud.session,
         ),
-        patch("custom_components.resideo_native.coordinator.READ_BACK_DELAYS", (0, 0)),
+        patch(
+            "custom_components.resideo_native.coordinator.JASPER_READ_BACK_DELAYS",
+            (0,) * 5,
+        ),
     ):
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()

@@ -1,6 +1,12 @@
-# Resideo Native 0.5.4b4 (beta)
+# Resideo Native 0.5.4b5 (beta)
 
-[Install or revert the beta](RELEASE_NOTES_0.5.4b4.md#install-and-roll-back). For a heating-only T6R in Heat mode with an active timed schedule, choose **Boost heating** for a specified duration. To keep the current target until the next period, use **Temporary hold**. See the [two-hour example, cancellation and test steps](docs/HEATING_BOOST.md).
+[Install or revert the beta](RELEASE_NOTES_0.5.4b5.md#install-and-roll-back) using HACS, Marketplace or the installation ZIP. This build checks delayed T6R responses and recognizes more expiry formats. Physical verification is pending.
+
+If Home Assistant reports an unconfirmed hold, check the target and expiry in the official app before retrying. Download diagnostics before restarting and see [how to read the confirmation history](docs/HEATING_BOOST.md#read-the-confirmation-history).
+
+## Heating actions introduced in v0.5.4b4
+
+For a heating-only T6R in Heat mode with an active timed schedule, choose **Boost heating** for a specified duration. To keep the current target until the next period, use **Temporary hold**. See the [two-hour example, cancellation and test steps](docs/HEATING_BOOST.md).
 
 ## Runtime and connection diagnostics from v0.5.4b3
 

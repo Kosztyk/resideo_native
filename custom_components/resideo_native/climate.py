@@ -424,10 +424,7 @@ class ResideoThermostat(ScheduleEntityMixin, CoordinatorEntity[ResideoCoordinato
             hold = JasperHold(device, zone=zone, temperature=temperature, duration=duration)
         except CommandError as err:
             raise HomeAssistantError(str(err)) from err
-        await self.coordinator.async_climate_command(
-            self.coordinator.client.set_heating_hold(hold),
-            target, hold.matches, "timed heating hold",
-        )
+        await self.coordinator.async_timed_heating(target, hold)
 
     async def async_set_preset_mode(self, preset_mode: str) -> None:
         async with self.coordinator.async_climate_sequence(

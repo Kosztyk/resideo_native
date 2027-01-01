@@ -70,7 +70,7 @@ jobs:
       - uses: home-assistant/actions/hassfest@master
 
   beta-release:
-    name: Publish v0.5.4b4 prerelease
+    name: Publish v0.5.4b5 prerelease
     needs: [packaging, runtime-tests, editor-tests, hacs, hassfest]
     if: >-
       github.event_name == 'push' &&
@@ -79,11 +79,11 @@ jobs:
     permissions:
       contents: write
     runs-on: ubuntu-latest
-    concurrency: publish-resideo-native-v0.5.4b4
+    concurrency: publish-resideo-native-v0.5.4b5
     env:
-      TAG: v0.5.4b4
-      INSTALL: resideo_native-v0.5.4b4-install.zip
-      SOURCE: resideo-native-0.5.4b4-source.zip
+      TAG: v0.5.4b5
+      INSTALL: resideo_native-v0.5.4b5-install.zip
+      SOURCE: resideo-native-0.5.4b5-source.zip
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -94,7 +94,7 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(jq -r .version custom_components/resideo_native/manifest.json)" = "${TAG#v}"
-          test "$(git rev-parse HEAD:custom_components)" = "7d679da947a97d27a8fb0f3fd8fa0d19860c6def"
+          test "$(git rev-parse HEAD:custom_components)" = "cea0c31116a32d5016c549a5d560718bea3813b0"
           git archive --format=zip --prefix="resideo-native-${TAG#v}/" \
             --output="$RUNNER_TEMP/$SOURCE" "$GITHUB_SHA"
           # A tree has no timestamp. Use the commit time for reproducible install ZIPs.
@@ -131,4 +131,4 @@ jobs:
           cd "$RUNNER_TEMP"
           gh release create "$TAG" "$INSTALL" "$INSTALL.sha256" "$SOURCE" "$SOURCE.sha256" \
             --target "$GITHUB_SHA" --prerelease --latest=false \
-            --title "Resideo Native $TAG · T6R temporary holds and heating boost beta" --notes-file notes.md
+            --title "Resideo Native $TAG · T6R heating hold confirmation beta" --notes-file notes.md

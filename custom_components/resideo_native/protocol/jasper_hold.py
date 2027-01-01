@@ -7,10 +7,10 @@ from datetime import UTC, datetime, timedelta, tzinfo
 from .control import ControlTarget, temperature_matches
 from .device import Thermostat
 from .errors import CommandError
+from .jasper_clock import jasper_clock
 from .thermostat_hold import (
     HoldPlan,
     hold_time,
-    native_hold_matches,
     schedule_kind,
     vacation_active,
     validated_status,
@@ -67,6 +67,8 @@ class JasperHold(ControlTarget):
         # device's schedule endpoint during preflight before authorizing a PUT.
         self.verify_schedule = kind is None
         super().__init__(device, "jasper_hold")
+        self.action = "temporary_hold" if duration is None else "boost_heating"
+        self.delivery = "not_sent"
         now = utc_now()
         self.deadline: datetime | None = None
         if duration is None and temperature is None:
@@ -124,19 +126,60 @@ class JasperHold(ControlTarget):
             )
         return min(maximum, remaining)
 
-    def matches(self, device: Thermostat) -> bool:
+    def time_remaining(self, maximum: float) -> float:
+        """Stop verification if the requested hold has already ended."""
+        if self.deadline is None:
+            return maximum
+        return min(maximum, max(0.0, (self.deadline - utc_now()).total_seconds()))
+
+    def mismatches(self, device: Thermostat) -> list[str]:
+        """Report fixed labels only. Never copy a response value into diagnostics."""
+        issues = []
+        if (
+            device.fan_family != "jasper"
+            or not device.climate_family_confirmed
+            or not device.heating_only
+        ):
+            issues.append("device_changed")
+        if device.heating_observation_reason is not None:
+            issues.append("device_unavailable")
+        if device.location_time_zones != self.zones:
+            issues.append("time_zone_changed")
         try:
-            return (
-                device.fan_family == "jasper"
-                and device.climate_family_confirmed
-                and device.heating_only
-                and device.location_time_zones == self.zones
-                and device.raw.get("scheduleStatus") == "Resume"
-                and schedule_kind(device) in ("Timed", None)
-                and not vacation_active(device)
-                and (self.deadline is None or self.deadline > utc_now())
-                and native_hold_matches(device, self.plan)
-                and temperature_matches(device, mode="Heat", heat=self.heat)
-            )
+            if device.raw.get("scheduleStatus") != "Resume" or schedule_kind(
+                device
+            ) not in ("Timed", None):
+                issues.append("schedule_inactive")
         except CommandError:
-            return False
+            issues.append("schedule_unknown")
+        if vacation_active(device):
+            issues.append("vacation_hold")
+        if device.mode != "Heat":
+            issues.append("mode_mismatch")
+        elif not temperature_matches(device, mode="Heat", heat=self.heat):
+            issues.append("temperature_mismatch")
+        # Android y9/w.k clears the expiry for TemporaryHold. A leftover
+        # holdUntil or a matching nextPeriodTime does not prove a timed hold.
+        status = device.values.get("thermostatSetpointStatus")
+        if status != self.plan.status:
+            issues.append(
+                {
+                    "TemporaryHold": "temporary_without_timer",
+                    "NoHold": "no_hold",
+                    "PermanentHold": "permanent_hold",
+                }.get(status, "status_unknown")
+                if isinstance(status, str)
+                else "status_unknown"
+            )
+        raw = device.values.get("holdUntil")
+        expiry = jasper_clock(raw)
+        if expiry is None:
+            issues.append("expiry_missing" if raw is None else "expiry_format")
+        elif expiry != self.plan.until:
+            issues.append("expiry_mismatch")
+        if self.deadline is not None and self.deadline <= utc_now():
+            issues.append("expired")
+        return issues
+
+    def matches(self, device: Thermostat) -> bool:
+        return not self.mismatches(device)

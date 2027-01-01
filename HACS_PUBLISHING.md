@@ -1,8 +1,14 @@
 # Publishing Resideo Native
 
+## v0.5.4b5 beta
+
+This build starts from the [published v0.5.4b4 tag](https://github.com/Kosztyk/resideo_native/releases/tag/v0.5.4b4). See the [installation and rollback guide](RELEASE_NOTES_0.5.4b5.md#install-and-roll-back) and [T6R acceptance test](docs/HEATING_BOOST.md#test-on-one-thermostat). Physical confirmation is pending.
+
+The [validation workflow](.github/workflows/validate.yml) publishes [v0.5.4b5](https://github.com/Kosztyk/resideo_native/releases/tag/v0.5.4b5) only from the current `beta` commit after all five checks pass. Confirm the tag matches that commit and the release is marked as a prerelease. Verify the install and source ZIPs against the accompanying SHA-256 files. HACS installs from the tag. The latest stable release remains v0.5.3.
+
 ## v0.5.4b4 prerelease
 
-The v0.5.4b4 source starts from the local [v0.5.4b3 build](RELEASE_NOTES_0.5.4b3.md), which includes [v0.5.4b2](https://github.com/Kosztyk/resideo_native/releases/tag/v0.5.4b2). Confirm the publication job references v0.5.4b4 and the tested `custom_components` tree before pushing to `beta`. The [validation workflow](.github/workflows/validate.yml) checks packaging, Python and Home Assistant, the editor and browser, HACS, and Hassfest. Verify that all five jobs passed on the same commit before accepting the `beta-release` job's result.
+The v0.5.4b4 source starts from the local [v0.5.4b3 build](RELEASE_NOTES_0.5.4b3.md), which includes [v0.5.4b2](https://github.com/Kosztyk/resideo_native/releases/tag/v0.5.4b2). See the [v0.5.4b4 validation and publication run](https://github.com/Kosztyk/resideo_native/actions/runs/53162205813) for that version’s packaging, Python, Home Assistant, browser, HACS and Hassfest results.
 
 Confirm the [GitHub prerelease](https://github.com/Kosztyk/resideo_native/releases/tag/v0.5.4b4) points to the validated beta commit, includes the [beta notes](RELEASE_NOTES_0.5.4b4.md) and leaves v0.5.3 as the latest stable release. Verify `resideo_native-v0.5.4b4-install.zip` and `resideo-native-0.5.4b4-source.zip` against their `.sha256` files. The install archive should contain `resideo_native/manifest.json` with version `0.5.4b4`. HACS uses the integration from the tag.
 

@@ -99,6 +99,11 @@ class ControlTarget:
         self.kind = kind
         self.device_id = device.device_id
         self.family = device.fan_family
+        self.single_heating_write = (
+            self.family == "jasper"
+            and kind in ("jasper_hold", "hold", "temperature", "mode")
+            and device.heating_only
+        )
         try:
             self.target = ScheduleTarget(device, kind == "water")
         except ScheduleTargetChanged as err:

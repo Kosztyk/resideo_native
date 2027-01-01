@@ -1,8 +1,36 @@
-# Resideo Native v0.5.4b4 verification
+# Resideo Native v0.5.4b5 verification
+
+This beta starts from the [published v0.5.4b4 commit](https://github.com/Kosztyk/resideo_native/commit/84fe0a53448f94bef246dc0533952aae2a036bff). Its original source tree matched the tagged tree before changes.
+
+## T6R temporary holds and heating boost
+
+The [issue #24 follow-up](https://github.com/Kosztyk/resideo_native/issues/24#issuecomment-8286261593) confirmed that a T6R applied a boost on b4. The attached log recorded one HTTP 200 write and four successful account reads during the next 32 seconds. It contained no returned hold fields. The precise reason Home Assistant failed to confirm that particular request remains unknown.
+
+The legacy Android 6.21.2 location reader passes `thermostatSetpointStatus` and `holdUntil` to `y9/w.k` separately from `nextPeriodTime`. The app's LyricTime reader uses hours and minutes and recognizes AM and PM. The Jasper reader validates clock fields before comparing local minutes. A different minute, malformed value, bare `TemporaryHold` or coincident schedule transition cannot confirm a timed hold. A fresh matching `HoldUntil` observation from the same thermostat can confirm a request even after a lost response.
+
+The local HTTP test server received two complete b4 timed commands when it dropped a connection after reading the body. Under b5 it received one. The test verifies that session middleware and GET recovery still work. Heating-only Jasper mode, target and preset changes are also protected from automatic replay on disconnect or authorization renewal. The dual-mode tests retain the previous authorization behavior.
+
+The Home Assistant script tests run the next action on a delayed matching observation and stop on a wrong expiry. Additional scenarios cover terminal read failures, late updates, cancellation, privacy, stale snapshots and the account poll completing after a local verification timeout. See [the testing and diagnostics guide](docs/HEATING_BOOST.md#test-on-one-thermostat).
+
+**Physical T6R verification of b5 is pending.** No live thermostat requests were made. The table below reports local checks. The [beta workflow](https://github.com/Kosztyk/resideo_native/actions/workflows/validate.yml?query=branch%3Abeta) requires all five hosted checks, including HACS and Hassfest, to pass before publication.
+
+## Local results for v0.5.4b5
+
+| Check | Result |
+| --- | --- |
+| Python 3.14 and Home Assistant 2026.10.2, pinned dependencies | 1,679 tests and 133 subtests passed |
+| Python 3.14 and Home Assistant 2026.12.4, local test harness | 1,679 tests and 133 subtests passed |
+| Node.js 24 and Chromium 158 | 137 editor tests and 99 browser checks passed |
+| Local HACS packaging, version and release metadata, Python compilation | Passed |
+| Ruff on the integration and changed tests | Passed |
+
+The additional 2026.12.4 environment uses the same local adjustment to the test harness as b4. It loads Home Assistant first for its HTTP client aliases and updates a removed test fixture logger helper. Pytest reported an assertion-rewriting warning for the already loaded `anyio` module. The adjustment does not ship with the integration.
+
+## Previous v0.5.4b4 verification
 
 The starting point is the local v0.5.4b3 source archive. Its `custom_components` Git tree matched the v0.5.4b3 workflow pin, `d6bfea1c21cb2b97269c53c4571398dcdf6e54ab`. That build includes the v0.5.4b2 recovery changes.
 
-## T6R temporary holds and heating boost
+### Original v0.5.4b4 implementation
 
 [Issue #24](https://github.com/Kosztyk/resideo_native/issues/24) reports HTTP 400 on a T6R with v0.5.3. A loopback check of the v0.5.3 and v0.5.4b3 clients showed that both sent `TemporaryHold` to the hold endpoint with an unformatted next-period string when present. The simulated HTTP 400 checked error handling only. It does not establish which field the cloud rejected.
 
@@ -10,7 +38,7 @@ In the legacy Jasper branch of Resideo Android 6.21.2, the hold-time picker sele
 
 The [validation workflow](.github/workflows/validate.yml) covers packaging, Python and Home Assistant, editor and browser tests, HACS and Hassfest. See the [beta runs](https://github.com/Kosztyk/resideo_native/actions/workflows/validate.yml?query=branch%3Abeta) for results by commit. Previous beta results below refer only to their named versions.
 
-**Physical T6R confirmation is pending.** The [acceptance test](docs/HEATING_BOOST.md#test-on-one-thermostat) checks the preset, the two-hour boost, expiry and early cancellation. Earlier T6 Pro hold tests and T6R domestic hot-water results do not cover the new heating requests.
+The [acceptance test](docs/HEATING_BOOST.md#test-on-one-thermostat) checks the preset, the two-hour boost, expiry and early cancellation. The later T6R report confirmed a working boost with a confirmation error. It did not establish the preset, expiry and cancellation results.
 
 ## Local results for v0.5.4b4
 
