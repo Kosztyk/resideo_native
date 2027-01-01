@@ -81,7 +81,7 @@
         },
         "duration": {
           "name": "Dauer (Minuten)",
-          "description": "1 bis 1439 ganze Minuten. Die Zeitzone des Resideo-Standorts ist erforderlich."
+          "description": "1 bis 1439 ganze Minuten in der Zeitzone des Resideo-Standorts. Die nächstmögliche Endzeit darf um höchstens 5 Minuten und höchstens 25 % der Dauer abweichen. Größere Abweichungen werden abgelehnt."
         }
       }
     },

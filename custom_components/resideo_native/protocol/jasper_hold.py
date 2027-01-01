@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta, tzinfo
 from .control import ControlTarget, temperature_matches
 from .device import Thermostat
 from .errors import CommandError
-from .jasper_clock import jasper_clock
+from .jasper_clock import expiry_difference, jasper_clock
 from .thermostat_hold import (
     HoldPlan,
     hold_time,
@@ -21,19 +21,48 @@ def utc_now() -> datetime:
     return datetime.now(UTC)
 
 
-def _boost_end(now: datetime, duration: int, zone: tzinfo) -> datetime:
-    """The device receives a clock only, with no day, seconds or UTC offset."""
+def _boost_step(device: Thermostat) -> int | None:
+    """Use only the advertised step. The schedule editor has a separate default."""
+    if device.raw.get("allowedTimeIncrements") is None:
+        return None
+    step = device.schedule_time_step
+    if step is None:
+        raise CommandError("The thermostat reported an invalid time increment")
+    return step
+
+
+def _boost_end(
+    now: datetime, duration: int, zone: tzinfo, step: int | None
+) -> tuple[datetime, int]:
+    """Choose one representable expiry and pin it for both dispatch and readback."""
     if type(duration) is not int or not 1 <= duration <= 1439:
         raise CommandError("Choose a whole number of minutes from 1 to 1439")
-    end = now.replace(second=0, microsecond=0) + timedelta(minutes=duration)
+    requested = now.replace(second=0, microsecond=0) + timedelta(minutes=duration)
     start_local = now.astimezone(zone)
-    end_local = end.astimezone(zone)
-    if start_local.utcoffset() != end_local.utcoffset() or any(
-        local.replace(fold=0).utcoffset() != local.replace(fold=1).utcoffset()
-        for local in (start_local, end_local)
-    ):
-        raise CommandError("Choose a boost outside a daylight saving time change")
-    return end
+    requested_local = requested.astimezone(zone)
+    adjustment = 0
+    if step is not None:
+        # The Android Specific time picker (N9/c -> va/c) lists local minutes
+        # from zero in allowedTimeIncrements. Select the nearest, earlier on ties.
+        remainder = requested_local.minute % step
+        adjustment = -remainder if 2 * remainder <= step else step - remainder
+        if abs(adjustment) > min(5, duration // 4):
+            raise CommandError(
+                f"This thermostat uses {step}-minute steps. Choose a duration "
+                "ending on a supported minute to avoid changing the boost too much"
+            )
+        if duration + adjustment >= 1440:
+            raise CommandError("Choose a shorter boost ending less than 24 hours ahead")
+    end = requested + timedelta(minutes=adjustment)
+    # The wire clock has no date or UTC offset. Check both ends, including
+    # a transition crossed only by rounding, before discarding that information.
+    for local in (start_local, requested_local, end.astimezone(zone)):
+        if (
+            local.utcoffset() != start_local.utcoffset()
+            or local.replace(fold=0).utcoffset() != local.replace(fold=1).utcoffset()
+        ):
+            raise CommandError("Choose a boost outside a daylight saving time change")
+    return end, adjustment
 
 
 class JasperHold(ControlTarget):
@@ -69,6 +98,10 @@ class JasperHold(ControlTarget):
         super().__init__(device, "jasper_hold")
         self.action = "temporary_hold" if duration is None else "boost_heating"
         self.delivery = "not_sent"
+        self.duration = duration
+        self.step: int | None = None
+        self.adjustment = 0
+        self.expiry_difference: int | None = None
         now = utc_now()
         self.deadline: datetime | None = None
         if duration is None and temperature is None:
@@ -102,7 +135,8 @@ class JasperHold(ControlTarget):
             step = 0.5 if device.unit == "Celsius" else 1.0
             if self.heat % step:
                 raise CommandError("Use a heating target in 0.5 °C or 1 °F increments")
-            self.deadline = _boost_end(now, duration, zone)
+            self.step = _boost_step(device)
+            self.deadline, self.adjustment = _boost_end(now, duration, zone, self.step)
             until = self.deadline.astimezone(zone).strftime("%H:%M")
         self.plan = HoldPlan("HoldUntil", until)
         self.zones = device.location_time_zones
@@ -110,6 +144,10 @@ class JasperHold(ControlTarget):
     def check(self, published, observed, capabilities):
         super().check(published, observed, capabilities)
         for device in (published, observed):
+            if self.duration is not None and _boost_step(device) != self.step:
+                raise CommandError(
+                    "Thermostat time increment changed. Refresh before retrying"
+                )
             if not capabilities.permits_heating_schedule(device):
                 raise CommandError(
                     "Heating capabilities changed. Refresh before retrying"
@@ -119,12 +157,16 @@ class JasperHold(ControlTarget):
         """Bound connection setup so an expiring clock cannot roll into tomorrow."""
         if self.deadline is None:
             return maximum
-        remaining = (self.deadline - utc_now()).total_seconds() - 5
-        if remaining <= 0:
+        remaining = (self.deadline - utc_now()).total_seconds()
+        if remaining <= 5:
             raise CommandError(
                 "The requested hold is about to expire. Choose a later time"
             )
-        return min(maximum, remaining)
+        if self.duration is not None and remaining < self.duration * 60 / 2:
+            raise CommandError(
+                "Less than half the boost remains. Choose a later expiry"
+            )
+        return min(maximum, remaining - 5)
 
     def time_remaining(self, maximum: float) -> float:
         """Stop verification if the requested hold has already ended."""
@@ -132,8 +174,8 @@ class JasperHold(ControlTarget):
             return maximum
         return min(maximum, max(0.0, (self.deadline - utc_now()).total_seconds()))
 
-    def mismatches(self, device: Thermostat) -> list[str]:
-        """Report fixed labels only. Never copy a response value into diagnostics."""
+    def _evaluate(self, device: Thermostat) -> tuple[list[str], int | None]:
+        """Compare state exactly. The signed difference is diagnostic only."""
         issues = []
         if (
             device.fan_family != "jasper"
@@ -173,13 +215,24 @@ class JasperHold(ControlTarget):
             )
         raw = device.values.get("holdUntil")
         expiry = jasper_clock(raw)
+        difference = None
         if expiry is None:
             issues.append("expiry_missing" if raw is None else "expiry_format")
-        elif expiry != self.plan.until:
-            issues.append("expiry_mismatch")
+        else:
+            if status == self.plan.status:
+                difference = expiry_difference(expiry, self.plan.until)
+            if expiry != self.plan.until:
+                issues.append("expiry_mismatch")
         if self.deadline is not None and self.deadline <= utc_now():
             issues.append("expired")
+        return issues, difference
+
+    def observe(self, device: Thermostat) -> list[str]:
+        """Record a difference only from a fresh post-command observation."""
+        issues, self.expiry_difference = self._evaluate(device)
         return issues
 
     def matches(self, device: Thermostat) -> bool:
-        return not self.mismatches(device)
+        """Preflight must never populate the confirmation history."""
+        issues, _ = self._evaluate(device)
+        return not issues

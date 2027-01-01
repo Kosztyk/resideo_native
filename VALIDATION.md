@@ -1,3 +1,29 @@
+# Resideo Native v0.5.4b6 verification
+
+This beta starts from the [v0.5.4b5 tag](https://github.com/Kosztyk/resideo_native/commit/3dc9fb012f95838b2c3585b05de70f10c6505121). Its baseline Git tree matched the published tag before edits.
+
+## T6R expiry selection for issue #24
+
+The [b5 trace](https://github.com/Kosztyk/resideo_native/issues/24#issuecomment-8289514835) records a single successful PUT at 19:42:49 and six observations. Replaying a 10-minute, 22.5 °C request in b5 yielded an expected end of 19:52. The previous temperature and no hold on the first observation, followed by a hold ending at 19:50, reproduced all six mismatch lists. The original log does not include the step or the outgoing clock.
+
+The Android 6.21.2 legacy reader maps `allowedTimeIncrements` to the minute picker used for a specific hold time. The app establishes which times can be selected. In b6, choosing the nearest supported end time, breaking ties toward the earlier minute and limiting the adjustment to five minutes and 25% of the requested duration are integration decisions. The T6R’s own rounding behavior remains unverified.
+
+- With a simulated 5- or 10-minute increment, the same request sends one PUT for 19:50 and completes on the second observation. Both cases report an adjustment of −2 minutes and a difference of zero.
+- Without an advertised increment, the request keeps 19:52. A 19:50 response remains unconfirmed and reports a difference of −2. The scheduler fallback is never used to authorize an adjusted boost.
+- Tests cover expiry differences in both directions, a missing or malformed clock, incorrect hold status or target, a late failed read, a lost write response and protection against resubmission. Tests also cover local midnight, fractional time zones, clock changes, unsupported increments, oversized adjustments, delayed dispatch and a step change during authorization.
+- The [T6R test guide](docs/HEATING_BOOST.md#test-on-one-thermostat) describes aligned and adjusted tests. Physical confirmation of b6 is pending. Local tests used synthetic responses and sent no commands to physical equipment.
+
+## Local results for v0.5.4b6
+
+| Check | Result |
+| --- | --- |
+| Python 3.14 and Home Assistant 2026.10.2, pinned dependencies | 1,734 tests and 133 subtests passed |
+| Python 3.14 and Home Assistant 2026.12.4, additional test environment | 1,734 tests and 133 subtests passed |
+| JavaScript and Chromium editor tests | 137 tests and 99 browser scenarios passed |
+| Local HACS packaging, Python compilation and Ruff checks on integration and changed tests | Passed |
+
+The 2026.12.4 test environment uses the b5 fixture adjustment described below. Pytest reported one warning about assertion rewriting for the preloaded `anyio` module. Test harness changes stay outside the release. The [beta workflow](https://github.com/Kosztyk/resideo_native/actions/workflows/validate.yml?query=branch%3Abeta) requires all five hosted checks including HACS and Hassfest to pass before publication.
+
 # Resideo Native v0.5.4b5 verification
 
 This beta starts from the [published v0.5.4b4 commit](https://github.com/Kosztyk/resideo_native/commit/84fe0a53448f94bef246dc0533952aae2a036bff). Its original source tree matched the tagged tree before changes.
@@ -12,7 +38,7 @@ The local HTTP test server received two complete b4 timed commands when it dropp
 
 The Home Assistant script tests run the next action on a delayed matching observation and stop on a wrong expiry. Additional scenarios cover terminal read failures, late updates, cancellation, privacy, stale snapshots and the account poll completing after a local verification timeout. See [the testing and diagnostics guide](docs/HEATING_BOOST.md#test-on-one-thermostat).
 
-**Physical T6R verification of b5 is pending.** No live thermostat requests were made. The table below reports local checks. The [beta workflow](https://github.com/Kosztyk/resideo_native/actions/workflows/validate.yml?query=branch%3Abeta) requires all five hosted checks, including HACS and Hassfest, to pass before publication.
+**Follow-up** — The [physical T6R test on b5](https://github.com/Kosztyk/resideo_native/issues/24#issuecomment-8289514835) later reproduced an expiry mismatch. No live thermostat requests were made during local validation. The table below reports local checks. The [beta workflow](https://github.com/Kosztyk/resideo_native/actions/workflows/validate.yml?query=branch%3Abeta) requires all five hosted checks, including HACS and Hassfest, to pass before publication.
 
 ## Local results for v0.5.4b5
 

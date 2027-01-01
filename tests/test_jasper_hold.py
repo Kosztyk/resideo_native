@@ -220,3 +220,136 @@ async def test_401_does_not_replay_timed_heating_write():
     with pytest.raises(CommandError, match="Authorization renewed"):
         await cloud.client.set_heating_hold(boost(cloud))
     assert len(cloud.writes) == 1
+
+
+def stepped_cloud(step):
+    cloud = jasper()
+    cloud.raw["allowedTimeIncrements"] = step
+    cloud.client.devices = parse_locations(deepcopy(cloud.payload))
+    return cloud
+
+
+@pytest.mark.parametrize(
+    ("clock", "duration", "step", "until", "adjustment"),
+    [
+        ("19:42:49", 10, 10, "19:50", -2),
+        ("19:42:49", 10, 5, "19:50", -2),
+        ("19:48:49", 10, 10, "20:00", 2),
+        ("19:40:49", 10, 10, "19:50", 0),
+        ("19:42:49", 10, None, "19:52", 0),
+        ("19:42:49", 10, 1, "19:52", 0),
+        ("19:15:00", 20, 10, "19:30", -5),
+        ("23:38:00", 20, 10, "00:00", 2),
+        ("23:42:49", 20, 15, "00:00", -2),
+        ("23:42:49", 120, 10, "01:40", -2),
+    ],
+)
+async def test_boost_uses_nearest_supported_end(
+    monkeypatch, clock, duration, step, until, adjustment
+):
+    now = datetime.fromisoformat(f"2027-01-01T{clock}+00:00")
+    monkeypatch.setattr(CLOCK, lambda: now)
+    cloud = stepped_cloud(step)
+    plan = boost(cloud, 22.5, duration)
+    assert plan.adjustment == adjustment
+    assert plan.deadline == now.replace(second=0) + timedelta(
+        minutes=duration + adjustment
+    )
+    await cloud.client.set_heating_hold(plan)
+    assert len(cloud.writes) == 1
+    assert cloud.writes[0][2]["holdUntil"] == until
+
+
+async def test_local_grid_in_fractional_time_zone(monkeypatch):
+    # 19:42 local in Kathmandu, even though UTC is 13:57.
+    instant = datetime(2027, 1, 1, 13, 57, tzinfo=UTC)
+    monkeypatch.setattr(CLOCK, lambda: instant)
+    cloud = stepped_cloud(10)
+    cloud.payload[0]["ianaTimeZone"] = "Asia/Kathmandu"
+    cloud.client.devices = parse_locations(deepcopy(cloud.payload))
+    plan = JasperHold(
+        cloud.client.devices[DEVICE],
+        zone=ZoneInfo("Asia/Kathmandu"),
+        temperature=22,
+        duration=10,
+    )
+    await cloud.client.set_heating_hold(plan)
+    assert plan.deadline == instant + timedelta(minutes=8)
+    assert cloud.writes[0][2]["holdUntil"] == "19:50"
+
+
+@pytest.mark.parametrize("step", [True, False, 0, 7, 61, -10, 10.0, "10", [], {}])
+async def test_invalid_increment_cannot_authorize_boost(step):
+    cloud = stepped_cloud(step)
+    with pytest.raises(CommandError, match="invalid time increment"):
+        await cloud.client.set_heating_hold(boost(cloud))
+    assert not cloud.writes
+
+
+@pytest.mark.parametrize(
+    ("minute", "duration", "step"),
+    [(44, 10, 10), (46, 10, 10), (21, 60, 15), (0, 1, 10), (0, 1439, 10)],
+)
+async def test_unsafe_adjustment_or_24_hour_expiry_never_sent(
+    monkeypatch, minute, duration, step
+):
+    monkeypatch.setattr(CLOCK, lambda: NOW.replace(minute=minute))
+    cloud = stepped_cloud(step)
+    with pytest.raises(CommandError, match="steps|24 hours"):
+        await cloud.client.set_heating_hold(boost(cloud, duration=duration))
+    assert not cloud.writes
+
+
+@pytest.mark.parametrize(
+    ("original", "changed"), [(10, 5), (10, None), (None, 15), (1, True), (10, "10")]
+)
+async def test_preflight_rechecks_explicit_step_even_if_expiry_still_aligns(
+    original, changed
+):
+    cloud = stepped_cloud(original)
+    plan = boost(cloud, duration=125)
+    cloud.raw["allowedTimeIncrements"] = changed
+    with pytest.raises(CommandError, match="time increment"):
+        await cloud.client.set_heating_hold(plan)
+    assert len(cloud.reads) == 1 and not cloud.writes
+
+
+@pytest.mark.parametrize("cause", ["latency", "published_step", "observed_step"])
+async def test_final_token_wait_rechecks_step_and_remaining_duration(
+    monkeypatch, cause
+):
+    cloud = stepped_cloud(10)
+    plan = boost(cloud, duration=15)
+
+    async def token():
+        if cloud.reads:
+            if cause == "latency":
+                monkeypatch.setattr(CLOCK, lambda: NOW + timedelta(minutes=8))
+            elif cause == "published_step":
+                cloud.client.devices[DEVICE].raw["allowedTimeIncrements"] = 5
+            else:
+                cloud.client.observed_device(DEVICE).raw["allowedTimeIncrements"] = 5
+        return "token"
+
+    cloud.auth.access_token.side_effect = token
+    with pytest.raises(CommandError, match="half the boost|time increment"):
+        await cloud.client.set_heating_hold(plan)
+    assert not cloud.writes
+
+
+@pytest.mark.parametrize(
+    "start",
+    ["2027-03-28T00:38:00+00:00", "2027-10-30T23:38:00+00:00"],
+)
+def test_rounding_into_clock_change_is_unsafe(monkeypatch, start):
+    monkeypatch.setattr(CLOCK, lambda: datetime.fromisoformat(start))
+    with pytest.raises(CommandError, match="daylight"):
+        boost(stepped_cloud(10), duration=20)
+
+
+async def test_next_period_preset_does_not_round_to_boost_increment():
+    cloud = stepped_cloud(10)
+    cloud.values["nextPeriodTime"] = "20:13:00"
+    cloud.client.devices = parse_locations(deepcopy(cloud.payload))
+    await cloud.client.set_hold(DEVICE, "TemporaryHold")
+    assert cloud.writes[0][2]["holdUntil"] == "20:13"

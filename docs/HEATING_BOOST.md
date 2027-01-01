@@ -4,15 +4,15 @@ Use one action per request. A boost sets its own temperature and end time. You d
 
 | What you want | Action | End time |
 | --- | --- | --- |
-| Set a target for a specific number of minutes | `resideo_native.boost_heating` | Requested duration, to the minute |
+| Request a target and duration | `resideo_native.boost_heating` | [Nearest supported end minute](#how-the-end-time-is-chosen), within limits |
 | Keep the current target until the next period | `climate.set_preset_mode` with `temporary_hold` | Next scheduled change reported by Resideo |
 | End a hold early | `climate.set_preset_mode` with `none` | Resume the current scheduled target |
 
 ## Before you start
 
-The [v0.5.4b5 beta](https://github.com/Kosztyk/resideo_native/releases/tag/v0.5.4b5) targets **heating-only Jasper thermostats**, including compatible T6Rs on the legacy Resideo service. Choose a thermostat that is online, in **Heat** mode and following an active **Timed** schedule. The thermostat can be idle between calls for heat. Check the property, thermostat and display unit in the Resideo app. Home Assistant should report `schedule_status: Resume`. Both timed actions reject a vacation hold or a paused schedule.
+The [v0.5.4b6 beta](https://github.com/Kosztyk/resideo_native/releases/tag/v0.5.4b6) targets **heating-only Jasper thermostats**, including compatible T6Rs on the legacy Resideo service. Choose a thermostat that is online, in **Heat** mode and following an active **Timed** schedule. The thermostat can be idle between calls for heat. Check the property, thermostat and display unit in the Resideo app. Home Assistant should report `schedule_status: Resume`. Both timed actions reject a vacation hold or a paused schedule.
 
-The new heating boost does not apply to a dual-mode T6 Pro, a T9/T10 or a water heater. See [hot-water boost](../README.md#domestic-hot-water-jasper--t6r) for the separate domestic hot-water action. Ordinary `climate.set_temperature` calls continue to use your existing hold preference.
+The heating boost does not apply to a dual-mode T6 Pro, a T9/T10 or a water heater. See [hot-water boost](../README.md#domestic-hot-water-jasper--t6r) for the separate domestic hot-water action. Ordinary `climate.set_temperature` calls continue to use your existing hold preference.
 
 ## Set 22 °C for two hours
 
@@ -34,7 +34,25 @@ data:
 
 Boost heating requires a valid IANA time zone for the thermostat’s location, such as `Europe/London`, supplied by Resideo. If the time is ambiguous during a daylight-saving change, the integration refuses the request. The integration also protects an active permanent hold from a boost.
 
-A request at 18:15 for 120 minutes asks Resideo to hold the target until 20:15 at the thermostat. Resideo accepts hours and minutes, so the end time rounds down to the minute. A very short boost can finish up to 59 seconds early. The integration refuses to send a request if five seconds or less remain before a known expiry. The thermostat can resume its schedule even if Home Assistant restarts. The action sets a target temperature and does not force the boiler to run continuously.
+## How the end time is chosen
+
+A boost sets a temperature target. The thermostat decides when to call for heat and can resume the schedule even if Home Assistant restarts.
+
+Resideo accepts a local clock time in hours and minutes. The integration drops the seconds from the start time, adds the requested duration, then checks the increment the thermostat reports in `allowedTimeIncrements`. With 10-minute increments, you can end a boost on the hour or at 10, 20, 30, 40 or 50 minutes past the hour.
+
+The integration picks the nearest supported end minute. If two are equally close, it chooses the earlier one. **The adjustment cannot exceed five minutes or 25% of the requested duration.** Both limits apply to the difference between whole minutes. Dropping the initial seconds can shorten the actual hold by up to 59 additional seconds.
+
+| Start at the thermostat | Requested duration | End before adjustment | Result with a 10-minute increment |
+| --- | --- | --- | --- |
+| 19:40:00 | 10 min | 19:50 | Ends at 19:50, unchanged |
+| 19:42:49 | 10 min | 19:52 | Ends at 19:50, about 7 min 11 s after the start |
+| 19:44:00 | 10 min | 19:54 | No command sent. A four-minute adjustment exceeds the 25% limit. |
+| 19:48:00 | 10 min | 19:58 | Ends at 20:00, two minutes later |
+| 19:55:00 | 30 min | 20:25 | Ends at 20:20, the earlier of two equally close options |
+
+If Resideo omits the increment, the integration keeps the calculated end minute. The scheduler’s 15-minute default does not apply to boosts. An invalid increment blocks the command. The end time must be less than 24 hours ahead. The boost cannot cross a daylight-saving transition or use an ambiguous local time. The integration also checks the remaining time before sending. It stops if less than half the requested duration remains or if the end time is five seconds away or closer.
+
+For a short boost, choose a duration that ends at a supported minute. For example, at 19:44 with a 10-minute increment, a request for 16 minutes ends at 20:00.
 
 ## Keep the current target until the next period
 
@@ -66,7 +84,7 @@ data:
 
 After **Boost heating** or **Temporary hold**, Home Assistant checks a new account reading from the same online thermostat. It must show the requested heating target, an explicit `HoldUntil` status and the expected expiry. The Home Assistant preset label `temporary_hold` alone cannot distinguish a timed hold from an override without a timer. A native `TemporaryHold` status or the next schedule change alone cannot verify the expiry.
 
-The integration compares valid local clocks to the minute. For example, `20:15`, `20:15:32` and `8:15 PM` represent the same expiry minute. A missing, malformed or different expiry keeps the request unconfirmed.
+For a boost, the reported end minute must exactly match the minute selected before sending the command. For **Temporary hold**, the next scheduled change supplies that minute. The integration compares valid local clocks to the minute. For example, `20:15`, `20:15:32` and `8:15 PM` represent the same expiry minute. A missing, malformed or different expiry keeps the request unconfirmed.
 
 The first check starts immediately. If needed, checks follow after roughly 5, 15, 30, 45 and 60 seconds, plus network time. A regular poll started after the command can confirm the result sooner. Verification lasts at most 105 seconds after the command and stops at a known expiry. Only reads repeat. The integration never automatically resends the timed heating command, even if the connection drops.
 
@@ -76,26 +94,32 @@ The same protection against sending a command twice covers operating mode, targe
 
 ## Read the confirmation history
 
-Open **Settings → Devices & services → Resideo Native**. Use **Download diagnostics** on the account entry and find `timed_hold_confirmations`. Download it before reloading the integration or restarting Home Assistant. The history keeps the last ten attempts for this account since it loaded, with the newest entry last. It excludes device and account identifiers, temperatures, clock times and raw responses.
+Open **Settings → Devices & services → Resideo Native**. Use **Download diagnostics** on the account entry and find `timed_hold_confirmations`. Download it before reloading the integration or restarting Home Assistant. The history keeps up to ten entries since the account loaded, newest last. It excludes device and account identifiers, temperatures, clock times and raw responses. The last four fields below appear only for boosts. If input validation stops a request before the command is prepared, you may see an action error without a new history entry.
 
 | Field | What it tells you |
 | --- | --- |
 | `action` | `boost_heating` or `temporary_hold` |
-| `delivery` | `accepted` means Resideo acknowledged the write. `unknown` means delivery is uncertain. `rejected` means the service refused the request. `not_sent` and `already_set` indicate no write was needed or sent. |
+| `delivery` | `accepted` means Resideo acknowledged the write. `unknown` means delivery is uncertain. `rejected` means the service refused the request. `not_sent` means the integration stopped before sending a command. `already_set` means the requested state was already present. |
 | `result` | Look for `confirmed` to verify success. For `unconfirmed`, `timeout` or `expired`, check the latest observation and the app. |
 | `observations` | Each inner list records the issues found in one check. An empty inner list means that check passed. An empty outer list means no checks were recorded. |
 | `elapsed_ms` | Elapsed time in milliseconds, including the command and confirmation checks. |
+| `requested_duration_minutes` | Duration requested for the boost. |
+| `time_step_minutes` | Increment reported for the boost, or `null` if missing. The separate `schedule_time_step_minutes` field can contain a scheduler default. |
+| `expiry_adjustment_minutes` | Selected end minute minus the original calculated end minute. Negative means earlier, positive means later. |
+| `expiry_difference_minutes` | The most recent fresh thermostat reading’s `HoldUntil` minute minus the selected minute, using the shortest difference across midnight. A match is `0`. A missing or unusable expiry gives `null`. |
 
-For example, `[["no_hold", "expiry_missing"], []]` means the first reading did not show a hold or expiry and the next reading confirmed both. If the final list includes `temporary_without_timer`, the device reported a temporary override without an explicit timed status. `expiry_format` means the expiry could not be interpreted. `expiry_mismatch` means the reported end minute differed from the requested one.
+For a 10-minute boost at 19:42 with a 10-minute increment, an adjustment of `-2` means the integration selected 19:50. A difference of `0` means the thermostat reported that same minute. Check `result` too, since the temperature and hold status must also match.
+
+In `observations`, `[["no_hold", "expiry_missing"], []]` means the first reading did not show a hold or expiry and the next reading confirmed both. If the final list includes `temporary_without_timer`, the device reported a temporary override without an explicit timed status. `expiry_format` means the expiry could not be interpreted. `expiry_mismatch` means the thermostat reported a different end minute from the one selected for the command.
 
 ## Test on one thermostat
 
 These tests change a real thermostat. Use a comfortable target and make sure you can restore the schedule in the app.
 
 1. In **Developer Tools → States**, find the `climate` entity. Record its target temperature, `schedule_status`, `next_period_time`, `hold_status` and `hold_until`. Begin with Heat mode, an active timed schedule and no hold. Check that the selected thermostat has a future period.
-2. Run **Temporary hold** by itself. Verify in the app that the target stayed the same and the hold ends at the next period. Check that Home Assistant reports `temporary_hold` and the expected expiry. Choose **Follow schedule** and wait for the app and Home Assistant to agree.
-3. Run **Boost heating** once for 10 minutes at a comfortable target different from the current target. Check the requested target and end time in the app. In Home Assistant, check `hold_status: HoldUntil` and `hold_until`. Allow a boost to expire and confirm the scheduled target returns. If the test crosses a period boundary, compare against the **new** period.
-4. For a separate cancellation test, start another short boost and end it early with **Follow schedule**. Confirm that the original weekly schedule, other thermostats and hot water are unchanged.
+2. For a thermostat with 10-minute increments, try one **Boost heating** action at 19:40 for 10 minutes, or 40 minutes past any hour. Pick a comfortable target different from the current target. Expect the hold to end at 19:50 or the equivalent in your chosen hour. Check the target and end time in the app, then check `hold_status: HoldUntil` and `hold_until` in Home Assistant. Let the hold expire and check that the scheduled target returns.
+3. In a **different hour**, with the schedule active and no hold, try the [issue #24 example](https://github.com/Kosztyk/resideo_native/issues/24#issuecomment-8289514835). Start 42 minutes past the hour for 10 minutes. With a 10-minute increment, expect the hold to end 50 minutes past that hour. Look for an adjustment of `-2`, a difference of `0` and a result of `confirmed` in the latest diagnostic entry. If the device reports another increment or none, use the [timing rules](#how-the-end-time-is-chosen) for that device.
+4. To check **Temporary hold** separately, start with the regular schedule active. Verify that the target stays the same and the hold ends at the next period. Choose **Follow schedule** to cancel and wait for Home Assistant and the app to agree. Check that the weekly schedule, other thermostats and hot water are unchanged.
 
 If you see an error, pause the test. Save the confirmation history, compare the target and expiry in the app, and record the state attributes again after the next normal poll. Avoid another boost while the first one may still be active.
 
@@ -105,10 +129,11 @@ If you see an error, pause the test. Save the confirmation history, compare the 
 | --- | --- |
 | Boost heating is missing | Check the installed version in integration diagnostics, restart Home Assistant after upgrading and target a Resideo Native climate entity. |
 | Temporary hold cannot determine an end time | Check `next_period_time` and the timed schedule in the app. Wait for a fresh online update after a transition. |
+| No supported end time within the limits | Choose a duration that ends on a [supported minute](#how-the-end-time-is-chosen). Avoid repeating the same request automatically. |
 | The action rejects the request | Check the device family, operating mode, schedule, current hold and requested values. Do not remove a vacation setting just to run a test. |
 | HTTP 400 | Resideo rejected the request. Check the schedule and values, then share the action and error text. |
 | Delivery unknown or accepted but unverified | Check whether the hold is active in the app. Save the [confirmation history](#read-the-confirmation-history) before reloading. |
 
 For [issue #24](https://github.com/Kosztyk/resideo_native/issues/24), share the integration and Home Assistant versions, thermostat model, schedule type, local test time and time zone, action, requested values, actual target and expiry, and error text. Include the matching entry from `timed_hold_confirmations` and the four state attributes from step 1 before and after the action. Remove names, addresses, identifiers, credentials, raw API responses and browser sign-in links.
 
-[Install or roll back the beta](../RELEASE_NOTES_0.5.4b5.md#install-and-roll-back) · [Verification scope](../VALIDATION.md#t6r-temporary-holds-and-heating-boost)
+[Install or roll back the beta](../RELEASE_NOTES_0.5.4b6.md#install-and-roll-back) · [Verification scope](../VALIDATION.md)

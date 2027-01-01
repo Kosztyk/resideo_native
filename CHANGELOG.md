@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.4b6](RELEASE_NOTES_0.5.4b6.md) — beta
+
+- Use the thermostat’s reported time increment for [heating-only Jasper boosts](docs/HEATING_BOOST.md#how-the-end-time-is-chosen) in [#24](https://github.com/Kosztyk/resideo_native/issues/24#issuecomment-8289514835). Keep minute precision when no increment is available.
+- Reject an adjustment greater than five minutes or 25% of the requested duration. Skip the write if less than half the requested duration remains.
+- Add the duration, increment, planned adjustment and observed difference to [boost diagnostics](docs/HEATING_BOOST.md#read-the-confirmation-history). Require an exact match for the selected end minute, heating target and timed hold. Keep the existing read retries and single-write protection.
+- Preserve **Temporary hold** until the next period, T9/T10 and dual-mode T6 Pro controls, and domestic hot water.
+
 ## [0.5.4b5](RELEASE_NOTES_0.5.4b5.md) — beta
 
 - Improve [T6R timed hold confirmation](docs/HEATING_BOOST.md#how-confirmation-works) for [#24](https://github.com/Kosztyk/resideo_native/issues/24). Compare valid 12-hour and 24-hour expiry clocks to the minute and require the requested heating target and explicit timed hold.

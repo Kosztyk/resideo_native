@@ -197,7 +197,7 @@
         },
         "duration": {
           "name": "Durată (minute)",
-          "description": "Între 1 și 1439 de minute întregi. Necesită fusul orar al locației Resideo."
+          "description": "Între 1 și 1439 de minute întregi, în fusul orar al locației Resideo. Ora de încheiere se ajustează la cea mai apropiată valoare acceptată, cu cel mult 5 minute și cel mult 25% din durată. Ajustările mai mari sunt refuzate."
         }
       }
     },

@@ -1,10 +1,16 @@
 # Publishing Resideo Native
 
-## v0.5.4b5 beta
+## v0.5.4b6 beta
 
-This build starts from the [published v0.5.4b4 tag](https://github.com/Kosztyk/resideo_native/releases/tag/v0.5.4b4). See the [installation and rollback guide](RELEASE_NOTES_0.5.4b5.md#install-and-roll-back) and [T6R acceptance test](docs/HEATING_BOOST.md#test-on-one-thermostat). Physical confirmation is pending.
+The build starts from the [published v0.5.4b5 commit](https://github.com/Kosztyk/resideo_native/commit/3dc9fb012f95838b2c3585b05de70f10c6505121). The [validation workflow](.github/workflows/validate.yml) publishes only the current `beta` commit after all five checks pass. Confirm the [v0.5.4b6 tag](https://github.com/Kosztyk/resideo_native/releases/tag/v0.5.4b6) points to the tested commit, the release is a prerelease and v0.5.3 remains the latest stable version.
 
-The [validation workflow](.github/workflows/validate.yml) publishes [v0.5.4b5](https://github.com/Kosztyk/resideo_native/releases/tag/v0.5.4b5) only from the current `beta` commit after all five checks pass. Confirm the tag matches that commit and the release is marked as a prerelease. Verify the install and source ZIPs against the accompanying SHA-256 files. HACS installs from the tag. The latest stable release remains v0.5.3.
+HACS installs from the tag. Verify `resideo_native-v0.5.4b6-install.zip` and `resideo-native-0.5.4b6-source.zip` against their SHA-256 files. The install ZIP should contain `resideo_native/manifest.json` with version `0.5.4b6`.
+
+See the [installation and rollback guide](RELEASE_NOTES_0.5.4b6.md#install-and-roll-back) and [T6R test steps](docs/HEATING_BOOST.md#test-on-one-thermostat). Physical confirmation of b6 is pending.
+
+## v0.5.4b5 prerelease
+
+The [v0.5.4b5 workflow](https://github.com/Kosztyk/resideo_native/actions/runs/53186275460) published the [beta](https://github.com/Kosztyk/resideo_native/releases/tag/v0.5.4b5) from v0.5.4b4 after all five checks passed. The [T6R follow-up](https://github.com/Kosztyk/resideo_native/issues/24#issuecomment-8289514835) identified an expiry mismatch during a boost. See [the b5 release notes](RELEASE_NOTES_0.5.4b5.md).
 
 ## v0.5.4b4 prerelease
 

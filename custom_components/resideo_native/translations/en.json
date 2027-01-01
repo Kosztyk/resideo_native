@@ -197,7 +197,7 @@
         },
         "duration": {
           "name": "Duration (minutes)",
-          "description": "1 to 1439 whole minutes. Requires the Resideo location time zone."
+          "description": "1 to 1439 whole minutes in the Resideo location time zone. The nearest supported end time may differ by up to 5 minutes or 25% of the duration, whichever is less. Larger changes are refused."
         }
       }
     },

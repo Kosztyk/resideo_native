@@ -22,3 +22,11 @@ def jasper_clock(value: object) -> str | None:
             return None
         hour = hour % 12 + (12 if meridiem.upper() == "PM" else 0)
     return f"{hour:02d}:{match[2]}"
+
+
+def expiry_difference(reported: str, expected: str) -> int:
+    """Signed difference between two validated local HH:mm clocks across midnight."""
+    hour, minute = map(int, reported.split(":"))
+    target_hour, target_minute = map(int, expected.split(":"))
+    difference = (hour - target_hour) * 60 + minute - target_minute
+    return (difference + 720) % 1440 - 720

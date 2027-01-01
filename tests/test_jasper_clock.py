@@ -2,7 +2,10 @@
 
 import pytest
 
-from custom_components.resideo_native.protocol.jasper_clock import jasper_clock
+from custom_components.resideo_native.protocol.jasper_clock import (
+    expiry_difference,
+    jasper_clock,
+)
 
 
 @pytest.mark.parametrize(
@@ -51,3 +54,17 @@ def test_normalize_jasper_local_expiry(raw, expected):
 )
 def test_unknown_or_impossible_expiry_never_confirms(raw):
     assert jasper_clock(raw) is None
+
+
+@pytest.mark.parametrize(
+    ("reported", "expected", "minutes"),
+    [
+        ("19:50", "19:52", -2),
+        ("20:02", "19:59", 3),
+        ("23:59", "00:01", -2),
+        ("00:01", "23:59", 2),
+        ("19:50", "19:50", 0),
+    ],
+)
+def test_expiry_difference_at_midnight(reported, expected, minutes):
+    assert expiry_difference(reported, expected) == minutes

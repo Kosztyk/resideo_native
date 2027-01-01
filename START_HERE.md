@@ -1,6 +1,8 @@
-# Resideo Native 0.5.4b5 (beta)
+# Resideo Native 0.5.4b6 (beta)
 
-[Install or revert the beta](RELEASE_NOTES_0.5.4b5.md#install-and-roll-back) using HACS, Marketplace or the installation ZIP. This build checks delayed T6R responses and recognizes more expiry formats. Physical verification is pending.
+[Install or roll back the beta](RELEASE_NOTES_0.5.4b6.md#install-and-roll-back) using HACS, Marketplace or the installation ZIP. Restart Home Assistant and check for `"integration_version": "0.5.4b6"` in the integration diagnostics.
+
+On a heating-only Jasper T6R, **Boost heating** can now adjust the end time to a minute supported by your thermostat. Before testing a short boost, check the [timing examples](docs/HEATING_BOOST.md#how-the-end-time-is-chosen). Physical T6R verification of b6 is pending.
 
 If Home Assistant reports an unconfirmed hold, check the target and expiry in the official app before retrying. Download diagnostics before restarting and see [how to read the confirmation history](docs/HEATING_BOOST.md#read-the-confirmation-history).
 

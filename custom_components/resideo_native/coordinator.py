@@ -584,6 +584,13 @@ class ResideoCoordinator(DataUpdateCoordinator[dict[str, Thermostat]]):
                 "observations": list(observations),
                 "elapsed_ms": round((self.hass.loop.time() - started) * 1000),
             }
+            if hold.duration is not None:
+                report.update(
+                    requested_duration_minutes=hold.duration,
+                    time_step_minutes=hold.step,
+                    expiry_adjustment_minutes=hold.adjustment,
+                    expiry_difference_minutes=hold.expiry_difference,
+                )
             self.timed_hold_confirmations.append(report)
             _LOGGER.debug("Resideo timed heating confirmation %s", report)
 
@@ -603,6 +610,8 @@ class ResideoCoordinator(DataUpdateCoordinator[dict[str, Thermostat]]):
             if self._completed_refresh_generation <= checked:
                 return None
             checked = self._completed_refresh_generation
+            # A failed or unavailable observation supersedes any earlier delta.
+            hold.expiry_difference = None
             if self._read_back_terminal_error(minimum):
                 if isinstance(getattr(self.last_exception, "__cause__", None), RateLimited):
                     return "read_rate_limited"
@@ -617,7 +626,7 @@ class ResideoCoordinator(DataUpdateCoordinator[dict[str, Thermostat]]):
                 current = self._live_climate_device(target)
             except HomeAssistantError:
                 return "device_changed"
-            issues = hold.mismatches(current) if current else ["device_unavailable"]
+            issues = hold.observe(current) if current else ["device_unavailable"]
             observations.append(issues)
             if not issues:
                 return "confirmed"

@@ -3,7 +3,7 @@
 import asyncio
 import json
 import logging
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 import aiohttp
 import pytest
@@ -357,3 +357,127 @@ async def test_cancelled_verification_unsubscribes_and_does_not_repeat(
     assert len(coordinator._listeners) == listeners
     assert (await report(hass, entry))["result"] == "cancelled"
     assert len(cloud.writes) == 1
+
+
+@pytest.fixture
+async def t6r_boost(jasper, monkeypatch):
+    """Issue #24, b5. Match the timestamp, initial target and next period."""
+    cloud, entry, _ = jasper
+    instant = datetime(2027, 1, 1, 19, 42, 48, 988000, tzinfo=UTC)
+    monkeypatch.setattr(jasper_hold, "utc_now", lambda: instant)
+    cloud.payload[0]["ianaTimeZone"] = "Europe/London"
+    cloud.raw["allowedTimeIncrements"] = 10
+    cloud.values.update(heatSetpoint=71.6, nextPeriodTime="22:30:00")
+    await entry.runtime_data.async_refresh()
+    return jasper
+
+
+SHORT_BOOST = {"temperature": 22.5, "duration": 10}
+
+
+@pytest.mark.parametrize("step", [5, 10])
+async def test_t6r_adjusted_hold_confirmed_on_second_read(hass, t6r_boost, step):
+    cloud, entry, entity_id = t6r_boost
+    cloud.raw["allowedTimeIncrements"] = step
+    await entry.runtime_data.async_refresh()
+    cloud.after_write = lambda *_: cloud.pending[-1][2].update(
+        holdUntil="19:50:00", nextPeriodTime="19:50:00"
+    )
+    await boost(hass, entity_id, SHORT_BOOST)
+    fixtures.assert_single_heat_write(cloud, 72.5, "19:50")
+    row = await report(hass, entry)
+    assert row["result"] == "confirmed" and row["delivery"] == "accepted"
+    assert row["observations"] == [
+        ["temperature_mismatch", "no_hold", "expiry_missing"],
+        [],
+    ]
+    assert row["requested_duration_minutes"] == 10
+    assert row["time_step_minutes"] == step
+    assert row["expiry_adjustment_minutes"] == -2
+    assert row["expiry_difference_minutes"] == 0
+    assert all(value not in str(row) for value in (DEVICE, "19:50", "19:52", "22.5"))
+
+
+@pytest.mark.parametrize(
+    ("changes", "reason", "difference"),
+    [
+        ({"holdUntil": "19:51:00"}, "expiry_mismatch", 1),
+        ({"holdUntil": "19:52:00"}, "expiry_mismatch", 2),
+        ({"holdUntil": "19:49:00"}, "expiry_mismatch", -1),
+        ({"holdUntil": "private-response-value"}, "expiry_format", None),
+        ({"holdUntil": None}, "expiry_missing", None),
+        ({"heatSetpoint": 71.6}, "temperature_mismatch", 0),
+        ({"thermostatSetpointStatus": "NoHold"}, "no_hold", None),
+        (
+            {"thermostatSetpointStatus": "TemporaryHold"},
+            "temporary_without_timer",
+            None,
+        ),
+    ],
+)
+async def test_aligned_boost_still_requires_exact_evidence(
+    hass, t6r_boost, changes, reason, difference
+):
+    cloud, entry, entity_id = t6r_boost
+    cloud.after_write = lambda *_: cloud.pending[-1][2].update(
+        changes, nextPeriodTime="19:50:00"
+    )
+    with pytest.raises(HomeAssistantError, match=reason):
+        await boost(hass, entity_id, SHORT_BOOST)
+    fixtures.assert_single_heat_write(cloud, 72.5, "19:50")
+    row = await report(hass, entry)
+    assert row["result"] == "unconfirmed"
+    assert row["expiry_difference_minutes"] == difference
+    assert "private-response-value" not in str(row)
+
+
+async def test_missing_step_never_creates_a_tolerance(hass, t6r_boost):
+    cloud, entry, entity_id = t6r_boost
+    del cloud.raw["allowedTimeIncrements"]
+    await entry.runtime_data.async_refresh()
+    cloud.after_write = lambda *_: cloud.pending[-1][2].update(holdUntil="19:50:00")
+    with pytest.raises(HomeAssistantError, match="expiry_mismatch"):
+        await boost(hass, entity_id, SHORT_BOOST)
+    fixtures.assert_single_heat_write(cloud, 72.5, "19:52")
+    row = await report(hass, entry)
+    assert row["time_step_minutes"] is None
+    assert row["expiry_adjustment_minutes"] == 0
+    assert row["expiry_difference_minutes"] == -2
+    assert row["observations"][1:] == [["expiry_mismatch"]] * 5
+
+
+async def test_rate_limit_clears_previous_expiry_difference(hass, t6r_boost):
+    cloud, entry, entity_id = t6r_boost
+    cloud.delay = 1
+    cloud.after_write = lambda *_: cloud.pending[-1][2].update(holdUntil="19:51:00")
+
+    def limit_second_read(method, url, **kwargs):
+        reply = cloud.request(method, url, **kwargs)
+        if method == "GET" and cloud.writes:
+            cloud.read_status = 429
+        return reply
+
+    cloud.session.request.side_effect = limit_second_read
+    with pytest.raises(HomeAssistantError, match="read_rate_limited"):
+        await boost(hass, entity_id, SHORT_BOOST)
+    row = await report(hass, entry)
+    assert row["observations"] == [["expiry_mismatch"]]
+    assert row["expiry_difference_minutes"] is None
+    assert len(cloud.writes) == 1
+
+
+async def test_aligned_boost_never_replayed_after_lost_reply(hass, t6r_boost):
+    cloud, entry, entity_id = t6r_boost
+
+    def disconnect(method, url, **kwargs):
+        reply = cloud.request(method, url, **kwargs)
+        if method == "PUT":
+            raise aiohttp.ServerDisconnectedError()
+        return reply
+
+    cloud.session.request.side_effect = disconnect
+    await boost(hass, entity_id, SHORT_BOOST)
+    fixtures.assert_single_heat_write(cloud, 72.5, "19:50")
+    row = await report(hass, entry)
+    assert row["delivery"] == "unknown" and row["result"] == "confirmed"
+    assert row["expiry_difference_minutes"] == 0
